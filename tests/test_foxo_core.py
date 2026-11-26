@@ -1,0 +1,2439 @@
+"""Foxo 核心功能测试：日文过滤、段落合并、局部脏矩形增量更新、原位底色采样、WinRT OCR"""
+
+import unittest
+import numpy as np
+
+from foxo.worker import _should_translate, _merge_lines_into_paragraphs, _texts_hash
+from foxo.color_sampler import sample_box_style
+from foxo.dxgi_capture import compute_dirty_rects, merge_nearby_rects, pad_rects
+
+
+class TestJapaneseFilteringAndMerge(unittest.TestCase):
+    def test_japanese_kanji_ui_not_dropped(self):
+        """纯汉字与多汉字日文游戏 UI 必须保留翻译，不得误杀"""
+        for text in ['攻撃力', '装備編成', '探索任務', '最大HP増加', '魔法攻撃を強化する', 'バッグ']:
+            self.assertTrue(
+                _should_translate(text, 'ja', 'zh-CN'),
+                f'Expected Japanese text to be translated: {text}',
+            )
+
+    def test_meaningless_numbers_filtered(self):
+        for text in ['1200/3000', '+15%', 'Lv.50', '99:59', '---']:
+            self.assertFalse(
+                _should_translate(text, 'ja', 'zh-CN'),
+                f'Expected numeric/noise text to be skipped: {text}',
+            )
+
+    def test_japanese_multiline_paragraph_merge(self):
+        """日文汉字+假名多行说明应正确合并为同一段落且不插入英文空格"""
+        lines = [
+            ([[100, 100], [360, 100], [360, 124], [100, 124]], '魔法攻撃力が大幅に上昇し'),
+            ([[100, 130], [340, 130], [340, 154], [100, 154]], 'スキル冷却時間を短縮する'),
+        ]
+        merged = _merge_lines_into_paragraphs(lines)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0][1], '魔法攻撃力が大幅に上昇しスキル冷却時間を短縮する')
+
+    def test_english_footer_and_simplified_chinese_filtered(self):
+        """日译中时应跳过纯英文/版权声明与简体中文，同时保留所有真实日文文本"""
+        for skip_text in [
+            '© Manjuu Co., Ltd. © Yostar, Inc. All Rights Reserved.',
+            '回 Manjuu Co., Ltd. All Rights Reserved.',
+            'AZUR PROMILIA',
+            '60FPS',
+            '设置',
+            '点击开始游戏',
+            '正在加载中',
+            '画面质量',
+            '我的好友',
+        ]:
+            self.assertFalse(
+                _should_translate(skip_text, 'ja', 'zh-CN'),
+                f'Expected English/Chinese text to be skipped: {skip_text}',
+            )
+
+        for keep_text in ['攻撃力', '装備編成', '探索任務', '最大HP増加', 'カスタム', 'オリジナル画質', '最高']:
+            self.assertTrue(
+                _should_translate(keep_text, 'ja', 'zh-CN'),
+                f'Expected Japanese text to be kept: {keep_text}',
+            )
+
+    def test_redundant_identical_translation_detected(self):
+        from foxo.worker import _is_redundant_identical_translation
+        self.assertTrue(_is_redundant_identical_translation('最高', '最高', 'ja', 'zh-CN'))
+        self.assertFalse(_is_redundant_identical_translation('攻撃力', '攻击力', 'ja', 'zh-CN'))
+        self.assertFalse(_is_redundant_identical_translation('スキル', 'スキル', 'ja', 'zh-CN'))
+
+
+class TestBackpackIncrementalLogic(unittest.TestCase):
+    def test_partial_detail_change_triggers_update(self):
+        """背包 20 个固定字不变 + 1 个物品详情变化时，哈希必须改变（不能被跳过）"""
+        fixed = [([[20, i * 30], [120, i * 30], [120, i * 30 + 20], [20, i * 30 + 20]], f'項目{i}') for i in range(20)]
+        detail_a = [([[500, 200], [780, 200], [780, 280], [500, 280]], '古い剣：攻撃力+10')]
+        detail_b = [([[500, 200], [780, 200], [780, 280], [500, 280]], '炎の剣：攻撃力+50')]
+        h_a = _texts_hash(fixed + detail_a)
+        h_b = _texts_hash(fixed + detail_b)
+        self.assertNotEqual(h_a, h_b)
+
+    def test_dirty_rect_isolates_changed_panel(self):
+        """两帧仅右侧物品详情区像素变化时，脏矩形应精准锁定右侧区域"""
+        f1 = np.full((720, 1280, 3), 40, dtype=np.uint8)
+        f2 = f1.copy()
+        # 仅改变右侧详情区 (800..1150, 200..400)
+        f2[200:400, 800:1150] = 200
+        rects = compute_dirty_rects(f1, f2, block_size=32, threshold=8)
+        self.assertTrue(len(rects) >= 1)
+        merged = merge_nearby_rects(rects, gap=80)
+        padded = pad_rects(merged, pad=24, img_w=1280, img_h=720)
+        self.assertEqual(len(padded), 1)
+        rx, ry, rw, rh = padded[0]
+        # 左侧固定栏 (x < 400) 不在脏区内
+        self.assertGreater(rx, 700)
+        self.assertLess(rw, 500)
+
+
+class TestAdaptiveColorSampler(unittest.TestCase):
+    def test_light_button_picks_dark_text(self):
+        img = np.full((200, 300, 3), [240, 236, 228], dtype=np.uint8)
+        box = [[60, 80], [200, 80], [200, 110], [60, 110]]
+        style = sample_box_style(img, box)
+        self.assertEqual(style['bg'], (240, 236, 228))
+        self.assertEqual(style['fg'], '#1a1f29')
+
+    def test_dark_panel_picks_light_text(self):
+        img = np.full((200, 300, 3), [24, 30, 44], dtype=np.uint8)
+        box = [[60, 80], [200, 80], [200, 110], [60, 110]]
+        style = sample_box_style(img, box)
+        self.assertEqual(style['bg'], (24, 30, 44))
+        self.assertEqual(style['fg'], '#f8fafc')
+
+
+class TestWinRTOcrIntegration(unittest.TestCase):
+    def test_winrt_ocr_recognizes_japanese_if_available(self):
+        from foxo import ocr_winrt
+        if not ocr_winrt.is_available() or not ocr_winrt.has_language('ja'):
+            self.skipTest('WinRT Japanese OCR not available in this environment')
+
+        from PIL import Image, ImageDraw, ImageFont
+        import os
+
+        img = Image.new('RGB', (480, 120), color=(245, 245, 245))
+        draw = ImageDraw.Draw(img)
+        font_candidates = [
+            r'C:\Windows\Fonts\meiryo.ttc',
+            r'C:\Windows\Fonts\msgothic.ttc',
+            r'C:\Windows\Fonts\YuGothM.ttc',
+            r'C:\Windows\Fonts\msyh.ttc',
+        ]
+        font = None
+        for fp in font_candidates:
+            if os.path.exists(fp):
+                font = ImageFont.truetype(fp, 36)
+                break
+        if font is None:
+            self.skipTest('No CJK system font found for synthetic OCR test')
+
+        draw.text((30, 35), '攻撃力アップ', fill=(20, 20, 20), font=font)
+        res = ocr_winrt.recognize(np.array(img), lang='ja')
+        self.assertIsNotNone(res)
+        combined = ''.join(t for _, t, _ in res)
+        self.assertIn('攻撃力', combined)
+
+
+class TestOverlayDpiCoordinates(unittest.TestCase):
+    class _FakeScreen:
+        def __init__(self, x, y, w, h, dpr):
+            from PySide6.QtCore import QRect
+            self._geo = QRect(x, y, w, h)
+            self._dpr = dpr
+
+        def geometry(self):
+            return self._geo
+
+        def devicePixelRatio(self):
+            return self._dpr
+
+    def test_physical_and_qt_rect_roundtrip_high_dpi_and_multimonitor(self):
+        """125% 主屏与 200% 负坐标副屏的物理/逻辑坐标双向换算必须无偏移"""
+        from foxo.ui.overlay import (
+            screen_physical_rect,
+            find_screen_for_physical_rect,
+            physical_rect_to_qt_rect,
+            qt_rect_to_physical_rect,
+        )
+
+        primary = self._FakeScreen(0, 0, 1536, 864, 1.25)        # 物理 1920x1080
+        secondary = self._FakeScreen(-2256, 318, 1128, 752, 2.0) # 物理 2256x1504
+        screens = [primary, secondary]
+
+        self.assertEqual(screen_physical_rect(primary), (0, 0, 1920, 1080))
+        self.assertEqual(screen_physical_rect(secondary), (-2256, 318, 2256, 1504))
+
+        # 主屏子区域：物理 (1000, 500, 500, 250) <-> 逻辑 (800, 400, 400, 200)
+        s0 = find_screen_for_physical_rect(1000, 500, 500, 250, screens=screens)
+        self.assertIs(s0, primary)
+        qrect, _, dpr = physical_rect_to_qt_rect(1000, 500, 500, 250, screen=s0)
+        self.assertEqual((qrect.x(), qrect.y(), qrect.width(), qrect.height()), (800, 400, 400, 200))
+        self.assertAlmostEqual(dpr, 1.25)
+        self.assertEqual(
+            qt_rect_to_physical_rect(800, 400, 400, 200, screen=primary),
+            (1000, 500, 500, 250),
+        )
+
+        # 副屏子区域：物理 (-2056, 518, 600, 400) <-> 逻辑 (-2156, 418, 300, 200)
+        s1 = find_screen_for_physical_rect(-2056, 518, 600, 400, screens=screens)
+        self.assertIs(s1, secondary)
+        qrect2, _, dpr2 = physical_rect_to_qt_rect(-2056, 518, 600, 400, screen=s1)
+        self.assertEqual((qrect2.x(), qrect2.y(), qrect2.width(), qrect2.height()), (-2156, 418, 300, 200))
+        self.assertAlmostEqual(dpr2, 2.0)
+        self.assertEqual(
+            qt_rect_to_physical_rect(-2156, 418, 300, 200, screen=secondary),
+            (-2056, 518, 600, 400),
+        )
+
+    def test_overlay_physical_box_maps_to_local_logical_coords(self):
+        """高 DPI 下 OCR 物理框应按实际物理/逻辑比例精准映射到覆盖层局部坐标"""
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        overlay = TranslationOverlay()
+        try:
+            # 模拟 125% 全屏：物理 1920x1080 -> 覆盖层逻辑 1536x864
+            overlay._phys_rect = (0, 0, 1920, 1080)
+            overlay._dpr = 1.25
+            overlay.resize(1536, 864)
+            box = [[1000, 600], [1200, 600], [1200, 640], [1000, 640]]
+            self.assertEqual(overlay._physical_box_to_local_rect(box), (800, 480, 160, 32))
+
+            # 模拟 200% 副屏窗口：物理 (-2056, 518, 600, 400) -> 覆盖层逻辑 300x200
+            overlay._phys_rect = (-2056, 518, 600, 400)
+            overlay._dpr = 2.0
+            overlay.resize(300, 200)
+            box2 = [[-1856, 618], [-1656, 618], [-1656, 658], [-1856, 658]]
+            self.assertEqual(overlay._physical_box_to_local_rect(box2), (100, 50, 100, 20))
+        finally:
+            overlay.close()
+
+    def test_dxgi_region_rejects_out_of_bounds_without_silent_shift(self):
+        """DXGI 区域截屏遇到负坐标或越界区域时应返回 None 交由 mss 捕获，禁止静默裁剪偏移"""
+        from unittest.mock import patch
+        from foxo import dxgi_capture
+
+        class _DummyCam:
+            width = 1920
+            height = 1080
+
+            def grab(self, region=None):
+                return region
+
+        with patch.object(dxgi_capture, '_get_camera', return_value=_DummyCam()):
+            # 最大化窗口 (-8, -8, 1936, 1096) 与副屏 (-2000, 400, 800, 600) 不得被静默裁到 (0, 0)
+            self.assertIsNone(dxgi_capture.capture_region_dxgi(-8, -8, 1936, 1096))
+            self.assertIsNone(dxgi_capture.capture_region_dxgi(-2000, 400, 800, 600))
+            self.assertIsNone(dxgi_capture.capture_region_dxgi(1500, 100, 600, 400))
+            # 合法主屏区域正常走 DXGI
+            self.assertEqual(dxgi_capture.capture_region_dxgi(100, 200, 500, 300), (100, 200, 600, 500))
+
+
+class TestUiLightThemeAndPopup(unittest.TestCase):
+    def test_light_theme_and_combo_popup_under_transparent_parent(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QPalette
+        from PySide6.QtWidgets import QApplication, QFrame, QVBoxLayout
+        from foxo.ui.widgets import NoWheelComboBox, apply_light_theme
+
+        app = QApplication.instance() or QApplication([])
+        app.setStyle('Fusion')
+        apply_light_theme(app)
+
+        pal = app.palette()
+        self.assertEqual(pal.color(QPalette.ColorRole.Base).name().lower(), '#ffffff')
+        self.assertEqual(pal.color(QPalette.ColorRole.Text).name().lower(), '#0f172a')
+        self.assertEqual(pal.color(QPalette.ColorRole.WindowText).name().lower(), '#0f172a')
+
+        host = QFrame()
+        host.setAttribute(Qt.WA_TranslucentBackground, True)
+        host.setStyleSheet('QWidget { background: transparent; }')
+        lay = QVBoxLayout(host)
+        combo = NoWheelComboBox()
+        combo.addItems(['无（仅通用日语词典）', '蓝色星原：旅谣'])
+        lay.addWidget(combo)
+
+        host.show()
+        combo.showPopup()
+        app.processEvents()
+        try:
+            container = combo.view().parentWidget()
+            img = container.grab().toImage()
+            bg = img.pixelColor(max(2, img.width() - 12), img.height() // 2)
+            corner = img.pixelColor(2, 2)
+            self.assertGreater(bg.red(), 240)
+            self.assertGreater(bg.green(), 240)
+            self.assertGreater(bg.blue(), 240)
+            self.assertGreater(corner.red(), 240)
+        finally:
+            combo.hidePopup()
+            host.close()
+
+    def test_ai_settings_presets_above_api_key_and_editable_model_list(self):
+        from unittest.mock import patch
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config, AI_PRESETS
+        from foxo.ui.settings_window import SettingsPanel
+
+        app = QApplication.instance() or QApplication([])
+        orig_source = config.get('translation_source')
+        orig_ai = dict(config.get('ai') or {})
+        panel = None
+        try:
+            config['translation_source'] = 'ai'
+            config['ai'] = {
+                'base_url': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+                'api_key': '',
+                'model': 'qwen-flash',
+            }
+            with patch('foxo.ui.settings_window.save_config'):
+                panel = SettingsPanel(logo_icon=QIcon())
+                layout = panel.api_layout
+                preset_idx = layout.indexOf(panel._ai_preset_label)
+                toggle_idx = layout.indexOf(panel._ai_preset_toggle_btn)
+                api_key_idx = layout.indexOf(panel._ai_key_section_label)
+                self.assertGreaterEqual(preset_idx, 0)
+                self.assertGreater(toggle_idx, preset_idx)
+                self.assertGreater(api_key_idx, toggle_idx)
+
+                # 默认收起，折叠栏显示当前匹配预设
+                self.assertFalse(panel._ai_presets_expanded)
+                self.assertTrue(panel._ai_preset_panel.isHidden())
+                self.assertEqual(panel._ai_preset_toggle_btn.title_text(), '百炼 Qwen-Flash')
+
+                # 点击折叠栏展开表格
+                panel._ai_preset_toggle_btn.click()
+                self.assertTrue(panel._ai_presets_expanded)
+                self.assertFalse(panel._ai_preset_panel.isHidden())
+                table = panel._ai_preset_table
+                self.assertEqual(table.rowCount(), len(AI_PRESETS))
+                for pname in ('OpenRouter', 'OpenCode Zen', 'Google Gemini', 'xAI Grok', 'OpenDesign Go'):
+                    self.assertIn(pname, panel._ai_preset_rows)
+
+                # 点击预设行一键填充并自动收起
+                or_row = panel._ai_preset_rows['OpenRouter']
+                table.cellClicked.emit(or_row, 0)
+                self.assertEqual(panel._ai_url_edit.text(), 'https://openrouter.ai/api/v1')
+                self.assertEqual(panel._ai_model_combo.currentText(), 'openai/gpt-4o-mini')
+                self.assertFalse(panel._ai_presets_expanded)
+                self.assertEqual(panel._ai_preset_toggle_btn.title_text(), 'OpenRouter')
+
+                # 模型支持手动输入，偏离预设后显示为自定义配置
+                self.assertTrue(panel._ai_model_combo.isEditable())
+                panel._ai_model_combo.setEditText('custom/my-model')
+                self.assertEqual(config['ai']['model'], 'custom/my-model')
+                self.assertEqual(panel._ai_preset_toggle_btn.title_text(), '自定义配置')
+
+                # 拉取官方列表后：下拉填充模型且不覆盖用户已输入的自定义模型名
+                panel._apply_fetched_models(['anthropic/claude-3.5-haiku', 'openai/gpt-4o-mini'])
+                items = [
+                    panel._ai_model_combo.itemText(i)
+                    for i in range(panel._ai_model_combo.count())
+                ]
+                self.assertEqual(items, ['anthropic/claude-3.5-haiku', 'openai/gpt-4o-mini'])
+                self.assertEqual(panel._ai_model_combo.currentText(), 'custom/my-model')
+        finally:
+            if panel is not None:
+                panel.close()
+            config['translation_source'] = orig_source
+            config['ai'] = orig_ai
+
+    def test_settings_panel_tabs_never_crush_vertically(self):
+        """设置页所有分页在 QScrollArea 中不得被纵向压缩或产生按钮叠压"""
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.ui.settings_window import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        orig_source = config.get('translation_source')
+        config['translation_source'] = 'ai'
+        win = None
+        try:
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.SettingsWindow._preload_ocr'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                try:
+                    win = SettingsWindow()
+                    win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                    win.show()
+                    win.resize(*win._settings_size)
+                    win.settings_panel.setGeometry(win._panel_rect_for_size(win.width(), win.height()))
+                    win.settings_panel.show()
+                    app.processEvents()
+
+                    for tab in ('provider', 'ui', 'perf', 'about'):
+                        win.settings_panel._switch_tab(tab)
+                        app.processEvents()
+                        cf = win.settings_panel._content_frame
+                        self.assertGreaterEqual(
+                            cf.height(),
+                            cf.minimumSizeHint().height(),
+                            f'Tab {tab} content frame crushed vertically: {cf.height()} < {cf.minimumSizeHint().height()}',
+                        )
+                        if tab == 'provider':
+                            self.assertTrue(win.settings_panel._ai_preset_panel.isHidden())
+                            win.settings_panel._set_ai_presets_expanded(True, animate=False)
+                            app.processEvents()
+                            self.assertFalse(win.settings_panel._ai_preset_panel.isHidden())
+                            self.assertGreater(win.settings_panel._ai_preset_table.height(), 0)
+                            self.assertGreaterEqual(
+                                cf.height(),
+                                cf.minimumSizeHint().height(),
+                                f'Expanded provider tab crushed vertically: {cf.height()} < {cf.minimumSizeHint().height()}',
+                            )
+                            img = win.settings_panel._ai_preset_table.grab().toImage()
+                            hdr_px = img.pixelColor(img.width() // 2, 12)
+                            body_px = img.pixelColor(img.width() // 2, img.height() // 2)
+                            for px in (hdr_px, body_px):
+                                self.assertGreater(px.red(), 230)
+                                self.assertGreater(px.green(), 230)
+                                self.assertGreater(px.blue(), 230)
+                    self.assertNotIn('general', win.settings_panel._nav_buttons)
+                finally:
+                    if win is not None:
+                        win.close()
+        finally:
+            config['translation_source'] = orig_source
+
+    def test_tray_menu_syncs_live_state_and_ignores_context_restore(self):
+        """系统托盘菜单应随运行/隐身状态同步文案与可用性，且右键菜单呼出不误唤醒主窗口"""
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QSystemTrayIcon
+        from foxo.i18n import tr
+        from foxo.ui.settings_window import SettingsWindow
+        from foxo.ui.widgets import FoxoTrayMenu
+
+        app = QApplication.instance() or QApplication([])
+        with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+             patch('foxo.ui.settings_window.SettingsWindow._preload_ocr'), \
+             patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+             patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+             patch('foxo.ui.settings_window.save_config'):
+            win = None
+            try:
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                menu = win.tray.contextMenu()
+                self.assertIsInstance(menu, FoxoTrayMenu)
+                menu.setAttribute(Qt.WA_DontShowOnScreen, True)
+                expected_w = menu._card.CARD_WIDTH + menu._card.SHADOW_MARGIN * 2
+                self.assertEqual(menu.width(), expected_w)
+                self.assertEqual(menu._card.width(), expected_w)
+                self.assertGreaterEqual(menu.sizeHint().height(), 240)
+                self.assertEqual(menu.height(), menu.sizeHint().height())
+                self.assertEqual(menu._card.height(), menu.height())
+
+                menu.show()
+                app.processEvents()
+                self.assertEqual(menu.width(), expected_w)
+                self.assertEqual(menu._card.width(), expected_w)
+                self.assertGreaterEqual(menu.height(), 240)
+                self.assertEqual(menu.height(), menu.sizeHint().height())
+                self.assertEqual(menu._card.height(), menu.height())
+                menu.hide()
+
+                # 1. 停止态：F7/F8 禁用，状态为已停止
+                win.running = False
+                win._sync_tray_menu_state()
+                self.assertEqual(menu._header._status_kind, 'idle')
+                self.assertEqual(menu._header._status_text, tr('已停止'))
+                self.assertEqual(win._tray_act_toggle._text, tr('开始翻译'))
+                self.assertEqual(win._tray_act_toggle._icon_kind, 'play')
+                self.assertFalse(win._tray_act_overlay.isEnabled())
+                self.assertFalse(win._tray_act_refresh.isEnabled())
+
+                # 2. 运行态 + 覆盖层可见
+                win.running = True
+                win.overlay.set_user_hidden(False)
+                win._sync_tray_menu_state()
+                self.assertEqual(menu._header._status_kind, 'running')
+                self.assertEqual(menu._header._status_text, tr('翻译中'))
+                self.assertEqual(win._tray_act_toggle._text, tr('停止翻译'))
+                self.assertEqual(win._tray_act_toggle._icon_kind, 'stop')
+                self.assertEqual(win._tray_act_overlay._text, tr('隐藏覆盖层'))
+                self.assertEqual(win._tray_act_overlay._icon_kind, 'eye_off')
+                self.assertTrue(win._tray_act_overlay.isEnabled())
+                self.assertTrue(win._tray_act_refresh.isEnabled())
+
+                # 3. 运行态 + 覆盖层隐藏（F7 隐身）
+                win.overlay.set_user_hidden(True)
+                win._sync_tray_menu_state()
+                self.assertEqual(menu._header._status_kind, 'hidden')
+                self.assertEqual(menu._header._status_text, tr('已隐身'))
+                self.assertEqual(win._tray_act_overlay._text, tr('显示覆盖层'))
+                self.assertEqual(win._tray_act_overlay._icon_kind, 'eye')
+
+                # 4. 右键 Context 激活不误打开设置主窗口
+                win.hide()
+                win.restore_from_tray(QSystemTrayIcon.Context)
+                self.assertFalse(win.isVisible())
+            finally:
+                if win is not None:
+                    win.close()
+
+
+class TestOverlayScrollFollowAndCleanup(unittest.TestCase):
+    def test_scroll_reuses_and_moves_same_column_label_without_recreating(self):
+        """列表下滑时，同文案同列旧标签应被直接复用并跟随移动到新坐标，而不是销毁重建"""
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            ov.begin_batch(3)
+            ov.add_result([[80, 100], [180, 100], [180, 130], [80, 130]], '画质')
+            ov.add_result([[80, 200], [220, 200], [220, 230], [80, 230]], '帧率')
+            ov.add_result([[80, 300], [220, 300], [220, 330], [80, 330]], '显示模式')
+            ov.finish_batch()
+            self.assertEqual(len(ov.labels), 3)
+            old_fps_lbl = next(l for l in ov.labels if l.text() == '帧率')
+            old_mode_lbl = next(l for l in ov.labels if l.text() == '显示模式')
+            old_fps_y = old_fps_lbl.geometry().y()
+
+            ov.begin_batch(2)
+            ov.add_result([[80, 80], [220, 80], [220, 110], [80, 110]], '帧率')
+            ov.add_result([[80, 180], [220, 180], [220, 210], [80, 210]], '显示模式')
+            ov.prune_stale()
+
+            self.assertEqual(len(ov.labels), 2)
+            self.assertEqual(len(ov._stale_labels), 0)
+            new_fps_lbl = next(l for l in ov.labels if l.text() == '帧率')
+            new_mode_lbl = next(l for l in ov.labels if l.text() == '显示模式')
+            self.assertIs(new_fps_lbl, old_fps_lbl)
+            self.assertIs(new_mode_lbl, old_mode_lbl)
+            self.assertEqual(new_fps_lbl.geometry().y(), old_fps_y - 120)
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_clear_labels_hides_stale_text_and_preserves_user_hidden(self):
+        """关闭页面/窗口时 clear_labels 应清空所有译文且不破坏 F7 用户手动隐藏标记"""
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+            ov.begin_batch(1)
+            ov.add_result([[100, 100], [260, 100], [260, 130], [100, 130]], '初始设置')
+            ov.finish_batch()
+            self.assertEqual(len(ov.labels), 1)
+
+            ov.set_user_hidden(True)
+            ov.clear_labels()
+            self.assertEqual(len(ov.labels), 0)
+            self.assertFalse(ov.isVisible())
+            self.assertTrue(ov.is_user_hidden())
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_window_mode_clears_overlay_when_target_window_closed(self):
+        """窗口模式下目标窗口关闭或最小化时，Worker 必须发空批次清空覆盖层"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+
+        app = QApplication.instance() or QApplication([])
+        w = worker_mod.TranslationWorker('ja', 'zh-CN', mode='window', target_hwnd=12345)
+        events = []
+        w.batch_start.connect(lambda n: events.append(('batch_start', n)))
+        w.batch_done.connect(lambda: events.append(('batch_done',)))
+
+        with patch.object(worker_mod, 'is_window_valid', return_value=False), \
+             patch.object(worker_mod, '_HAS_DXGI', False):
+            w.run()
+
+        self.assertEqual(events, [('batch_start', 0), ('batch_done',)])
+
+
+class TestCrashResilience(unittest.TestCase):
+    def test_dxgi_com_error_falls_back_to_none_without_crashing(self):
+        """DXGI 截图抛出异常（如桌面锁屏/UAC 权限拒绝）时必须安全回退返回 None 并进入冷却期"""
+        from unittest.mock import patch
+        from foxo import dxgi_capture
+
+        class _FailingCam:
+            width = 1920
+            height = 1080
+
+            def grab(self, region=None):
+                raise OSError('拒绝访问')
+
+            def release(self):
+                pass
+
+        orig_cooldown = dxgi_capture._dxgi_cooldown_until
+        orig_cam = dxgi_capture._camera
+        try:
+            dxgi_capture._dxgi_cooldown_until = 0.0
+            dxgi_capture._camera = None
+            with patch.object(dxgi_capture, '_get_camera', return_value=_FailingCam()):
+                self.assertIsNone(dxgi_capture.capture_fullscreen_dxgi())
+            dxgi_capture._dxgi_cooldown_until = 0.0
+            with patch.object(dxgi_capture, '_get_camera', return_value=_FailingCam()):
+                self.assertIsNone(dxgi_capture.capture_region_dxgi(10, 10, 100, 100))
+        finally:
+            dxgi_capture._dxgi_cooldown_until = orig_cooldown
+            dxgi_capture._camera = orig_cam
+
+    def test_overlay_dispose_label_stops_fade_animation_safely(self):
+        """在淡入动画未结束时清空或淘汰覆盖层标签不得引发 C++ 对象已删除异常"""
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+            ov.begin_batch(1)
+            ov.add_result([[100, 100], [260, 100], [260, 130], [100, 130]], '淡入清理测试')
+            self.assertEqual(len(ov.labels), 1)
+            ov.clear_labels()
+            app.processEvents()
+            self.assertEqual(len(ov.labels), 0)
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_untranslated_kana_echo_is_not_emitted(self):
+        from foxo.worker import _is_untranslated_echo
+        self.assertTrue(_is_untranslated_echo('スキル発動', 'スキル発動', 'ja', 'zh-CN'))
+        self.assertTrue(_is_untranslated_echo('スキル発動', '', 'ja', 'zh-CN'))
+        self.assertTrue(_is_untranslated_echo('スキル発動', None, 'ja', 'zh-CN'))
+        self.assertFalse(_is_untranslated_echo('属性', '属性', 'ja', 'zh-CN'))
+        self.assertFalse(_is_untranslated_echo('スキル発動', '发动技能', 'ja', 'zh-CN'))
+
+    def test_ai_http_error_does_not_emit_japanese_echo_and_resets_hash(self):
+        """AI 返回 401 等错误时，不得把日文原文贴回覆盖层，且必须重置去重哈希并上报错误"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        config['ai'] = {
+            'base_url': 'https://openrouter.ai/api/v1',
+            'api_key': 'sk-invalid',
+            'model': 'openai/gpt-4o-mini',
+        }
+        config['active_game_pack'] = 'none'
+
+        fake_img = np.zeros((200, 400, 3), dtype=np.uint8)
+        fake_ocr = [([[10, 10], [220, 10], [220, 40], [10, 40]], '魔法攻撃力が15%上昇する。', 0.95)]
+        emitted_results = []
+        emitted_errors = []
+
+        w = worker_mod.TranslationWorker('ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=fake_img)
+        w.result_ready.connect(lambda b, t, s: emitted_results.append((b, t)))
+        w.finished_error.connect(lambda e: emitted_errors.append(e))
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=(fake_ocr, 1.0)), \
+                 patch('foxo.translation.translate_ai_chunk', return_value=({}, 'HTTP 401: Invalid API key')):
+                w.run()
+
+            self.assertEqual(emitted_results, [])
+            self.assertEqual(len(emitted_errors), 1)
+            self.assertIn('HTTP 401', emitted_errors[0])
+            self.assertIsNone(worker_mod._state.last_texts_hash)
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            worker_mod.reset_dedup_state()
+
+
+class TestCenterAlignmentAndDynamicVideoStability(unittest.TestCase):
+    def test_centered_dropdown_alignment_and_left_list_alignment(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.worker import _infer_box_alignments
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        # 5 行居中下拉菜单（共享中心 x=500，各自宽度不同）
+        centered_items = [
+            ([[450, 100], [550, 100], [550, 128], [450, 128]], 'カスタム'),
+            ([[410, 150], [590, 150], [590, 178], [410, 178]], 'パフォーマンス'),
+            ([[440, 200], [560, 200], [560, 228], [440, 228]], 'バランス'),
+            ([[470, 250], [530, 250], [530, 278], [470, 278]], '最高'),
+            ([[390, 300], [610, 300], [610, 328], [390, 328]], 'オリジナル画質'),
+        ]
+        aligns = _infer_box_alignments(centered_items)
+        self.assertEqual(len(aligns), 5)
+        for a in aligns:
+            self.assertEqual(a['align'], 'center')
+            self.assertAlmostEqual(a['anchor_cx'], 500.0, delta=1.0)
+
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+            ov.begin_batch(4)
+            labels_zh = ['自定义', '性能', '平衡', '原始画质']
+            for (box, _), zh, a in zip(
+                [centered_items[0], centered_items[1], centered_items[2], centered_items[4]],
+                labels_zh,
+                [aligns[0], aligns[1], aligns[2], aligns[4]],
+            ):
+                ov.add_result(box, zh, style_info=a)
+            ov.finish_batch()
+            cxs = [lbl.geometry().center().x() for lbl in ov.labels]
+            for lbl in ov.labels:
+                self.assertEqual(lbl.alignment() & Qt.AlignHorizontal_Mask, Qt.AlignHCenter)
+            self.assertLessEqual(max(cxs) - min(cxs), 2)
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+        # 左对齐列表（同左边 x1=80，不同宽度导致中心 cx 不同）
+        left_items = [
+            ([[80, 100], [180, 100], [180, 128], [80, 128]], '画質設定'),
+            ([[80, 150], [340, 150], [340, 178], [80, 178]], 'フレームレート上限'),
+            ([[80, 200], [260, 200], [260, 228], [80, 228]], '垂直同期'),
+        ]
+        left_aligns = _infer_box_alignments(left_items)
+        for a in left_aligns:
+            self.assertEqual(a['align'], 'left')
+
+    def test_dynamic_video_background_anchors_text_and_skips_retranslation(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        config['ai'] = {
+            'base_url': 'https://openrouter.ai/api/v1',
+            'api_key': 'sk-test',
+            'model': 'openai/gpt-4o-mini',
+        }
+        config['active_game_pack'] = 'none'
+
+        frame1 = np.zeros((300, 600, 3), dtype=np.uint8)
+        frame2 = np.full((300, 600, 3), 180, dtype=np.uint8)
+
+        ocr1 = [
+            ([[200, 100], [380, 100], [380, 130], [200, 130]], 'オリジナル画質', 0.96),
+            ([[240, 160], [340, 160], [340, 190], [240, 190]], '最高', 0.96),
+        ]
+        # 跨 8px 网格偏移 (dx=5, dy=4) 且在动态背景上 1 字轻微抖动
+        ocr2 = [
+            ([[205, 104], [385, 104], [385, 134], [205, 134]], 'オリジナル画貿', 0.94),
+            ([[245, 164], [345, 164], [345, 194], [245, 194]], '最高', 0.95),
+        ]
+
+        ai_calls = []
+
+        def _fake_ai(chunk, *args, **kwargs):
+            ai_calls.append(list(chunk))
+            mapping = {}
+            for idx, txt in chunk:
+                mapping[idx] = '原始画质' if 'オリジナル' in txt else '最高'
+            return mapping, ''
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False), \
+                 patch('foxo.translation.translate_ai_chunk', side_effect=_fake_ai):
+
+                emitted1 = []
+                w1 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame1
+                )
+                w1.result_ready.connect(lambda b, t, s: emitted1.append(t))
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr1, 1.0)):
+                    w1.run()
+
+                self.assertEqual(len(ai_calls), 1)
+                # 同形词「最高」不产生冗余遮罩
+                self.assertEqual(emitted1, ['原始画质'])
+
+                emitted2 = []
+                batches2 = []
+                w2 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame2
+                )
+                w2.batch_start.connect(lambda n: batches2.append(n))
+                w2.result_ready.connect(lambda b, t, s: emitted2.append(t))
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr2, 1.0)):
+                    w2.run()
+
+                # 动态背景锚定命中：不再重复调用 AI、不再重发 batch_start/result_ready
+                self.assertEqual(len(ai_calls), 1)
+                self.assertEqual(batches2, [])
+                self.assertEqual(emitted2, [])
+                self.assertGreaterEqual(worker_mod.get_stable_text_frames(), 1)
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            worker_mod.reset_dedup_state()
+
+    def test_overlay_reuse_deadzone_prevents_micro_jitter_and_color_flicker(self):
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            ov.begin_batch(1)
+            ov.add_result(
+                [[200, 100], [340, 100], [340, 130], [200, 130]],
+                '原始画质',
+                style_info={'bg': (30, 30, 30), 'fg': '#f8fafc', 'align': 'center'},
+            )
+            ov.finish_batch()
+            lbl = ov.labels[0]
+            orig_geo = lbl.geometry()
+            orig_qss = lbl.styleSheet()
+
+            ov.begin_batch(1)
+            ov.add_result(
+                [[203, 102], [343, 102], [343, 132], [203, 132]],
+                '原始画质',
+                style_info={'bg': (48, 46, 50), 'fg': '#f8fafc', 'align': 'center'},
+            )
+            ov.finish_batch()
+            self.assertIs(ov.labels[0], lbl)
+            self.assertEqual(lbl.geometry(), orig_geo)
+            self.assertEqual(lbl.styleSheet(), orig_qss)
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+
+class TestLogoRenderingAndAssets(unittest.TestCase):
+    def test_render_logo_pixmap_and_asset(self):
+        import os
+        from PIL import Image
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import PROJECT_ROOT
+        from foxo.logo import (
+            render_logo_pixmap,
+            generate_logo,
+            load_logo_icon,
+            load_logo_icon_tight,
+        )
+
+        _app = QApplication.instance() or QApplication([])
+        pm = render_logo_pixmap(256)
+        self.assertFalse(pm.isNull())
+        self.assertEqual((pm.width(), pm.height()), (256, 256))
+
+        img = pm.toImage()
+        for cx, cy in ((0, 0), (255, 0), (0, 255), (255, 255), (128, 30), (128, 226)):
+            self.assertEqual(img.pixelColor(cx, cy).alpha(), 0)
+
+        has_orange_stroke = False
+        for y in range(60, 200, 2):
+            for x in range(16, 240, 2):
+                c = img.pixelColor(x, y)
+                if (
+                    c.alpha() == 255
+                    and c.red() > 190
+                    and c.green() > 75
+                    and c.red() > c.green() > c.blue()
+                ):
+                    has_orange_stroke = True
+                    break
+            if has_orange_stroke:
+                break
+        self.assertTrue(has_orange_stroke)
+
+        for icon in (generate_logo(), load_logo_icon(), load_logo_icon_tight()):
+            self.assertIsInstance(icon, QIcon)
+            self.assertFalse(icon.isNull())
+
+        tight_img = load_logo_icon_tight(64).pixmap(64, 64).toImage()
+        tw, th = tight_img.width(), tight_img.height()
+        for cx, cy in ((0, 0), (tw - 1, 0), (0, th - 1), (tw - 1, th - 1), (tw // 2, 0), (tw // 2, th - 1)):
+            self.assertEqual(tight_img.pixelColor(cx, cy).alpha(), 0)
+        edge_band = max(4, tw // 6)
+        has_left_ear = any(
+            tight_img.pixelColor(x, y).alpha() > 200
+            for x in range(edge_band)
+            for y in range(th)
+        )
+        has_right_ear = any(
+            tight_img.pixelColor(x, y).alpha() > 200
+            for x in range(tw - edge_band, tw)
+            for y in range(th)
+        )
+        self.assertTrue(has_left_ear)
+        self.assertTrue(has_right_ear)
+
+        logo_path = os.path.join(PROJECT_ROOT, 'assets', 'logo.png')
+        self.assertTrue(os.path.exists(logo_path))
+        with Image.open(logo_path) as asset_img:
+            self.assertEqual(asset_img.size, (256, 256))
+            self.assertEqual(asset_img.mode, 'RGBA')
+            for cx, cy in ((0, 0), (255, 0), (0, 255), (255, 255)):
+                self.assertEqual(asset_img.getpixel((cx, cy))[3], 0)
+
+    def test_windows_app_user_model_id(self):
+        import ctypes
+        import sys
+        from foxo.__main__ import _set_windows_app_id
+
+        res = _set_windows_app_id('Foxo.OverlayTranslator')
+        if sys.platform == 'win32':
+            self.assertTrue(res)
+            ptr = ctypes.c_wchar_p()
+            try:
+                hr = ctypes.windll.shell32.GetCurrentProcessExplicitAppUserModelID(ctypes.byref(ptr))
+                self.assertEqual(hr, 0)
+                self.assertEqual(ptr.value, 'Foxo.OverlayTranslator')
+            finally:
+                if ptr:
+                    ctypes.windll.ole32.CoTaskMemFree(ptr)
+        else:
+            self.assertFalse(res)
+
+
+class TestPresetDifferentiation(unittest.TestCase):
+    def test_scene_presets_removed_and_azur_promilia_defaults_applied(self):
+        import json
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from foxo import config as config_mod
+        from foxo.config import DEFAULT_CONFIG
+
+        self.assertFalse(hasattr(config_mod, 'PRESETS'))
+        self.assertNotIn('preset', DEFAULT_CONFIG)
+        self.assertEqual(DEFAULT_CONFIG['active_game_pack'], 'azur_promilia')
+        self.assertEqual(DEFAULT_CONFIG['ocr_max_width'], 1280)
+        self.assertEqual(DEFAULT_CONFIG['ocr_max_width_subtitle'], 896)
+        self.assertEqual(DEFAULT_CONFIG['ocr_unclip_ratio'], 15)
+        self.assertEqual(DEFAULT_CONFIG['fullscreen_interval_ms'], 150)
+        self.assertEqual(DEFAULT_CONFIG['subtitle_interval_ms'], 100)
+        self.assertEqual(DEFAULT_CONFIG['stable_interval_ms'], 500)
+        self.assertTrue(DEFAULT_CONFIG['use_directml'])
+        self.assertTrue(DEFAULT_CONFIG['ai_turbo_concurrency'])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, 'config.json')
+            with open(cfg_path, 'w', encoding='utf-8') as f:
+                json.dump({'preset': 'accurate', 'ocr_max_width': 1280}, f)
+            with patch.object(config_mod, 'CONFIG_FILE', cfg_path):
+                loaded = config_mod.load_config()
+            self.assertNotIn('preset', loaded)
+
+    def test_prepare_winrt_image_scales_and_caps_correctly(self):
+        from foxo.worker import _prepare_winrt_image
+
+        big = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        small_crop = np.zeros((200, 400, 3), dtype=np.uint8)
+        mid = np.zeros((600, 800, 3), dtype=np.uint8)
+        qhd = np.zeros((1440, 2560, 3), dtype=np.uint8)
+
+        out_fast, s_fast = _prepare_winrt_image(big, 0.75)
+        self.assertEqual(out_fast.shape[:2], (810, 1440))
+        self.assertAlmostEqual(s_fast, 0.75, places=3)
+
+        out_crop, s_crop = _prepare_winrt_image(small_crop, 0.75)
+        self.assertEqual(out_crop.shape[:2], (200, 400))
+        self.assertEqual(s_crop, 1.0)
+
+        out_bal, s_bal = _prepare_winrt_image(big, 1.0)
+        self.assertEqual(out_bal.shape[:2], (1080, 1920))
+        self.assertEqual(s_bal, 1.0)
+
+        out_acc, s_acc = _prepare_winrt_image(mid, 1.5)
+        self.assertEqual(out_acc.shape[:2], (900, 1200))
+        self.assertAlmostEqual(s_acc, 1.5, places=3)
+
+        out_cap, s_cap = _prepare_winrt_image(qhd, 1.5)
+        self.assertEqual(out_cap.shape[:2], (1728, 3072))
+        self.assertAlmostEqual(s_cap, 1.2, places=3)
+
+    def test_winrt_ocr_applies_preset_scale_and_temporal_confirm(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        orig_scale = config.get('winrt_scale')
+        orig_temp = config.get('temporal_confirm_frames')
+        orig_pack = config.get('active_game_pack')
+        seen_shapes = []
+
+        def _fake_winrt(img_in, lang='ja'):
+            seen_shapes.append(img_in.shape[:2])
+            return [([[15, 15], [150, 15], [150, 45], [15, 45]], '攻撃力アップ', 0.95)]
+
+        try:
+            config['winrt_scale'] = 1.5
+            img = np.zeros((400, 600, 3), dtype=np.uint8)
+            with patch.object(worker_mod, '_should_use_winrt', return_value=True), \
+                 patch.object(worker_mod._winrt_ocr, 'recognize', side_effect=_fake_winrt):
+                res, scale = worker_mod._run_ocr_on_image(img, 'ja', 'fullscreen')
+            self.assertEqual(seen_shapes[-1], (600, 900))
+            self.assertAlmostEqual(scale, 1.5, places=3)
+            self.assertEqual(len(res), 1)
+
+            # accurate 档 temporal_confirm_frames=2 在 WinRT 下同样需要 2 帧确认
+            worker_mod.reset_dedup_state()
+            config['winrt_scale'] = 1.0
+            config['temporal_confirm_frames'] = 2
+            config['active_game_pack'] = 'none'
+
+            emitted1, recheck1 = [], []
+            w1 = worker_mod.TranslationWorker(
+                'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=img
+            )
+            w1.result_ready.connect(lambda b, t, s: emitted1.append(t))
+            w1.recheck_needed.connect(lambda: recheck1.append(True))
+
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False), \
+                 patch.object(worker_mod, '_should_use_winrt', return_value=True), \
+                 patch.object(worker_mod._winrt_ocr, 'recognize', side_effect=_fake_winrt), \
+                 patch('foxo.translation.translate_ai_chunk', return_value=({0: '攻击力提升'}, '')):
+                w1.run()
+                self.assertEqual(emitted1, [])
+                self.assertEqual(recheck1, [True])
+
+                emitted2 = []
+                w2 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=img
+                )
+                w2.result_ready.connect(lambda b, t, s: emitted2.append(t))
+                w2.run()
+                self.assertEqual(emitted2, ['攻击力提升'])
+        finally:
+            config['winrt_scale'] = orig_scale
+            config['temporal_confirm_frames'] = orig_temp
+            config['active_game_pack'] = orig_pack
+            worker_mod.reset_dedup_state()
+
+
+class TestSoftFoxThemeAndCopyrightSafeTypography(unittest.TestCase):
+    def test_ui_typography_copyright_safe_and_soft_fox_theme(self):
+        """UI 代码不得硬编码微软雅黑，字体默认 Medium 500 起跳且使用淡柔狐毛橙主题"""
+        import glob
+        import os
+        from PySide6.QtGui import QFont
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import PROJECT_ROOT
+        from foxo.ui.widgets import THEME, mono_font, ui_font, ui_font_qss
+
+        QApplication.instance() or QApplication([])
+        ui_files = glob.glob(os.path.join(PROJECT_ROOT, 'foxo', 'ui', '*.py'))
+        self.assertGreaterEqual(len(ui_files), 6)
+        for path in ui_files:
+            with open(path, 'r', encoding='utf-8') as f:
+                src = f.read()
+            self.assertNotIn('Microsoft YaHei', src, f'Found copyrighted font in {path}')
+            self.assertNotIn('font-family: __UI_FONT__', src, f'QSS font-family override drops hinting in {path}')
+
+        f = ui_font()
+        self.assertGreaterEqual(f.weight(), QFont.Medium)
+        self.assertGreaterEqual(f.pointSizeF(), 10.0)
+        self.assertEqual(f.hintingPreference(), QFont.PreferNoHinting)
+        self.assertTrue(bool(f.styleStrategy() & QFont.NoSubpixelAntialias))
+        self.assertTrue(bool(f.styleStrategy() & QFont.PreferAntialias))
+        self.assertEqual(ui_font(10.0, QFont.DemiBold).weight(), QFont.Bold)
+
+        mf = mono_font()
+        self.assertEqual(mf.hintingPreference(), QFont.PreferNoHinting)
+        self.assertTrue(bool(mf.styleStrategy() & QFont.NoSubpixelAntialias))
+
+        self.assertNotIn('yahei', f.family().lower())
+        self.assertNotIn('yahei', ui_font_qss().lower())
+        self.assertEqual(THEME['accent'], '#DC7B45')
+        self.assertEqual(THEME['accent_dark'], '#B55E31')
+
+
+class TestDirtyRectExpansionAndAdaptiveOverlay(unittest.TestCase):
+    def test_expand_dirty_rects_preserves_touched_ocr_box(self):
+        """脏矩形仅擦到旧文本右边缘时，应外扩至完整包住旧文本框，防止拦腰切碎文字"""
+        from foxo.worker import _expand_dirty_rects_for_boxes
+
+        prev_ocr = [
+            ([[100, 100], [320, 100], [320, 130], [100, 130]], '◆星源の庭◆', 0.95),
+            ([[500, 400], [620, 400], [620, 430], [500, 430]], '装備', 0.95),
+        ]
+        # 仅右侧 300..360 区域变动（例如 3D 头发飘过文字右侧）
+        dirty = [(300, 95, 60, 40)]
+        expanded = _expand_dirty_rects_for_boxes(dirty, prev_ocr, img_w=1920, img_h=1080, margin=8)
+        self.assertEqual(len(expanded), 1)
+        rx, ry, rw, rh = expanded[0]
+        self.assertLessEqual(rx, 92)
+        self.assertGreaterEqual(rx + rw, 360)
+        self.assertLessEqual(ry, 92)
+        self.assertGreaterEqual(ry + rh, 138)
+
+    def test_adaptive_overlay_tight_sizing_for_buttons_and_narrow_sidebar(self):
+        """单行按钮与窄两行侧边栏应按像素字号自适应贴合尺寸，不得虚胖膨胀"""
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            # 1) 单行按钮 106x23 -> 紧贴原框，高度 <= 30px
+            dx, dy, fw, fh, fpx, _ = ov._compute_label_geometry(
+                '帮助', 106, 23, 62, 85, style_info={'align': 'center', 'line_count': 1, 'line_h': 23}
+            )
+            self.assertLessEqual(fh, 30)
+            self.assertLessEqual(fw, 118)
+            self.assertGreaterEqual(fpx, 12)
+
+            # 2) 两行窄侧边栏 56x33 (line_count=2, line_h=14) -> 紧凑换行，禁止爆成 260px 或 54px 高
+            dx2, dy2, fw2, fh2, fpx2, _ = ov._compute_label_geometry(
+                '任务道具', 56, 33, 28, 591, style_info={'align': 'center', 'line_count': 2, 'line_h': 14}
+            )
+            self.assertLessEqual(fw2, 72)
+            self.assertLessEqual(fh2, 42)
+            self.assertLessEqual(fpx2, 14)
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_frame_hash_local_distance_detects_localized_text_change(self):
+        """1080p 白底卡片仅局部出现深色文字时，局部块帧差必须大于阈值避免吞帧"""
+        from foxo.capture import frame_hash, frame_hash_distance, frame_hash_local_distance
+
+        f1 = np.full((1080, 1920, 3), 242, dtype=np.uint8)
+        f2 = f1.copy()
+        # 在局部任务文本区域绘制深色文字块 (约 220x110 区域)
+        f2[200:310, 280:500] = 60
+        h1, h2 = frame_hash(f1), frame_hash(f2)
+        global_dist = frame_hash_distance(h1, h2)
+        local_dist = frame_hash_local_distance(h1, h2)
+        self.assertLessEqual(global_dist, 3)
+        self.assertGreaterEqual(local_dist, 6)
+
+    def test_winrt_tiling_splits_large_frame_and_dedupes_overlap(self):
+        """1920x1080 大图应拆为上下双条带调用 WinRT，回映射下半区纵坐标并淘汰切边残框"""
+        from unittest.mock import patch
+        from foxo import worker as worker_mod
+
+        img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        calls = []
+
+        # mid_y = 540, ov_y = max(48, int(1080 * 0.05)) = 54 -> 上条带 0..594，下条带 486..1080
+        def _fake_recognize(sub_img, lang='ja'):
+            calls.append(sub_img.shape[:2])
+            if len(calls) == 1:
+                # 上条带：返回顶部文本、重叠区完整文本、贴近下切边 594 的残框
+                return [
+                    ([[30, 20], [160, 20], [160, 50], [30, 50]], 'クエスト', 0.95),
+                    ([[200, 520], [420, 520], [420, 548], [200, 548]], '中央のタイトル', 0.95),
+                    ([[200, 580], [320, 580], [320, 594], [200, 594]], '途中で切', 0.95),
+                ]
+            # 下条带 (local y + 486)：重叠区返回同一文本，580..608 返回完整版，底部返回按钮文本
+            return [
+                ([[200, 34], [420, 34], [420, 62], [200, 62]], '中央のタイトル', 0.95),
+                ([[200, 94], [440, 94], [440, 122], [200, 122]], '途中で切れない全文', 0.95),
+                ([[700, 414], [920, 414], [920, 444], [700, 444]], 'ターゲットを確認', 0.95),
+            ]
+
+        with patch.object(worker_mod._winrt_ocr, 'recognize', side_effect=_fake_recognize):
+            res = worker_mod._run_winrt_with_tiling(img, 'ja')
+
+        self.assertEqual(calls, [(594, 1920), (594, 1920)])
+        texts = [t for _, t, _ in res]
+        self.assertEqual(
+            texts,
+            ['クエスト', '中央のタイトル', '途中で切れない全文', 'ターゲットを確認'],
+        )
+        # 下半区坐标已回映射至全图 y=900..930
+        self.assertAlmostEqual(res[-1][0][0][1], 900.0, delta=1.0)
+
+    def test_winrt_skips_narrow_dirty_rect_slicing(self):
+        """WinRT 路径下局部画面变化不得走窄脏矩形裁切切碎文字，静止帧仍直接跳过"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_pack = config.get('active_game_pack')
+        orig_cache = config.get('enable_cache')
+        orig_inc = config.get('enable_incremental_ocr')
+        orig_temp = config.get('temporal_confirm_frames')
+        seen_shapes = []
+
+        def _fake_ocr(im, src_lang, mode, use_multi_scale=False):
+            seen_shapes.append(im.shape[:2])
+            return [([[200, 220], [520, 220], [520, 250], [200, 250]], '森のなかの道に沿って、進み続ける。', 0.95)], 1.0
+
+        try:
+            config['active_game_pack'] = 'none'
+            config['enable_cache'] = False
+            config['enable_incremental_ocr'] = True
+            config['temporal_confirm_frames'] = 1
+
+            f1 = np.full((720, 1280, 3), 240, dtype=np.uint8)
+            f2 = f1.copy()
+            f2[220:250, 200:360] = 40  # 仅局部区域变化
+
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_should_use_winrt', return_value=True), \
+                 patch.object(worker_mod, '_run_ocr_on_image', side_effect=_fake_ocr), \
+                 patch('foxo.translation.translate_ai_chunk', return_value=({0: '沿着森林中的道路继续前进。'}, '')):
+                w1 = worker_mod.TranslationWorker('ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=f1)
+                w1.run()
+                w2 = worker_mod.TranslationWorker('ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=f2)
+                w2.run()
+                # 第二帧虽然只有局部变化，WinRT 仍传入整帧 (720, 1280) 而不是裁碎的脏块
+                self.assertEqual(seen_shapes, [(720, 1280), (720, 1280)])
+
+                # 第三帧完全静止时，由 compute_dirty_rects==[] 直接跳过 OCR
+                w3 = worker_mod.TranslationWorker('ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=f2.copy())
+                w3.run()
+                self.assertEqual(len(seen_shapes), 2)
+        finally:
+            config['active_game_pack'] = orig_pack
+            config['enable_cache'] = orig_cache
+            config['enable_incremental_ocr'] = orig_inc
+            config['temporal_confirm_frames'] = orig_temp
+            worker_mod.reset_dedup_state()
+
+
+class TestSubtitleStabilitySharpOverlayAndTTFT(unittest.TestCase):
+    def test_subtitle_row_overlap_reuses_prev_when_ocr_drops_prefix(self):
+        """3D 动态背景导致字幕前半句漏识或轻微改字时，同行重叠锚定仍应复用原译文"""
+        from foxo.worker import _match_prev_anchored_items, _normalize_ocr_text
+
+        prev_anchored = [{
+            'box': [[200, 900], [920, 900], [920, 932], [200, 932]],
+            'x1': 200.0, 'y1': 900.0, 'x2': 920.0, 'y2': 932.0, 'w': 720.0, 'h': 32.0,
+            'cx': 560.0, 'cy': 916.0,
+            'text': 'ま。アタシも、最初見たときは々ほんと一にびつくりしたよ!',
+            'norm': _normalize_ocr_text('ま。アタシも、最初見たときは々ほんと一にびつくりしたよ!'),
+            'translated': '嘛。我一开始看到的时候，也真的吓了一跳呢！',
+            'style': {},
+            'suppressed': False,
+        }]
+        jittered = [(
+            [[340, 902], [918, 902], [918, 932], [340, 932]],
+            '最初見たときほんと一にひっくりしたよ- !',
+        )]
+        all_matched, matched_map = _match_prev_anchored_items(jittered, prev_anchored)
+        self.assertTrue(all_matched)
+        self.assertIn(0, matched_map)
+        self.assertEqual(matched_map[0]['translated'], '嘛。我一开始看到的时候，也真的吓了一跳呢！')
+
+    def test_single_empty_ocr_debounces_before_clearing_static_subtitle(self):
+        """单帧偶发空 OCR 在未切页时不得立即清屏，连续两帧为空才清空覆盖层"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_pack = config.get('active_game_pack')
+        orig_cache = config.get('enable_cache')
+        orig_inc = config.get('enable_incremental_ocr')
+        orig_temp = config.get('temporal_confirm_frames')
+        try:
+            config['active_game_pack'] = 'none'
+            config['enable_cache'] = False
+            config['enable_incremental_ocr'] = False
+            config['temporal_confirm_frames'] = 1
+
+            frame = np.full((300, 600, 3), 80, dtype=np.uint8)
+            frame_ocr = [([[100, 220], [500, 220], [500, 250], [100, 250]], 'ま。アタシもびっくりしたよ！', 0.95)]
+
+            w1 = worker_mod.TranslationWorker('ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame)
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=(frame_ocr, 1.0)), \
+                 patch('foxo.translation.translate_ai_chunk', return_value=({0: '嘛，我也吓了一跳！'}, '')):
+                w1.run()
+            self.assertEqual(len(worker_mod._state.last_anchored_items), 1)
+
+            # 第 1 次偶发空 OCR（同背景）：保留译文并发出 recheck_needed
+            batches_e1, rechecks_e1 = [], []
+            w2 = worker_mod.TranslationWorker('ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame)
+            w2.batch_start.connect(lambda n: batches_e1.append(n))
+            w2.recheck_needed.connect(lambda: rechecks_e1.append(True))
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=([], 1.0)):
+                w2.run()
+            self.assertEqual(batches_e1, [])
+            self.assertEqual(rechecks_e1, [True])
+            self.assertEqual(len(worker_mod._state.last_anchored_items), 1)
+
+            # 第 2 次仍为空 OCR：确认消失，发 batch_start(0) 清屏
+            batches_e2 = []
+            w3 = worker_mod.TranslationWorker('ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame)
+            w3.batch_start.connect(lambda n: batches_e2.append(n))
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=([], 1.0)):
+                w3.run()
+            self.assertEqual(batches_e2, [0])
+            self.assertEqual(len(worker_mod._state.last_anchored_items), 0)
+        finally:
+            config['active_game_pack'] = orig_pack
+            config['enable_cache'] = orig_cache
+            config['enable_incremental_ocr'] = orig_inc
+            config['temporal_confirm_frames'] = orig_temp
+            worker_mod.reset_dedup_state()
+
+    def test_prune_stale_keeps_pending_in_place_subtitle(self):
+        """prune_stale(keep_boxes=...) 应保留原地等待刷新的旧字幕，同时清除已消失区域的旧标签"""
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            sub_box = [[200, 900], [820, 900], [820, 930], [200, 930]]
+            gone_box = [[100, 100], [260, 100], [260, 130], [100, 130]]
+            ov.begin_batch(2)
+            ov.add_result(sub_box, '正在显示的字幕')
+            ov.add_result(gone_box, '已关闭的按钮')
+            ov.finish_batch()
+            self.assertEqual(len(ov.labels), 2)
+
+            ov.begin_batch(1)
+            ov.prune_stale(keep_boxes=[sub_box])
+            self.assertEqual(len(ov._stale_labels), 1)
+            kept_lbl = next(iter(ov._stale_labels.values()))
+            self.assertEqual(kept_lbl.text(), '正在显示的字幕')
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_overlay_sharp_custom_paint_and_enlarged_font_ratio(self):
+        """自绘覆盖层标签不得使用 QGraphicsOpacityEffect 模糊缓存，且字号接近原文 1:1"""
+        from PySide6.QtGui import QFont
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay, _OverlayTextLabel
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            ov.begin_batch(1)
+            ov.add_result(
+                [[200, 900], [880, 900], [880, 926], [200, 926]],
+                '嘛，我一开始看的时候，也真的吓了一跳呢！',
+                style_info={'bg': (28, 32, 42), 'fg': '#f8fafc', 'align': 'center', 'line_count': 1, 'line_h': 26},
+            )
+            ov.finish_batch()
+            self.assertEqual(len(ov.labels), 1)
+            lbl = ov.labels[0]
+            self.assertIsInstance(lbl, _OverlayTextLabel)
+            self.assertIsNone(lbl.graphicsEffect())
+            self.assertGreaterEqual(lbl.font().pixelSize(), 20)
+            self.assertEqual(lbl.font().hintingPreference(), QFont.HintingPreference.PreferNoHinting)
+            pm = lbl.grab()
+            self.assertFalse(pm.isNull())
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_status_bar_displays_model_and_ttft_latency(self):
+        """主窗底部状态条应显示当前模型名并在收到首字延迟信号后刷新 TTFT 数值"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.ui.settings_window import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        orig_src = config.get('translation_source')
+        orig_ai = dict(config.get('ai') or {})
+        win = None
+        try:
+            config['translation_source'] = 'ai'
+            config['ai'] = {
+                'base_url': 'https://amr-link.open-design.ai/v1',
+                'api_key': 'sk-test',
+                'model': 'deepseek-v4.1-flash-eco',
+            }
+            with patch.object(SettingsWindow, '_preload_ocr'), \
+                 patch.object(SettingsWindow, '_init_global_hotkeys'):
+                win = SettingsWindow()
+            self.assertIn('deepseek-v4.1-flash-eco', win.model_info_label.text())
+            self.assertIn('--', win.ttft_label.text())
+
+            win.on_ai_latency('deepseek-v4.1-flash-eco', 840, 1420)
+            self.assertIn('840ms', win.ttft_label.text())
+
+            win.on_ai_latency('deepseek-v4.1-flash-eco', 2150, 3100)
+            self.assertIn('2.15s', win.ttft_label.text())
+        finally:
+            if win is not None:
+                win.close()
+            config['translation_source'] = orig_src
+            config['ai'] = orig_ai
+
+
+class TestSpeedInterruptAndStability(unittest.TestCase):
+    def test_dxgi_warmup_is_idempotent_until_reset(self):
+        """DXGI warmup 预热后应幂等跳过，仅在释放重建后才重新抓取预热帧"""
+        from unittest.mock import MagicMock, patch
+        from foxo import dxgi_capture
+
+        dxgi_capture.release_camera()
+        mock_cam = MagicMock()
+        mock_cam.grab.return_value = np.zeros((16, 16, 3), dtype=np.uint8)
+        mock_dxcam = MagicMock()
+        mock_dxcam.create.return_value = mock_cam
+
+        try:
+            with patch.object(dxgi_capture, '_DXCAM_AVAILABLE', True), \
+                 patch.object(dxgi_capture, 'dxcam', mock_dxcam, create=True):
+                dxgi_capture.warmup()
+                dxgi_capture.warmup()
+                dxgi_capture.warmup()
+                self.assertEqual(mock_cam.grab.call_count, 1)
+
+                dxgi_capture.release_camera()
+                dxgi_capture.warmup()
+                self.assertEqual(mock_cam.grab.call_count, 2)
+        finally:
+            dxgi_capture.release_camera()
+
+    def test_ai_wait_local_scene_change_cancels_stream_and_clears_overlay(self):
+        """AI 翻译期间仅局部面板切换且前景文字未留存时，应立即置位 cancel_event、清屏并触发重检"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        orig_thresh = config.get('frame_hash_threshold')
+        config['ai'] = {
+            'base_url': 'https://api.openai.com/v1',
+            'api_key': 'sk-test',
+            'model': 'gpt-4o-mini',
+        }
+        config['active_game_pack'] = 'none'
+        config['frame_hash_threshold'] = 4
+
+        frame1 = np.full((512, 512, 3), 80, dtype=np.uint8)
+        # 仅改变约 12% 局部区域 (global dist 较低而 8x8 local_dist 很高)
+        frame_local_switch = frame1.copy()
+        frame_local_switch[0:180, 0:180] = 245
+
+        ocr_res = [([[20, 20], [160, 20], [160, 50], [20, 50]], '装備編成を開く', 0.96)]
+        cancel_states = []
+        batches = []
+        rechecks = []
+        ai_returned = threading.Event() if 'threading' in globals() else __import__('threading').Event()
+
+        def _slow_ai(chunk, *args, **kwargs):
+            ev = kwargs.get('cancel_event')
+            try:
+                if ev is not None:
+                    ev.wait(timeout=1.5)
+                    cancel_states.append(ev.is_set())
+            finally:
+                ai_returned.set()
+            return {}, ''
+
+        w = worker_mod.TranslationWorker(
+            'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame1
+        )
+        w.batch_start.connect(lambda n: batches.append(n))
+        w.recheck_needed.connect(lambda: rechecks.append(True))
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False), \
+                 patch.object(worker_mod, '_should_use_winrt', return_value=True), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr_res, 1.0)), \
+                 patch.object(worker_mod, '_check_text_retention_winrt', return_value=0.0), \
+                 patch.object(w, '_grab_check_frame', return_value=('ok', frame_local_switch)), \
+                 patch('foxo.translation.translate_ai_chunk', side_effect=_slow_ai):
+                w.run()
+
+            ai_returned.wait(timeout=1.5)
+            self.assertEqual(cancel_states, [True])
+            self.assertEqual(batches, [1, 0])
+            self.assertEqual(rechecks, [True])
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            config['frame_hash_threshold'] = orig_thresh
+            worker_mod.reset_dedup_state()
+
+    def test_prune_stale_clears_old_page_labels_on_page_switch(self):
+        """切到同坐标但内容完全不同的新页面时，发起 AI 前 prune_stale 应清空旧标签而不滞留"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        orig_cache = config.get('enable_cache')
+        orig_inc = config.get('enable_incremental_ocr')
+        orig_temp = config.get('temporal_confirm_frames')
+        config['ai'] = {
+            'base_url': 'https://api.openai.com/v1',
+            'api_key': 'sk-test',
+            'model': 'gpt-4o-mini',
+        }
+        config['active_game_pack'] = 'none'
+        config['enable_cache'] = False
+        config['enable_incremental_ocr'] = False
+        config['temporal_confirm_frames'] = 1
+
+        frame_a = np.full((300, 600, 3), 40, dtype=np.uint8)
+        frame_b = np.full((300, 600, 3), 210, dtype=np.uint8)
+        same_slot = [[120, 100], [360, 100], [360, 132], [120, 132]]
+        ocr_a = [(same_slot, '装備強化を完了する', 0.96)]
+        ocr_b = [(same_slot, 'システム設定メニュー', 0.96)]
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False):
+                w1 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame_a
+                )
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr_a, 1.0)), \
+                     patch('foxo.translation.translate_ai_chunk', return_value=({0: '完成装备强化'}, '')):
+                    w1.run()
+
+                prune_keeps = []
+                w2 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame_b
+                )
+                w2.prune_stale.connect(lambda kb: prune_keeps.append(list(kb)))
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr_b, 1.0)), \
+                     patch('foxo.translation.translate_ai_chunk', return_value=({0: '系统设置菜单'}, '')):
+                    w2.run()
+
+                self.assertEqual(prune_keeps, [[]])
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            config['enable_cache'] = orig_cache
+            config['enable_incremental_ocr'] = orig_inc
+            config['temporal_confirm_frames'] = orig_temp
+            worker_mod.reset_dedup_state()
+
+    def test_static_page_locks_geometry_and_shields_single_frame_ocr_drop(self):
+        """静态页面单帧漏检 1 项应防闪烁跳过；另一项真变化时未变锚定项应锁定原框与对齐"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        orig_inc = config.get('enable_incremental_ocr')
+        orig_temp = config.get('temporal_confirm_frames')
+        config['ai'] = {
+            'base_url': 'https://api.openai.com/v1',
+            'api_key': 'sk-test',
+            'model': 'gpt-4o-mini',
+        }
+        config['active_game_pack'] = 'none'
+        config['enable_incremental_ocr'] = False
+        config['temporal_confirm_frames'] = 1
+
+        frame1 = np.full((400, 600, 3), 90, dtype=np.uint8)
+        box_a = [[100, 60], [220, 60], [220, 90], [100, 90]]
+        box_b = [[100, 140], [220, 140], [220, 170], [100, 170]]
+        box_c = [[100, 220], [220, 220], [220, 250], [100, 250]]
+        ocr1 = [
+            (box_a, '攻撃力アップ', 0.96),
+            (box_b, '防御力アップ', 0.96),
+            (box_c, '移動速度増加', 0.96),
+        ]
+        # 第 2 帧背景未变但 OCR 偶发漏检第 3 项
+        ocr2 = [
+            (box_a, '攻撃力アップ', 0.96),
+            (box_b, '防御力アップ', 0.96),
+        ]
+        # 第 3 帧 box_a 略微抖动 2px，而第 2 项对齐边发生变化，第 3 项真变新文本
+        box_a_jitter = [[101, 61], [218, 61], [218, 89], [101, 89]]
+        box_b_shifted = [[100, 140], [280, 140], [280, 170], [100, 170]]
+        ocr3 = [
+            (box_a_jitter, '攻撃力アップ', 0.95),
+            (box_b_shifted, '防御力アップ', 0.95),
+            (box_c, '魔法耐性強化', 0.96),
+        ]
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False):
+                emitted1 = []
+                w1 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame1
+                )
+                w1.result_ready.connect(lambda b, t, s: emitted1.append((b, t, dict(s))))
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr1, 1.0)), \
+                     patch('foxo.translation.translate_ai_chunk',
+                           return_value=({0: '攻击力提升', 1: '防御力提升', 2: '移动速度提升'}, '')):
+                    w1.run()
+                self.assertEqual(len(emitted1), 3)
+                orig_a_box, _t, orig_a_style = emitted1[0]
+
+                batches2 = []
+                w2 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame1.copy()
+                )
+                w2.batch_start.connect(lambda n: batches2.append(n))
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr2, 1.0)):
+                    w2.run()
+                self.assertEqual(batches2, [])
+                self.assertGreaterEqual(worker_mod.get_stable_text_frames(), 1)
+
+                emitted3 = []
+                w3 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame1.copy()
+                )
+                w3.result_ready.connect(lambda b, t, s: emitted3.append((b, t, dict(s))))
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr3, 1.0)), \
+                     patch('foxo.translation.translate_ai_chunk', return_value=({0: '魔法抗性强化'}, '')):
+                    w3.run()
+                a_items = [it for it in emitted3 if it[1] == '攻击力提升']
+                self.assertEqual(len(a_items), 1)
+                self.assertEqual(a_items[0][0], orig_a_box)
+                self.assertEqual(a_items[0][2].get('align'), orig_a_style.get('align'))
+                self.assertEqual(a_items[0][2].get('anchor_cx'), orig_a_style.get('anchor_cx'))
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            config['enable_incremental_ocr'] = orig_inc
+            config['temporal_confirm_frames'] = orig_temp
+            worker_mod.reset_dedup_state()
+
+    def test_subtitle_typewriter_growth_retranslates_and_updates_inplace_without_fade_blink(self):
+        """打字机字幕显着变长应重新翻译，覆盖层应在原地更新文本而不销毁或从 0 淡入闪烁"""
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+        from foxo.worker import _match_prev_anchored_items, _normalize_ocr_text
+
+        prev_anchored = [{
+            'box': [[200, 900], [420, 900], [420, 930], [200, 930]],
+            'x1': 200.0, 'y1': 900.0, 'x2': 420.0, 'y2': 930.0, 'w': 220.0, 'h': 30.0,
+            'cx': 310.0, 'cy': 915.0,
+            'text': '最初見たときは',
+            'norm': _normalize_ocr_text('最初見たときは'),
+            'translated': '一开始看到的时候',
+            'style': {},
+            'suppressed': False,
+        }]
+        grown = [(
+            [[200, 900], [720, 900], [720, 930], [200, 930]],
+            '最初見たときはほんとにびっくりしたよ',
+        )]
+        all_matched, matched_map = _match_prev_anchored_items(grown, prev_anchored)
+        self.assertFalse(all_matched)
+        self.assertNotIn(0, matched_map)
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            ov.begin_batch(1)
+            ov.add_result([[200, 900], [420, 900], [420, 930], [200, 930]], '一开始看到的时候')
+            ov.finish_batch()
+            lbl1 = ov.labels[0]
+            lbl1_id = id(lbl1)
+
+            ov.begin_batch(1)
+            ov.add_result(
+                [[200, 900], [640, 900], [640, 930], [200, 930]],
+                '一开始看到的时候真的吓了一跳呢',
+            )
+            ov.finish_batch()
+            self.assertEqual(len(ov.labels), 1)
+            self.assertEqual(id(ov.labels[0]), lbl1_id)
+            self.assertEqual(ov.labels[0].text(), '一开始看到的时候真的吓了一跳呢')
+            self.assertGreaterEqual(ov.labels[0].fadeOpacity, 0.99)
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_numeric_stat_change_not_swallowed_by_fuzzy_anchor(self):
+        """属性数值变化不得被跨帧模糊锚定误认为抖动而吞掉"""
+        from foxo.worker import _match_prev_anchored_items, _normalize_ocr_text
+
+        prev_anchored = [{
+            'box': [[100, 100], [280, 100], [280, 130], [100, 130]],
+            'x1': 100.0, 'y1': 100.0, 'x2': 280.0, 'y2': 130.0, 'w': 180.0, 'h': 30.0,
+            'cx': 190.0, 'cy': 115.0,
+            'text': '攻撃力1200です',
+            'norm': _normalize_ocr_text('攻撃力1200です'),
+            'translated': '攻击力为1200',
+            'style': {},
+            'suppressed': False,
+        }]
+        changed = [([[100, 100], [280, 100], [280, 130], [100, 130]], '攻撃力1300です')]
+        all_matched, matched_map = _match_prev_anchored_items(changed, prev_anchored)
+        self.assertFalse(all_matched)
+        self.assertEqual(matched_map, {})
+
+    def test_overlay_begin_batch_never_leaks_zombie_labels_across_interrupted_batches(self):
+        """未 finish_batch 的中断批次后再开新批次或发空批次，绝不得残留游离僵尸子标签"""
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay, _OverlayTextLabel
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            box1 = [[100, 100], [260, 100], [260, 130], [100, 130]]
+            box2 = [[100, 200], [260, 200], [260, 230], [100, 230]]
+            box3 = [[500, 500], [660, 500], [660, 530], [500, 530]]
+
+            ov.begin_batch(2)
+            ov.add_result(box1, '旧页第一项')
+            ov.add_result(box2, '旧页第二项')
+            ov.finish_batch()
+            self.assertEqual(len(ov.findChildren(_OverlayTextLabel)), 2)
+
+            # 模拟切页/刷新中断：prune_stale(keep_boxes=[box1]) 后未调 finish_batch，直接触发下一次 begin_batch
+            ov.begin_batch(2)
+            ov.prune_stale(keep_boxes=[box1])
+            self.assertEqual(len(ov._stale_labels), 1)
+
+            ov.begin_batch(1)
+            ov.add_result(box3, '全新页面')
+            ov.finish_batch()
+
+            alive = ov.findChildren(_OverlayTextLabel)
+            self.assertEqual([lbl.text() for lbl in alive], ['全新页面'])
+
+            ov.begin_batch(0)
+            self.assertEqual(ov.findChildren(_OverlayTextLabel), [])
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_retention_fast_path_low_score_falls_back_to_full_tiling_no_false_flash(self):
+        """0.75x 快捷留存识别漏检未达阈值时，必须回退完整分片核验，避免误判切页引起闪屏"""
+        from unittest.mock import patch
+        from foxo import worker as worker_mod
+
+        img_1080p = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        orig_texts = ['クエスト確認', 'スキル編成', '装備一覧', 'ターゲット詳細']
+        fast_only = [([[100, 100], [240, 100], [240, 130], [100, 130]], 'クエスト確認', 0.95)]
+        full_all = [
+            ([[100, 100], [240, 100], [240, 130], [100, 130]], 'クエスト確認', 0.95),
+            ([[100, 200], [240, 200], [240, 230], [100, 230]], 'スキル編成', 0.95),
+            ([[100, 700], [240, 700], [240, 730], [100, 730]], '装備一覧', 0.95),
+            ([[100, 820], [260, 820], [260, 850], [100, 850]], 'ターゲット詳細', 0.95),
+        ]
+
+        with patch.object(worker_mod, '_HAS_WINRT_OCR', True), \
+             patch.object(worker_mod._winrt_ocr, 'recognize', return_value=fast_only) as mock_fast, \
+             patch.object(worker_mod, '_run_winrt_with_tiling', return_value=full_all) as mock_tile:
+            score = worker_mod._check_text_retention_winrt(
+                img_1080p, orig_texts, 'ja', 'zh-CN', orig_boxes=None, min_retention=0.55
+            )
+
+        self.assertGreaterEqual(mock_fast.call_count, 1)
+        self.assertEqual(mock_tile.call_count, 1)
+        self.assertAlmostEqual(score, 1.0, places=3)
+
+    def test_single_frame_drop_shield_does_not_freeze_vanished_text_on_static_page(self):
+        """浅底细字真实消失不得被单帧漏检保护误留；触发 1 帧保护时须置空 prev_frame 防锁死"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        orig_inc = config.get('enable_incremental_ocr')
+        orig_temp = config.get('temporal_confirm_frames')
+        config['ai'] = {
+            'base_url': 'https://api.openai.com/v1',
+            'api_key': 'sk-test',
+            'model': 'gpt-4o-mini',
+        }
+        config['active_game_pack'] = 'none'
+        config['enable_incremental_ocr'] = False
+        config['temporal_confirm_frames'] = 1
+
+        box_a = [[100, 60], [220, 60], [220, 90], [100, 90]]
+        box_b = [[100, 140], [220, 140], [220, 170], [100, 170]]
+        box_c = [[100, 220], [220, 220], [220, 250], [100, 250]]
+        frame1 = np.full((400, 600, 3), 240, dtype=np.uint8)
+        # 在 box_c 区域绘制约 5% 像素细字笔画，第 2 帧抹除该细字（整体均值差小但局部变化超过 3%）
+        frame1_with_stroke = frame1.copy()
+        frame1_with_stroke[228:230, 105:210] = 60
+
+        ocr_all = [
+            (box_a, '攻撃力アップ', 0.96),
+            (box_b, '防御力アップ', 0.96),
+            (box_c, '移動速度増加', 0.96),
+        ]
+        ocr_ab = [
+            (box_a, '攻撃力アップ', 0.96),
+            (box_b, '防御力アップ', 0.96),
+        ]
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False):
+                w1 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame1_with_stroke
+                )
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr_all, 1.0)), \
+                     patch('foxo.translation.translate_ai_chunk',
+                           return_value=({0: '攻击力提升', 1: '防御力提升', 2: '移动速度提升'}, '')):
+                    w1.run()
+                self.assertEqual(len(worker_mod._state.last_anchored_items), 3)
+
+                # frame1 (抹除 box_c 笔画)：不能再误触发单帧漏检保护，直接更新为仅剩 2 项
+                w_vanished = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame1.copy()
+                )
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr_ab, 1.0)):
+                    w_vanished.run()
+                self.assertEqual(len(worker_mod._state.last_anchored_items), 2)
+
+                # 同画面未变但 OCR 偶发漏掉 1 项：触发 1 帧保护时须清空 prev_frame 并发 recheck_needed
+                rechecks = []
+                w_glitch = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame1.copy()
+                )
+                w_glitch.recheck_needed.connect(lambda: rechecks.append(True))
+                with patch.object(worker_mod, '_run_ocr_on_image', return_value=([ocr_ab[0]], 1.0)):
+                    w_glitch.run()
+                self.assertEqual(rechecks, [True])
+                self.assertIsNone(worker_mod._state.prev_frame)
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            config['enable_incremental_ocr'] = orig_inc
+            config['temporal_confirm_frames'] = orig_temp
+            worker_mod.reset_dedup_state()
+
+    def test_dirty_rect_skip_checks_anchored_box_stroke_change(self):
+        """fast 档高块阈值下若已锚定浅底细字消失（块 MAD < 阈值），仍应检测笔画像素变化而不跳过 OCR"""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+        from foxo.dxgi_capture import compute_dirty_rects
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        orig_inc = config.get('enable_incremental_ocr')
+        orig_bs = config.get('dirty_block_size')
+        orig_th = config.get('dirty_threshold')
+        orig_temp = config.get('temporal_confirm_frames')
+        config['ai'] = {
+            'base_url': 'https://api.openai.com/v1',
+            'api_key': 'sk-test',
+            'model': 'gpt-4o-mini',
+        }
+        config['active_game_pack'] = 'none'
+        config['enable_incremental_ocr'] = True
+        config['dirty_block_size'] = 48
+        config['dirty_threshold'] = 12
+        config['temporal_confirm_frames'] = 1
+
+        frame_plain = np.full((384, 384, 3), 240, dtype=np.uint8)
+        frame_text = frame_plain.copy()
+        # 2px 细暗字线条：48x48 块 MAD ≈ 6.7 < 12，但框内强变化像素占比 ≈ 7.6% >= 3%
+        frame_text[58:60, 52:140] = 80
+        self.assertEqual(compute_dirty_rects(frame_text, frame_plain, block_size=48, threshold=12), [])
+
+        box_stroke = [[48, 48], [144, 48], [144, 72], [48, 72]]
+        ocr_text = [(box_stroke, '閉じる', 0.96)]
+        ocr_calls = []
+
+        def _ocr_side(im, src_lang, mode, use_multi_scale=False):
+            ocr_calls.append(len(ocr_calls))
+            return (ocr_text if len(ocr_calls) == 1 else []), 1.0
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False):
+                w1 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame_text
+                )
+                with patch.object(worker_mod, '_run_ocr_on_image', side_effect=_ocr_side), \
+                     patch('foxo.translation.translate_ai_chunk', return_value=({0: '关闭'}, '')):
+                    w1.run()
+
+                w2 = worker_mod.TranslationWorker(
+                    'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame_plain
+                )
+                with patch.object(worker_mod, '_run_ocr_on_image', side_effect=_ocr_side):
+                    w2.run()
+
+                self.assertEqual(len(ocr_calls), 2)
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            config['enable_incremental_ocr'] = orig_inc
+            config['dirty_block_size'] = orig_bs
+            config['dirty_threshold'] = orig_th
+            config['temporal_confirm_frames'] = orig_temp
+            worker_mod.reset_dedup_state()
+
+    def test_clean_ocr_text_strips_icon_digits_but_preserves_real_counters(self):
+        """OCR 行首图标误识数字/标点应被剥离，但合法量词与编号、词库词条须完整保留"""
+        from foxo.worker import _clean_ocr_text
+
+        self.assertEqual(_clean_ocr_text('9観測で獲得', 'ja'), '観測で獲得')
+        self.assertEqual(_clean_ocr_text('0設定', 'ja'), '設定')
+        self.assertEqual(_clean_ocr_text('4衣装', 'ja'), '衣装')
+        self.assertEqual(_clean_ocr_text('・,ヘッドアクセサリー', 'ja'), 'ヘッドアクセサリー')
+        self.assertEqual(_clean_ocr_text('報酬を獲得てきます9', 'ja'), '報酬を獲得てきます。')
+        self.assertEqual(_clean_ocr_text('…続いて', 'ja'), '…続いて')
+
+        for kept in [
+            '1回観測',
+            '7日間ログインボーナス',
+            '2セット効果',
+            '5種類の異なるキボ',
+            '◆農園本部◆',
+            '01キボ小屋',
+        ]:
+            self.assertEqual(_clean_ocr_text(kept, 'ja'), kept)
+
+    def test_ocr_garbage_filter_rejects_zero_runs_hud_uid_and_single_char_noise(self):
+        """连续 0000000、HUD 长 UID 及单字夹杂噪点应被拦截，合法含数字游戏词条须放行"""
+        from foxo.worker import _is_untranslated_echo, _should_translate
+
+        for junk in [
+            '0000000',
+            'は0000009',
+            '・0 0・0の00000 00000',
+            '320mS団D : 349937633580',
+            '915360ー',
+            '74を',
+            '1ル',
+            '0の0',
+        ]:
+            self.assertFalse(
+                _should_translate(junk, 'ja', 'zh-CN'),
+                f'Expected OCR garbage to be rejected: {junk}',
+            )
+
+        for valid in [
+            '秘虹晶X1000',
+            '攻撃力 +15%',
+            '26円',
+            '☆5アニマ',
+            'キ在庫数/ 5000',
+        ]:
+            self.assertTrue(
+                _should_translate(valid, 'ja', 'zh-CN'),
+                f'Expected valid Japanese UI text to pass: {valid}',
+            )
+
+        self.assertTrue(_is_untranslated_echo('テスト', '0000000', 'ja', 'zh-CN'))
+        self.assertFalse(_is_untranslated_echo('テスト', '100000', 'ja', 'zh-CN'))
+
+    def test_winrt_trim_leading_icon_words_tightens_box(self):
+        """WinRT 行首与正文分离的图标词元应被移除，真实数字+量词组合保持不变"""
+        from types import SimpleNamespace
+        from foxo.ocr_winrt import _trim_leading_icon_words
+
+        w_icon = SimpleNamespace(
+            text='9',
+            bounding_rect=SimpleNamespace(x=100.0, y=200.0, width=16.0, height=20.0),
+        )
+        w_body = SimpleNamespace(
+            text='観測で獲得',
+            bounding_rect=SimpleNamespace(x=128.0, y=200.0, width=100.0, height=20.0),
+        )
+        trimmed = _trim_leading_icon_words([w_icon, w_body])
+        self.assertEqual([w.text for w in trimmed], ['観測で獲得'])
+
+        w_num = SimpleNamespace(
+            text='1',
+            bounding_rect=SimpleNamespace(x=100.0, y=200.0, width=12.0, height=20.0),
+        )
+        w_cnt = SimpleNamespace(
+            text='回観測',
+            bounding_rect=SimpleNamespace(x=124.0, y=200.0, width=60.0, height=20.0),
+        )
+        kept = _trim_leading_icon_words([w_num, w_cnt])
+        self.assertEqual([w.text for w in kept], ['1', '回観測'])
+
+
+class TestTranslationTestDialogAndCentering(unittest.TestCase):
+    def test_translation_test_dialog_displays_live_ttft_speed_and_retests(self):
+        """测试弹窗应立即显示实时首字延迟、Token 速度与译文，且重复测试不触发 QThread 已销毁异常"""
+        import time
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.ui.settings_window import SettingsWindow, _TranslationTestDialog
+
+        app = QApplication.instance() or QApplication([])
+        orig_src = config.get('translation_source')
+        orig_ai = dict(config.get('ai') or {})
+        win = None
+        dlg = None
+        try:
+            config['translation_source'] = 'ai'
+            config['ai'] = {
+                'base_url': 'https://api.openai.com/v1',
+                'api_key': 'sk-test',
+                'model': 'gpt-4o-mini',
+            }
+            with patch.object(SettingsWindow, '_preload_ocr'), \
+                 patch.object(SettingsWindow, '_init_global_hotkeys'):
+                win = SettingsWindow()
+            win.setAttribute(Qt.WA_DontShowOnScreen, True)
+
+            def _fake_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', base_url='',
+                            model='', metrics_out=None, on_item=None, cancel_event=None,
+                            include_usage=False, on_first_token=None, on_delta=None):
+                if on_first_token is not None:
+                    on_first_token(320)
+                time.sleep(0.02)
+                if isinstance(metrics_out, dict):
+                    metrics_out.update({
+                        'model': model,
+                        'ttft_ms': 320,
+                        'total_ms': 820,
+                        'output_tokens': 21,
+                        'tokens_per_sec': 40.0,
+                        'tokens_estimated': False,
+                        'is_stream': True,
+                    })
+                return {0: '魔法攻击力提升15%，技能冷却时间缩短10秒。'}, ''
+
+            dlg = _TranslationTestDialog(
+                parent=win.settings_panel,
+                provider='ai',
+                retiring_threads=win.settings_panel._retiring_threads,
+            )
+            dlg.ai_latency.connect(win.on_ai_latency)
+
+            with patch('foxo.translation.translate_ai_chunk', side_effect=_fake_chunk):
+                for _attempt in range(2):
+                    dlg.start_test()
+                    deadline = time.monotonic() + 3.0
+                    while dlg._running and time.monotonic() < deadline:
+                        app.processEvents()
+                        time.sleep(0.01)
+                    # 清空 finished/deleteLater 队列，确保第二轮验证已清理线程引用不报 RuntimeError
+                    for _ in range(10):
+                        app.processEvents()
+                        time.sleep(0.005)
+                    self.assertFalse(dlg._running)
+                    self.assertEqual(dlg.ttft_value_label.text(), '320ms')
+                    self.assertEqual(dlg.speed_value_label.text(), '40.0 tok/s')
+                    self.assertIn('21 tok', dlg.speed_sub_label.text())
+                    self.assertEqual(dlg.total_value_label.text(), '820ms')
+                    self.assertIn('魔法攻击力提升15%', dlg.result_label.text())
+                    self.assertIn('320ms', win.ttft_label.text())
+        finally:
+            if dlg is not None:
+                dlg.close()
+            if win is not None:
+                win.close()
+            config['translation_source'] = orig_src
+            config['ai'] = orig_ai
+
+    def test_settings_panel_test_translation_cancels_cleanly_on_early_close(self):
+        """点击测试后立即弹窗，请求未结束前关闭弹窗应取消线程并安全退出"""
+        import time
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt, QTimer
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.ui.settings_window import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        orig_src = config.get('translation_source')
+        orig_ai = dict(config.get('ai') or {})
+        win = None
+        try:
+            config['translation_source'] = 'ai'
+            config['ai'] = {
+                'base_url': 'https://api.openai.com/v1',
+                'api_key': 'sk-test',
+                'model': 'gpt-4o-mini',
+            }
+            with patch.object(SettingsWindow, '_preload_ocr'), \
+                 patch.object(SettingsWindow, '_init_global_hotkeys'):
+                win = SettingsWindow()
+            win.setAttribute(Qt.WA_DontShowOnScreen, True)
+
+            cancelled_seen = []
+
+            def _blocking_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', base_url='',
+                                model='', metrics_out=None, on_item=None, cancel_event=None,
+                                include_usage=False, on_first_token=None, on_delta=None):
+                if cancel_event is not None:
+                    cancel_event.wait(2.0)
+                    cancelled_seen.append(cancel_event.is_set())
+                return {}, ''
+
+            def _close_soon():
+                dlg = getattr(win.settings_panel, '_test_dialog', None)
+                if dlg is not None:
+                    dlg.reject()
+
+            QTimer.singleShot(80, _close_soon)
+            with patch('foxo.translation.translate_ai_chunk', side_effect=_blocking_chunk):
+                win.settings_panel._test_translation()
+            win.settings_panel.wait_threads(2000)
+            self.assertEqual(cancelled_seen, [True])
+        finally:
+            if win is not None:
+                win.close()
+            config['translation_source'] = orig_src
+            config['ai'] = orig_ai
+
+    def test_show_foxo_message_box_centers_on_top_level_window(self):
+        """子控件调用 show_foxo_message_box 时应基于顶层窗口居中定位而非局部坐标"""
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QWidget, QMessageBox
+        from foxo.ui.widgets import FoxoMessageDialog, show_foxo_message_box
+
+        app = QApplication.instance() or QApplication([])
+        top = QWidget()
+        top.setAttribute(Qt.WA_DontShowOnScreen, True)
+        top.setGeometry(320, 240, 700, 500)
+        child = QWidget(top)
+        child.setGeometry(0, 0, 120, 80)
+        moved_to = []
+        try:
+            orig_move = FoxoMessageDialog.move
+
+            def _capture_move(dlg_self, *args):
+                if len(args) == 2:
+                    moved_to.append((args[0], args[1]))
+                return orig_move(dlg_self, *args)
+
+            with patch.object(FoxoMessageDialog, 'move', _capture_move), \
+                 patch.object(FoxoMessageDialog, 'exec', return_value=QMessageBox.Ok):
+                show_foxo_message_box(child, QMessageBox.Information, '标题', '正文内容')
+
+            self.assertTrue(moved_to)
+            mx, my = moved_to[-1]
+            # 顶层窗口中心 (670, 490)，远大于局部子控件中心 (60, 40)
+            self.assertGreater(mx, 250)
+            self.assertGreater(my, 200)
+        finally:
+            top.close()
+
+
+class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
+    def test_ocr_models_path_resolution_and_mirror_fallback_download(self):
+        import os
+        import tempfile
+        from unittest.mock import MagicMock, patch
+        from foxo import ocr_models
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch.object(ocr_models._config_mod, 'OCR_MODELS_DIR', tmpdir), \
+                 patch.object(ocr_models._config_mod, 'BUNDLE_DIR', tmpdir):
+                self.assertFalse(ocr_models.is_japan_rec_model_ready())
+                self.assertEqual(ocr_models.get_japan_rec_model_paths(), (None, None))
+
+                fail_resp = MagicMock()
+                fail_resp.status_code = 503
+                onnx_payload = b'O' * (ocr_models.JAPAN_REC_MIN_BYTES + 10)
+                dict_payload = 'あ\nい\nう\n'.encode('utf-8') * 30
+
+                onnx_resp = MagicMock()
+                onnx_resp.status_code = 200
+                onnx_resp.headers = {'content-length': str(len(onnx_payload))}
+                onnx_resp.iter_content.return_value = [onnx_payload[:600000], onnx_payload[600000:]]
+
+                dict_resp = MagicMock()
+                dict_resp.status_code = 200
+                dict_resp.headers = {'content-length': str(len(dict_payload))}
+                dict_resp.iter_content.return_value = [dict_payload]
+
+                with patch('foxo.ocr_models.requests.get', side_effect=[fail_resp, onnx_resp, dict_resp]):
+                    p_onnx, p_dict = ocr_models.download_japan_rec_model()
+
+                self.assertTrue(os.path.isfile(p_onnx))
+                self.assertTrue(os.path.isfile(p_dict))
+                self.assertFalse(os.path.exists(p_onnx + '.tmp'))
+                self.assertTrue(ocr_models.is_japan_rec_model_ready())
+                self.assertEqual(ocr_models.get_japan_rec_model_paths(), (p_onnx, p_dict))
+
+    def test_should_use_winrt_auto_prefers_directml_jp_model_and_falls_back(self):
+        from unittest.mock import patch
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        orig_engine = config.get('ocr_engine')
+        orig_dml = config.get('use_directml')
+        orig_jp = config.get('ocr_rapid_jp_model')
+        try:
+            config['ocr_engine'] = 'auto'
+            config['use_directml'] = True
+            config['ocr_rapid_jp_model'] = True
+
+            with patch.object(worker_mod, '_HAS_WINRT_OCR', True), \
+                 patch.object(worker_mod._winrt_ocr, 'has_language', return_value=True), \
+                 patch.object(worker_mod, 'is_directml_available', return_value=True), \
+                 patch.object(worker_mod, 'is_japan_rec_model_ready', return_value=True):
+                self.assertFalse(worker_mod._should_use_winrt('ja'))
+                # 用户显式强制 WinRT 时仍走 WinRT
+                config['ocr_engine'] = 'winrt'
+                self.assertTrue(worker_mod._should_use_winrt('ja'))
+                # 切回 auto 后关闭 DirectML -> 自动回退 WinRT
+                config['ocr_engine'] = 'auto'
+                config['use_directml'] = False
+                self.assertTrue(worker_mod._should_use_winrt('ja'))
+                # 显式指定 RapidOCR -> 始终返回 False
+                config['ocr_engine'] = 'rapidocr'
+                self.assertFalse(worker_mod._should_use_winrt('ja'))
+        finally:
+            config['ocr_engine'] = orig_engine
+            config['use_directml'] = orig_dml
+            config['ocr_rapid_jp_model'] = orig_jp
+
+    def test_get_ocr_passes_japan_model_and_rebuilds_on_config_toggle(self):
+        from unittest.mock import MagicMock, patch
+        import rapidocr_onnxruntime
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        orig_dml = config.get('use_directml')
+        orig_jp = config.get('ocr_rapid_jp_model')
+        calls = []
+
+        def _fake_rapid(**kwargs):
+            calls.append(dict(kwargs))
+            m = MagicMock()
+            m.text_rec = MagicMock()
+            return m
+
+        try:
+            worker_mod.reset_ocr_engine()
+            config['use_directml'] = True
+            config['ocr_rapid_jp_model'] = True
+            with patch.object(rapidocr_onnxruntime, 'RapidOCR', side_effect=_fake_rapid), \
+                 patch.object(worker_mod, 'is_directml_available', return_value=True), \
+                 patch.object(worker_mod, 'get_japan_rec_model_paths', return_value=('/tmp/jp.onnx', '/tmp/jp.txt')):
+                m1 = worker_mod._get_ocr()
+                m2 = worker_mod._get_ocr()
+                self.assertIs(m1, m2)
+                self.assertEqual(len(calls), 1)
+                self.assertIs(calls[0]['use_cls'], False)
+                self.assertEqual(calls[0]['rec_model_path'], '/tmp/jp.onnx')
+                self.assertEqual(calls[0]['rec_keys_path'], '/tmp/jp.txt')
+                self.assertEqual(m1.text_rec.rec_batch_num, 16)
+
+                # 切换 DirectML 开关后应重建引擎并调整 batch_num
+                config['use_directml'] = False
+                m3 = worker_mod._get_ocr()
+                self.assertIsNot(m3, m1)
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(m3.text_rec.rec_batch_num, 32)
+        finally:
+            worker_mod.reset_ocr_engine()
+            config['use_directml'] = orig_dml
+            config['ocr_rapid_jp_model'] = orig_jp
+
+    def test_worker_ai_bounded_concurrency_caps_inflight_requests(self):
+        import threading
+        import time
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        orig_turbo = config.get('ai_turbo_concurrency')
+        orig_max_c = config.get('ai_max_concurrency')
+        orig_csize = config.get('ai_turbo_chunk_size')
+        orig_temp = config.get('temporal_confirm_frames')
+        orig_inc = config.get('enable_incremental_ocr')
+
+        config['ai'] = {
+            'base_url': 'https://api.deepseek.com/v1',
+            'api_key': 'sk-test',
+            'model': 'deepseek-flash',
+        }
+        config['active_game_pack'] = 'none'
+        config['ai_turbo_concurrency'] = True
+        config['ai_max_concurrency'] = 2
+        config['ai_turbo_chunk_size'] = 1
+        config['temporal_confirm_frames'] = 1
+        config['enable_incremental_ocr'] = False
+
+        ocr_res = [
+            ([[100, 20 + i * 110], [280, 20 + i * 110], [280, 50 + i * 110], [100, 50 + i * 110]], f'アイテム名称{i}', 0.96)
+            for i in range(5)
+        ]
+        frame = np.full((600, 600, 3), 50, dtype=np.uint8)
+        lock = threading.Lock()
+        inflight = [0]
+        peak_inflight = [0]
+
+        def _fake_chunk(batch, *_a, **_kw):
+            with lock:
+                inflight[0] += 1
+                peak_inflight[0] = max(peak_inflight[0], inflight[0])
+            time.sleep(0.04)
+            with lock:
+                inflight[0] -= 1
+            return {orig_idx: f'道具{orig_idx}' for orig_idx, _ in batch}, ''
+
+        emitted = []
+        w = worker_mod.TranslationWorker(
+            'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame
+        )
+        w.result_ready.connect(lambda _b, t, _s: emitted.append(t))
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False), \
+                 patch.object(worker_mod, '_should_use_winrt', return_value=True), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr_res, 1.0)), \
+                 patch('foxo.translation.translate_ai_chunk', side_effect=_fake_chunk):
+                w.run()
+
+            self.assertEqual(len(emitted), 5)
+            self.assertLessEqual(peak_inflight[0], 2)
+            self.assertGreaterEqual(peak_inflight[0], 1)
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            config['ai_turbo_concurrency'] = orig_turbo
+            config['ai_max_concurrency'] = orig_max_c
+            config['ai_turbo_chunk_size'] = orig_csize
+            config['temporal_confirm_frames'] = orig_temp
+            config['enable_incremental_ocr'] = orig_inc
+            worker_mod.reset_dedup_state()
+
+
+class TestOverlayTypographyCalibrationAndLayout(unittest.TestCase):
+    def test_tighten_rapidocr_box_trims_inflation_without_distorting_small_squares(self):
+        from foxo.worker import _tighten_rapidocr_box, _box_rect
+
+        horiz = [[100.0, 200.0], [260.0, 200.0], [260.0, 232.0], [100.0, 232.0]]
+        tight = _tighten_rapidocr_box(horiz)
+        x1, y1, x2, y2, w, h = _box_rect(tight)
+        self.assertAlmostEqual(y1, 200.0 + 32.0 * 0.13, places=2)
+        self.assertAlmostEqual(y2, 232.0 - 32.0 * 0.13, places=2)
+        self.assertGreater(w, 150.0)
+        self.assertLess(h, 32.0)
+
+        small_sq = [[10.0, 10.0], [24.0, 10.0], [24.0, 24.0], [10.0, 24.0]]
+        self.assertEqual(_tighten_rapidocr_box(small_sq), small_sq)
+
+    def test_overlay_shrinks_and_wraps_long_text_without_pushing_neighbors(self):
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            # 1) 窄按钮长译文：应将像素字号缩小至 0.82x 以下（最低 9px）而非横向撑爆
+            dx, dy, fw, fh, fpx, _ = ov._compute_label_geometry(
+                '立即确认当前装备强化效果', 100, 24, 120, 100,
+                style_info={'align': 'center', 'line_count': 1, 'line_h': 24},
+            )
+            self.assertLessEqual(fpx, 14)
+            self.assertGreaterEqual(fpx, 9)
+            self.assertLessEqual(fw, 122)
+
+            # 2) 极长单行溢槽文本：应自动折行成紧凑多行而非横向爆出
+            dx_w, dy_w, fw_w, fh_w, fpx_w, _ = ov._compute_label_geometry(
+                '在战斗中释放共鸣技能时额外提升全队暴击率与技能伤害加成', 160, 24, 200, 260,
+                style_info={'align': 'left', 'line_count': 1, 'line_h': 24},
+            )
+            self.assertLessEqual(fw_w, 205)
+            self.assertGreater(fh_w, 30)
+
+            # 3) 紧密堆叠菜单行（y=100..122 与 y=124..146）不得触发多米诺避让挤飞
+            ov.begin_batch(2)
+            ov.add_result(
+                [[100, 100], [260, 100], [260, 122], [100, 122]],
+                '任务详情',
+                style_info={'bg': (30, 34, 44), 'fg': '#f8fafc', 'align': 'left', 'line_count': 1, 'line_h': 22},
+            )
+            ov.add_result(
+                [[100, 124], [260, 124], [260, 146], [100, 146]],
+                '装备列表',
+                style_info={'bg': (30, 34, 44), 'fg': '#f8fafc', 'align': 'left', 'line_count': 1, 'line_h': 22},
+            )
+            ov.finish_batch()
+            self.assertEqual(len(ov.labels), 2)
+            self.assertLess(abs(ov.labels[0].y() - 100), 6)
+            self.assertLess(abs(ov.labels[1].y() - 124), 6)
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" role="img" aria-label="Foxo Core Capabilities Bento Grid">
+  <rect x="1" y="1" width="958" height="378" rx="22" fill="#FAF8F5" stroke="#EAE6E1" stroke-width="1.2"/>
+
+  <!-- Card 1 -->
+  <g transform="translate(18, 19)">
+    <rect width="296" height="162" rx="16" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="1"/>
+    <path d="M 36 26 L 44 29.5 V 35.5 C 44 40.5 40.5 44.2 36 45.8 C 31.5 44.2 28 40.5 28 35.5 V 29.5 Z"
+          fill="none" stroke="#DC7B45" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M 32.5 36 L 35 38.5 L 39.8 33.5" fill="none" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="66" y="34" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">Zero-Injection Safety</text>
+    <text x="66" y="51" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="11" font-weight="500" fill="#B55E31">External Capture · Click-Through</text>
+    <text x="18" y="82" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">No DLL injection, memory reads, or file edits.</text>
+    <text x="18" y="101" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">Safe alongside kernel anti-cheat systems.</text>
+    <rect x="18" y="122" width="260" height="23" rx="6" fill="#F8F6F3" stroke="#EAE6E1" stroke-width="1"/>
+    <text x="27" y="137" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="9.6" font-weight="600" fill="#44403C">WS_EX_TRANSPARENT | WS_EX_NOACTIVATE</text>
+  </g>
+
+  <!-- Card 2 -->
+  <g transform="translate(332, 19)">
+    <rect width="296" height="162" rx="16" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="1"/>
+    <rect x="27" y="29" width="18" height="14" rx="3" fill="none" stroke="#DC7B45" stroke-width="1.8"/>
+    <path d="M 29 43 L 43 29" fill="none" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="66" y="34" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">Anti-Self-Capture</text>
+    <text x="66" y="51" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="11" font-weight="500" fill="#B55E31">Clean OCR · Zero Feedback Loops</text>
+    <text x="18" y="82" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">Excludes Foxo labels from desktop capture</text>
+    <text x="18" y="101" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">so OCR always reads clean original game UI.</text>
+    <rect x="18" y="122" width="184" height="23" rx="6" fill="#F8F6F3" stroke="#EAE6E1" stroke-width="1"/>
+    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#44403C">WDA_EXCLUDEFROMCAPTURE</text>
+  </g>
+
+  <!-- Card 3 -->
+  <g transform="translate(646, 19)">
+    <rect width="296" height="162" rx="16" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="1"/>
+    <path d="M 27 32 V 28 H 31 M 41 28 H 45 V 32 M 45 40 V 44 H 41 M 31 44 H 27 V 40"
+          fill="none" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="29" y1="36" x2="43" y2="36" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="66" y="34" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">DirectML GPU &amp; Hybrid OCR</text>
+    <text x="66" y="51" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="11" font-weight="500" fill="#B55E31">JP PP-OCRv4 + WinRT Fallback</text>
+    <text x="18" y="82" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">DXGI dirty-rect capture with GPU PP-OCRv4</text>
+    <text x="18" y="101" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">and token-level icon/HUD noise cleaning.</text>
+    <rect x="18" y="122" width="244" height="23" rx="6" fill="#F8F6F3" stroke="#EAE6E1" stroke-width="1"/>
+    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#44403C">DirectML GPU · PP-OCRv4 / WinRT</text>
+  </g>
+
+  <!-- Card 4 -->
+  <g transform="translate(18, 199)">
+    <rect width="296" height="162" rx="16" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="1"/>
+    <path d="M 36 27 L 38.2 33.8 L 45 36 L 38.2 38.2 L 36 45 L 33.8 38.2 L 27 36 L 33.8 33.8 Z"
+          fill="none" stroke="#DC7B45" stroke-width="1.7" stroke-linejoin="round"/>
+    <text x="66" y="34" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">Turbo AI &amp; Game Packs</text>
+    <text x="66" y="51" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="11" font-weight="500" fill="#B55E31">Express Lane · 3-Tier Matching</text>
+    <text x="18" y="82" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">Long-text express lane + fine chunks share</text>
+    <text x="18" y="101" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">Prompt Cache; {0} templates hit in 0ms.</text>
+    <rect x="18" y="122" width="252" height="23" rx="6" fill="#F8F6F3" stroke="#EAE6E1" stroke-width="1"/>
+    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#44403C">Turbo Concurrency · Prompt Cache</text>
+  </g>
+
+  <!-- Card 5 -->
+  <g transform="translate(332, 199)">
+    <rect width="296" height="162" rx="16" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="1"/>
+    <rect x="27" y="27" width="12" height="12" rx="3" fill="none" stroke="#DC7B45" stroke-width="1.8"/>
+    <rect x="33" y="33" width="12" height="12" rx="3" fill="#FDF5EE" stroke="#DC7B45" stroke-width="1.8"/>
+    <text x="66" y="34" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">Adaptive Color Blending</text>
+    <text x="66" y="51" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="11" font-weight="500" fill="#B55E31">Borderless Fit · High-DPI Ready</text>
+    <text x="18" y="82" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">Samples perimeter background median and</text>
+    <text x="18" y="101" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">high-contrast ink with physical-pixel DPR sync.</text>
+    <rect x="18" y="122" width="198" height="23" rx="6" fill="#F8F6F3" stroke="#EAE6E1" stroke-width="1"/>
+    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#44403C">92% Opacity · DPR Aware</text>
+  </g>
+
+  <!-- Card 6 -->
+  <g transform="translate(646, 199)">
+    <rect width="296" height="162" rx="16" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="1"/>
+    <line x1="27" y1="31" x2="45" y2="31" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="33" cy="31" r="2.5" fill="#FFFFFF" stroke="#DC7B45" stroke-width="1.8"/>
+    <line x1="27" y1="41" x2="45" y2="41" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="40" cy="41" r="2.5" fill="#FFFFFF" stroke="#DC7B45" stroke-width="1.8"/>
+    <text x="66" y="34" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">Global Hotkeys &amp; 60fps UI</text>
+    <text x="66" y="51" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="11" font-weight="500" fill="#B55E31">Simple / Pro Mode · Warm Porcelain</text>
+    <text x="18" y="82" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">Toggle with F6, hide/show overlay via F7,</text>
+    <text x="18" y="101" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="12" fill="#78716C">preempt &amp; rescan via F8 with 3 motion tiers.</text>
+    <rect x="18" y="122" width="198" height="23" rx="6" fill="#F8F6F3" stroke="#EAE6E1" stroke-width="1"/>
+    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#44403C">F6 / F7 / F8 · Noto Sans SC</text>
+  </g>
+</svg>

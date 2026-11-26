@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" width="960" height="330" role="img" aria-label="Foxo - 零注入、反作弊安全的实时游戏 UI 原地覆盖翻译工具">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#FAF8F5"/>
+      <stop offset="100%" stop-color="#F6F3EF"/>
+    </linearGradient>
+    <radialGradient id="apricotGlow" cx="78%" cy="18%" r="48%">
+      <stop offset="0%" stop-color="#F5D8C0" stop-opacity="0.42"/>
+      <stop offset="55%" stop-color="#FDF5EE" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#FAF8F5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="foxStroke" x1="10%" y1="20%" x2="90%" y2="78%">
+      <stop offset="0%" stop-color="#EE904E"/>
+      <stop offset="48%" stop-color="#DF773A"/>
+      <stop offset="100%" stop-color="#C65D28"/>
+    </linearGradient>
+    <linearGradient id="hudBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="accentBtn" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E8925E"/>
+      <stop offset="100%" stop-color="#DC7B45"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Warm Porcelain Card -->
+  <rect x="1" y="1" width="958" height="328" rx="24" fill="url(#bgGrad)" stroke="#EAE6E1" stroke-width="1.2"/>
+  <rect x="1" y="1" width="958" height="328" rx="24" fill="url(#apricotGlow)"/>
+
+  <!-- Left Brand & Positioning Column -->
+  <!-- Logo Squircle -->
+  <rect x="40" y="40" width="68" height="68" rx="18" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+  <rect x="45" y="45" width="58" height="58" rx="14" fill="#FFFAF5"/>
+  <g transform="translate(46, 46) scale(0.56)">
+    <path d="M 15.80 72.40 C 16.80 69.20, 13.40 61.80, 11.00 49.80 C 9.00 38.60, 8.80 27.20, 10.60 21.20 C 21.20 28.40, 31.20 40.50, 38.00 52.20 C 45.40 48.80, 54.60 48.80, 62.00 52.20 C 68.80 40.50, 78.80 28.40, 89.40 21.20 C 91.20 27.20, 91.00 38.60, 89.00 49.80 C 86.60 61.80, 83.20 69.20, 84.20 72.40"
+          fill="none" stroke="url(#foxStroke)" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 22.20 61.60 C 19.00 52.80, 18.00 44.60, 19.40 39.40 C 24.40 43.40, 28.80 49.20, 31.80 55.80"
+          fill="none" stroke="url(#foxStroke)" stroke-width="4.1" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 77.80 61.60 C 81.00 52.80, 82.00 44.60, 80.60 39.40 C 75.60 43.40, 71.20 49.20, 68.20 55.80"
+          fill="none" stroke="url(#foxStroke)" stroke-width="4.1" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Title + Version Pill -->
+  <text x="124" y="75" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="36" font-weight="700" fill="#0F172A" letter-spacing="-0.4">Foxo</text>
+  <rect x="220" y="51" width="66" height="24" rx="12" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="1"/>
+  <text x="253" y="67" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="700" fill="#B55E31">v0.1.0</text>
+  <text x="124" y="102" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="13.5" font-weight="500" fill="#78716C">Windows PC 游戏实时原地覆盖翻译工具</text>
+
+  <!-- Main Tagline -->
+  <text x="40" y="148" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="19" font-weight="700" fill="#0F172A">零注入 · 反作弊安全 · 懂游戏语境的桌面翻译层</text>
+  <text x="40" y="176" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12.5" font-weight="500" fill="#78716C">DXGI 增量截屏 · DirectML GPU / WinRT OCR · 高并发 Prompt Cache 流式 AI</text>
+
+  <!-- Pill Badges -->
+  <g font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" font-weight="600">
+    <rect x="40" y="202" width="96" height="28" rx="14" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="1"/>
+    <text x="88" y="220" text-anchor="middle" fill="#B55E31">零进程注入</text>
+
+    <rect x="146" y="202" width="112" height="28" rx="14" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1"/>
+    <text x="202" y="220" text-anchor="middle" fill="#44403C">防截屏自捕获</text>
+
+    <rect x="268" y="202" width="112" height="28" rx="14" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1"/>
+    <text x="324" y="220" text-anchor="middle" fill="#44403C">原位底色融合</text>
+
+    <rect x="390" y="202" width="122" height="28" rx="14" fill="#F8F6F3" stroke="#DDD7D0" stroke-width="1"/>
+    <text x="451" y="220" text-anchor="middle" fill="#44403C">全局热键 F6-F8</text>
+  </g>
+
+  <!-- Bottom Editorial Footer -->
+  <line x1="40" y1="256" x2="512" y2="256" stroke="#EAE6E1" stroke-width="1"/>
+  <text x="40" y="281" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" font-weight="500" fill="#78716C">基于 shiyi-overlay-trans (MIT) 深度重构 · 面向日服与外服游戏 UI 全面优化</text>
+
+  <!-- Right Column: Stylized In-Place Overlay Vignette -->
+  <rect x="546" y="34" width="374" height="262" rx="18" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+
+  <!-- Card Header -->
+  <circle cx="570" cy="56" r="4" fill="#DC7B45"/>
+  <text x="582" y="60" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="700" fill="#78716C">IN-PLACE OVERLAY · ADAPTIVE BLEND</text>
+  <rect x="852" y="45" width="50" height="21" rx="10.5" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="877" y="59" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10" font-weight="700" fill="#059669">LIVE</text>
+
+  <!-- Simulated Game HUD Frame -->
+  <rect x="564" y="76" width="338" height="168" rx="12" fill="url(#hudBg)"/>
+  <!-- Subtle HUD header inside game -->
+  <text x="582" y="99" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10" fill="#64748B">GAME SURFACE (CAPTURE HIDDEN OVERLAY)</text>
+  <rect x="822" y="86" width="66" height="18" rx="6" fill="#273449" stroke="#334155" stroke-width="0.8"/>
+  <text x="855" y="99" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="9.5" fill="#94A3B8">1.0x DPR</text>
+
+  <!-- Row 1: Sampled Adaptive Dark Chip over Game Button -->
+  <rect x="582" y="114" width="146" height="44" rx="8" fill="#253247" stroke="#3B4D6B" stroke-width="1"/>
+  <text x="594" y="131" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#64748B">装備編成</text>
+  <rect x="590" y="135" width="128" height="18" rx="4" fill="#253247"/>
+  <text x="594" y="148" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="13" font-weight="700" fill="#F8FAFC">装备编队</text>
+
+  <!-- Row 1 Right: Stat chip with parameter template -->
+  <rect x="740" y="114" width="148" height="44" rx="8" fill="#253247" stroke="#3B4D6B" stroke-width="1"/>
+  <text x="752" y="131" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#64748B">攻撃力 +128</text>
+  <rect x="748" y="135" width="132" height="18" rx="4" fill="#253247"/>
+  <text x="752" y="148" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="13" font-weight="700" fill="#FDE68A">攻击力 +128</text>
+
+  <!-- Row 2: Description + Warm Action Button -->
+  <rect x="582" y="170" width="206" height="58" rx="8" fill="#182234" stroke="#2B3950" stroke-width="1"/>
+  <text x="594" y="191" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" font-weight="600" fill="#E2E8F0">对前方范围敌人造成 185% 伤害</text>
+  <text x="594" y="212" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10.5" fill="#94A3B8">词库数值模板自动回填 · 抗错字</text>
+
+  <rect x="798" y="170" width="90" height="58" rx="8" fill="url(#accentBtn)"/>
+  <text x="843" y="196" text-anchor="middle" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12.5" font-weight="700" fill="#FFFFFF">强化装备</text>
+  <text x="843" y="215" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="9.5" fill="#FFF7ED">0ms 直替</text>
+
+  <!-- Telemetry Footer inside Preview Card -->
+  <circle cx="572" cy="269" r="4" fill="#10B981"/>
+  <text x="584" y="273" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" font-weight="600" fill="#44403C">词库 0ms 直替 · AI 流式 TTFT</text>
+
+  <g font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="700" fill="#44403C">
+    <rect x="796" y="257" width="32" height="22" rx="6" fill="#F8F6F3" stroke="#DDD7D0" stroke-width="1"/>
+    <text x="812" y="272" text-anchor="middle">F6</text>
+    <rect x="833" y="257" width="32" height="22" rx="6" fill="#F8F6F3" stroke="#DDD7D0" stroke-width="1"/>
+    <text x="849" y="272" text-anchor="middle">F7</text>
+    <rect x="870" y="257" width="32" height="22" rx="6" fill="#F8F6F3" stroke="#DDD7D0" stroke-width="1"/>
+    <text x="886" y="272" text-anchor="middle">F8</text>
+  </g>
+</svg>

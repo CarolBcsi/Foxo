@@ -1,0 +1,59 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+
+# 虚拟环境
+venv/
+env/
+.venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 用户配置（含 API 密钥，不提交）
+config.json
+config.local.json
+.env
+.env.*
+
+# 翻译缓存数据库与 SQLite WAL 伴随文件（运行时生成）
+data/translate_cache.db*
+*.db-wal
+*.db-shm
+
+# 运行时按需下载的 OCR 模型权重
+models/
+
+# 测试与构建缓存
+.pytest_cache/
+
+# 日志
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# PyInstaller 打包产物
+*.spec.bak
+
+# 临时文件
+*.tmp
+
+# 测试脚本（开发用，不发布）
+_test_*.py
+test_*.py.bak
+
+# 打包临时产物
+*.manifest
+*.pkg

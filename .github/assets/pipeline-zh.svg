@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 216" width="960" height="216" role="img" aria-label="Foxo 零注入实时翻译管线">
+  <defs>
+    <linearGradient id="pipeBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#FAF8F5"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="1" y="1" width="958" height="214" rx="20" fill="url(#pipeBg)" stroke="#EAE6E1" stroke-width="1.2"/>
+
+  <!-- Stage 01 -->
+  <g transform="translate(23, 22)">
+    <rect width="206" height="136" rx="14" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <text x="16" y="25" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="700" fill="#DC7B45">01 / CAPTURE</text>
+    <text x="16" y="49" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">外部画面采集</text>
+    <text x="16" y="72" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#78716C">DXGI 优先捕获 + mss 回退，</text>
+    <text x="16" y="90" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#78716C">局部块帧差与脏矩形外扩合并</text>
+    <rect x="16" y="104" width="174" height="20" rx="6" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="0.9"/>
+    <text x="103" y="117.5" text-anchor="middle" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10.5" font-weight="600" fill="#B55E31">WDA_EXCLUDEFROMCAPTURE</text>
+  </g>
+
+  <!-- Arrow 1->2 -->
+  <path d="M 235 90 H 251 M 246 85 L 252 90 L 246 95" fill="none" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Stage 02 -->
+  <g transform="translate(259, 22)">
+    <rect width="206" height="136" rx="14" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <text x="16" y="25" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="700" fill="#DC7B45">02 / RECOGNIZE</text>
+    <text x="16" y="49" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">GPU 优先混合识别</text>
+    <text x="16" y="72" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#78716C">DirectML + PP-OCRv4 日文优先，</text>
+    <text x="16" y="90" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#78716C">自动回退 WinRT，净化图标/UID 噪点</text>
+    <rect x="16" y="104" width="174" height="20" rx="6" fill="#F8F6F3" stroke="#EAE6E1" stroke-width="0.9"/>
+    <text x="103" y="117.5" text-anchor="middle" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10.5" font-weight="600" fill="#44403C">PP-OCRv4 GPU · 图标噪点净化</text>
+  </g>
+
+  <!-- Arrow 2->3 -->
+  <path d="M 471 90 H 487 M 482 85 L 488 90 L 482 95" fill="none" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Stage 03 -->
+  <g transform="translate(495, 22)">
+    <rect width="206" height="136" rx="14" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <text x="16" y="25" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="700" fill="#DC7B45">03 / TRANSLATE</text>
+    <text x="16" y="49" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">词库直替与高并发</text>
+    <text x="16" y="72" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#78716C">三级词库 -> WAL -> 滑动窗口并发，</text>
+    <text x="16" y="90" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#78716C">长句快车道与 SSE 流式即时上屏</text>
+    <rect x="16" y="104" width="174" height="20" rx="6" fill="#F8F6F3" stroke="#EAE6E1" stroke-width="0.9"/>
+    <text x="103" y="117.5" text-anchor="middle" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10.5" font-weight="600" fill="#44403C">高并发快车道 · Prompt Cache</text>
+  </g>
+
+  <!-- Arrow 3->4 -->
+  <path d="M 707 90 H 723 M 718 85 L 724 90 L 718 95" fill="none" stroke="#DC7B45" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Stage 04 -->
+  <g transform="translate(731, 22)">
+    <rect width="206" height="136" rx="14" fill="#FFFFFF" stroke="#EAE6E1" stroke-width="1.2"/>
+    <text x="16" y="25" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.5" font-weight="700" fill="#DC7B45">04 / OVERLAY</text>
+    <text x="16" y="49" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#0F172A">原位融合置顶渲染</text>
+    <text x="16" y="72" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#78716C">边缘中位数底色采样 + 高对比字色，</text>
+    <text x="16" y="90" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#78716C">物理像素按 DPR 换算，原地改字不闪</text>
+    <rect x="16" y="104" width="174" height="20" rx="6" fill="#FDF5EE" stroke="#F5D8C0" stroke-width="0.9"/>
+    <text x="103" y="117.5" text-anchor="middle" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10.5" font-weight="600" fill="#B55E31">无焦点鼠标穿透 · 独立工作线程</text>
+  </g>
+
+  <!-- Footer Guarantee Line -->
+  <line x1="24" y1="174" x2="936" y2="174" stroke="#EAE6E1" stroke-width="1"/>
+  <text x="480" y="196" text-anchor="middle" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" font-weight="500" fill="#78716C">全部截屏、OCR 与翻译请求均在后台线程异步完成；UI 主线程仅负责自绘展示与透明覆盖层刷新</text>
+</svg>

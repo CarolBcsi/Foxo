@@ -1,0 +1,247 @@
+import os
+import re
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+import foxo.translate_cache as tc
+
+
+class _IsolatedCacheMixin:
+    """将 translate_cache 隔离到临时目录，避免影响本地真实缓存库。"""
+
+    def setUp(self):
+        super().setUp()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._orig_db = tc._CACHE_DB
+        with tc._lock:
+            if tc._conn is not None:
+                try:
+                    tc._conn.close()
+                except Exception:
+                    pass
+                tc._conn = None
+            tc._CACHE_DB = os.path.join(self._tmpdir.name, 'translate_cache.db')
+
+    def tearDown(self):
+        with tc._lock:
+            if tc._conn is not None:
+                try:
+                    tc._conn.close()
+                except Exception:
+                    pass
+                tc._conn = None
+            tc._CACHE_DB = self._orig_db
+        self._tmpdir.cleanup()
+        super().tearDown()
+
+
+class TranslateCacheTests(_IsolatedCacheMixin, unittest.TestCase):
+    def test_format_size_units(self):
+        self.assertEqual(tc.format_size(0), '0 B')
+        self.assertEqual(tc.format_size(-10), '0 B')
+        self.assertEqual(tc.format_size(512), '512 B')
+        self.assertEqual(tc.format_size(2048), '2.0 KB')
+        self.assertEqual(tc.format_size(2 * 1024 * 1024), '2.00 MB')
+        self.assertEqual(tc.format_size(3 * (1024 ** 3)), '3.00 GB')
+
+    def test_empty_db_stats_and_reads_do_not_create_db_file(self):
+        self.assertEqual(
+            tc.stats(),
+            {'entries': 0, 'size_bytes': 0, 'size_kb': 0.0, 'size_text': '0 B'},
+        )
+        self.assertIsNone(tc.get('hello', 'en', 'zh-CN'))
+        self.assertEqual(
+            tc.get_batch(['a', 'b'], 'en', 'zh-CN'),
+            ([None, None], [0, 1]),
+        )
+        self.assertFalse(os.path.exists(tc._CACHE_DB))
+
+    def test_put_get_stats_and_clear_reclaims_disk(self):
+        tc.put('攻撃力', '攻击力', 'ja', 'zh-CN')
+        tc.put_batch(
+            ['HP', 'MP', 'HP'],
+            ['生命值', '魔法值', '生命值'],
+            'en',
+            'zh-CN',
+        )
+
+        self.assertEqual(tc.get('攻撃力', 'ja', 'zh-CN'), '攻击力')
+        self.assertEqual(
+            tc.get_batch(['HP', 'UNKNOWN'], 'en', 'zh-CN'),
+            (['生命值', None], [1]),
+        )
+
+        st = tc.stats()
+        self.assertEqual(st['entries'], 3)
+        self.assertGreater(st['size_bytes'], 0)
+        self.assertGreater(st['size_kb'], 0.0)
+        self.assertNotEqual(st['size_text'], '0 B')
+        self.assertTrue(os.path.exists(tc._CACHE_DB))
+
+        tc.clear()
+
+        for suffix in ('', '-wal', '-shm'):
+            self.assertFalse(os.path.exists(tc._CACHE_DB + suffix))
+        self.assertEqual(
+            tc.stats(),
+            {'entries': 0, 'size_bytes': 0, 'size_kb': 0.0, 'size_text': '0 B'},
+        )
+
+        # 清空后可继续正常写入与查询
+        tc.put('新词条', 'New Entry', 'zh-CN', 'en')
+        self.assertEqual(tc.get('新词条', 'zh-CN', 'en'), 'New Entry')
+        self.assertEqual(tc.stats()['entries'], 1)
+
+    def test_concurrent_clear_and_read_write_thread_safe(self):
+        tc.put_batch(['t1', 't2'], ['译1', '译2'], 'zh-CN', 'en')
+        errors = []
+        stop_evt = threading.Event()
+
+        def _reader_writer():
+            try:
+                for i in range(40):
+                    if stop_evt.is_set():
+                        break
+                    tc.put_batch([f'k{i}'], [f'v{i}'], 'en', 'zh-CN')
+                    tc.get_batch([f'k{i}', 't1'], 'en', 'zh-CN')
+                    tc.stats()
+            except Exception as exc:
+                errors.append(exc)
+
+        def _clearer():
+            try:
+                for _ in range(12):
+                    if stop_evt.is_set():
+                        break
+                    tc.clear()
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=_reader_writer),
+            threading.Thread(target=_reader_writer),
+            threading.Thread(target=_clearer),
+        ]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(timeout=10)
+        stop_evt.set()
+
+        self.assertEqual(errors, [])
+
+
+class CacheSettingsUiAndI18nTests(_IsolatedCacheMixin, unittest.TestCase):
+    def test_settings_panel_cache_ui_simple_and_pro_and_warning_dialog(self):
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from foxo.config import config
+        from foxo.i18n import tr
+        from foxo.ui.settings_window import SettingsPanel
+
+        app = QApplication.instance() or QApplication([])
+        orig_mode = config.get('settings_mode', 'simple')
+        orig_lang = config.get('language', 'zh')
+        panel = None
+
+        try:
+            config['language'] = 'zh'
+            for mode in ('simple', 'pro'):
+                config['settings_mode'] = mode
+                with patch('foxo.ui.settings_window.save_config'):
+                    panel = SettingsPanel(logo_icon=QIcon())
+                    panel._switch_tab('perf')
+                    app.processEvents()
+
+                    self.assertIsNotNone(panel._cache_size_label)
+                    self.assertIsNotNone(panel._clear_cache_btn)
+                    self.assertIn('0 B', panel._cache_size_label.text())
+                    self.assertIn('0 条', panel._cache_size_label.text())
+                    self.assertFalse(panel._clear_cache_btn.isEnabled())
+
+                    tc.put_batch(['攻撃力', '魔力'], ['攻击力', '魔法值'], 'ja', 'zh-CN')
+                    st = tc.stats()
+                    self.assertEqual(st['entries'], 2)
+                    panel._refresh_cache_stats()
+                    self.assertIn(st['size_text'], panel._cache_size_label.text())
+                    self.assertIn(f'{st["entries"]} 条', panel._cache_size_label.text())
+                    self.assertTrue(panel._clear_cache_btn.isEnabled())
+
+                    # 取消清除：弹出明确风险提示且默认选中 No，不清除缓存
+                    with patch(
+                        'foxo.ui.settings_window._show_message_box',
+                        return_value=QMessageBox.No,
+                    ) as mock_box:
+                        panel._clear_cache_btn.click()
+
+                    self.assertEqual(mock_box.call_count, 1)
+                    _, icon, title, text, buttons, default = mock_box.call_args[0]
+                    self.assertEqual(icon, QMessageBox.Warning)
+                    self.assertEqual(title, tr('确认清除翻译结果缓存？'))
+                    self.assertEqual(buttons, QMessageBox.Yes | QMessageBox.No)
+                    self.assertEqual(default, QMessageBox.No)
+                    for kw in ('丢失', '变慢', '费用', '不可撤销'):
+                        self.assertIn(kw, text)
+                    self.assertEqual(tc.stats()['entries'], 2)
+
+                    # 确认清除：执行 clear()、刷新为空状态并弹出完成提示
+                    with patch(
+                        'foxo.ui.settings_window._show_message_box',
+                        side_effect=[QMessageBox.Yes, QMessageBox.Ok],
+                    ) as mock_box:
+                        panel._clear_cache_btn.click()
+
+                    self.assertEqual(mock_box.call_count, 2)
+                    self.assertEqual(
+                        tc.stats(),
+                        {'entries': 0, 'size_bytes': 0, 'size_kb': 0.0, 'size_text': '0 B'},
+                    )
+                    self.assertIn('0 B', panel._cache_size_label.text())
+                    self.assertIn('0 条', panel._cache_size_label.text())
+                    self.assertFalse(panel._clear_cache_btn.isEnabled())
+
+                    done_args = mock_box.call_args_list[1][0]
+                    self.assertEqual(done_args[1], QMessageBox.Information)
+                    self.assertEqual(done_args[2], tr('缓存已清除'))
+
+                    panel.close()
+                    panel = None
+        finally:
+            if panel is not None:
+                panel.close()
+            config['settings_mode'] = orig_mode
+            config['language'] = orig_lang
+
+    def test_i18n_cache_keys_and_no_emojis(self):
+        from foxo.i18n import _TRANSLATIONS
+
+        keys = [
+            '当前缓存：{size}（{entries} 条）',
+            '当前缓存：不可用',
+            '清除缓存',
+            '当前暂无可清除的缓存',
+            '确认清除翻译结果缓存？',
+            '当前缓存：{size}（共 {entries} 条记录）。\n\n清除翻译缓存会带来以下影响与风险：\n1. 历史译文全部丢失：已缓存的游戏文本需要重新请求翻译，无法再 0 延迟直接复用。\n2. 翻译速度明显变慢：再次进入相同游戏界面或对话时，需重新等待网络与 AI 响应，画面刷新延迟增加。\n3. 增加接口费用与额度消耗：使用付费 AI API（按 Token 计费）或有每日额度限制的免费翻译源时，重复内容将重新计费或扣减额度。\n4. 不可撤销：缓存数据库清空后无法恢复（不影响游戏词库包与软件设置）。\n\n确定要继续清除吗？',
+            '缓存已清除',
+            '翻译结果缓存已清空，已释放 {size}（原 {entries} 条记录）。',
+            '清除失败',
+            '清除翻译缓存时出错：{err}',
+        ]
+        emoji_re = re.compile(r'[\U0001F300-\U0001FAFF\u2600-\u27BF]')
+        placeholder_re = re.compile(r'\{(\w+)\}')
+
+        for k in keys:
+            self.assertIn(k, _TRANSLATIONS)
+            en = _TRANSLATIONS[k].get('en', '')
+            self.assertTrue(en)
+            self.assertIsNone(emoji_re.search(k))
+            self.assertIsNone(emoji_re.search(en))
+            self.assertEqual(set(placeholder_re.findall(k)), set(placeholder_re.findall(en)))
+            # 验证英文模板可正常 format
+            en.format(size='1.0 KB', entries=5, err='err')
+
+
+if __name__ == '__main__':
+    unittest.main()
