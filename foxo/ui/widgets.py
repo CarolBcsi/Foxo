@@ -1,15 +1,15 @@
 """Foxo 极简高端 UI 动效组件库（纯 QPainter 自绘 + 60fps 属性动画，零 Windows 透明残影）
 
-视觉语言（Warm Porcelain & Soft Fox Ginger）：
-  - 基底：温润暖瓷白 (#FFFFFF -> #FDFCFB -> #F6F3EF) + 暖石细描边 (#EAE6E1) + 柔和环境阴影
-  - 主色：石墨深字 (#0F172A / #44403C) + 淡柔狐毛橙 (#DC7B45 / #E8925E / #B55E31)
+视觉语言（Apple Flat Minimalist - Warm Cream & System Orange）：
+  - 基底：纯平暖白画布 (#FFF4F0) + 柔和分层表面 (#F9ECE6 / #FDF8F5) + 极细边框 (#EADAD3 / #DECBC2)
+  - 主色：Apple 墨黑字 (#1D1D1F / #57534E / #8A827C) + 克制 System Orange 强调 (#FF9500 / #C46A00)
   - 动效：所有按钮、切换器、滑块、卡片、导航与状态均由 QPropertyAnimation / QVariantAnimation 驱动
 """
 
 import math
 import os
 from PySide6.QtCore import (
-    Qt, QRect, QRectF, QPoint, QPointF, QSize, Signal, Property,
+    Qt, QObject, QEvent, QTimer, QRect, QRectF, QPoint, QPointF, QSize, Signal, Property,
     QPropertyAnimation, QVariantAnimation, QEasingCurve,
 )
 from PySide6.QtGui import (
@@ -17,10 +17,11 @@ from PySide6.QtGui import (
     QPainterPath, QPalette, QIcon,
 )
 from PySide6.QtWidgets import (
-    QWidget, QFrame, QAbstractButton, QPushButton, QHBoxLayout, QVBoxLayout, QLabel,
+    QApplication, QWidget, QFrame, QAbstractButton, QPushButton, QHBoxLayout, QVBoxLayout, QLabel,
     QSlider, QComboBox, QMenu, QWidgetAction, QSizePolicy,
     QDialog, QMessageBox, QScrollArea, QScrollBar, QLineEdit, QTextEdit,
     QTableWidget, QListWidget, QCheckBox, QRadioButton, QAbstractItemView,
+    QStyledItemDelegate, QStyle, QStyleOptionComboBox,
 )
 
 from foxo.ui.motion import (
@@ -32,6 +33,7 @@ from foxo.ui.motion import (
     draw_animated_checkmark,
     animate_popup_fade_in,
     animate_window_open,
+    attach_smooth_scroll,
     is_headless_or_hidden,
 )
 
@@ -158,81 +160,255 @@ def mono_font(size: float = 9.0, weight=QFont.Bold) -> QFont:
 
 
 THEME = {
-    'bg_top': '#FFFFFF',
-    'bg_mid': '#FDFCFB',
-    'bg_bot': '#F6F3EF',
-    'bg_window': '#FAF8F5',
-    'card_bg': '#FFFFFF',
-    'surface_soft': '#F8F6F3',
-    'surface_muted': '#F2EFEA',
-    'border_light': '#EAE6E1',
-    'border_ctrl': '#DDD7D0',
-    'border_hover': '#F1C6A5',
-    'border_neutral_hover': '#C8C0B7',
-    'accent': '#DC7B45',
-    'accent_light': '#E8925E',
-    'accent_hover': '#ED9E6E',
-    'accent_dark': '#B55E31',
-    'accent_deep': '#944A24',
-    'accent_soft': '#F1C6A5',
-    'accent_bg': '#FDF5EE',
-    'accent_bg_soft': '#FFFAF5',
-    'accent_bg_pressed': '#F8E5D4',
-    'accent_badge_border': '#F5D8C0',
-    'text_primary': '#0F172A',
-    'text_secondary': '#44403C',
-    'text_muted': '#78716C',
-    'text_subtle': '#A8A29E',
-    'danger': '#D94B4B',
-    'danger_light': '#E56363',
-    'danger_bg': '#FDF2F2',
-    'danger_border': '#F5C2C2',
-    'success': '#10B981',
-    'success_bg': '#ECFDF5',
-    'success_border': '#A7F3D0',
-    'warning': '#D97706',
+    'bg_top': '#FFF4F0',
+    'bg_mid': '#FFF4F0',
+    'bg_bot': '#FFF4F0',
+    'bg_window': '#FFF4F0',
+    'card_bg': '#F9ECE6',
+    'surface_elevated': '#FDF8F5',
+    'surface_soft': '#F3E3DC',
+    'surface_muted': '#EDE0D9',
+    'border_light': '#EADAD3',
+    'border_ctrl': '#DECBC2',
+    'border_hover': '#FFC980',
+    'border_neutral_hover': '#CBB5AA',
+    'accent': '#FF9500',
+    'accent_light': '#FFA933',
+    'accent_hover': '#F28B00',
+    'accent_pressed': '#D97A00',
+    'accent_dark': '#C46A00',
+    'accent_deep': '#995200',
+    'accent_soft': '#FFC980',
+    'accent_bg': '#FAEBDD',
+    'accent_bg_soft': '#FDF2E8',
+    'accent_bg_pressed': '#F5DFC9',
+    'accent_badge_border': '#F0C999',
+    'text_primary': '#1D1D1F',
+    'text_secondary': '#57534E',
+    'text_muted': '#8A827C',
+    'text_subtle': '#A69D96',
+    'danger': '#FF3B30',
+    'danger_light': '#FF5A52',
+    'danger_bg': '#FDECEB',
+    'danger_border': '#F5B8B4',
+    'success': '#34C759',
+    'success_bg': '#ECF7EE',
+    'success_border': '#B7E4C1',
+    'warning': '#FF9500',
 }
 
 
 _COMBO_VIEW_QSS = """
 QAbstractItemView {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #DDD7D0;
-    padding: 4px;
-    selection-background-color: #FDF5EE;
-    selection-color: #B55E31;
+    background: transparent;
+    color: #1D1D1F;
+    border: none;
+    padding: 0px;
+    selection-background-color: transparent;
+    selection-color: #C46A00;
     outline: 0;
 }
 QAbstractItemView::item {
-    padding: 6px 10px;
-    min-height: 22px;
-    color: #0F172A;
-    background-color: #FFFFFF;
-    border-radius: 6px;
-}
-QAbstractItemView::item:hover {
-    background-color: #F8F6F3;
-    color: #0F172A;
-}
-QAbstractItemView::item:selected {
-    background-color: #FDF5EE;
-    color: #B55E31;
+    background: transparent;
+    border: none;
+    padding: 0px;
 }
 """
+
+
+class _AppleComboItemDelegate(QStyledItemDelegate):
+    """Apple 扁平下拉选项与补全项自绘代理（无原生灰框、圆角胶囊高亮与右侧橙色对勾）"""
+
+    ROW_HEIGHT = 34
+
+    def __init__(self, parent=None, combo: QComboBox = None):
+        super().__init__(parent)
+        self._combo = combo
+
+    def sizeHint(self, option, index):
+        return QSize(max(120, option.rect.width()), self.ROW_HEIGHT)
+
+    def paint(self, painter: QPainter, option, index):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        is_active = self._combo is not None and index.row() == self._combo.currentIndex()
+        is_hl = bool(option.state & (QStyle.State_Selected | QStyle.State_MouseOver))
+
+        row_rect = QRectF(option.rect).adjusted(4.0, 1.5, -4.0, -1.5)
+        if is_active and is_hl:
+            bg = QColor('#FAEBDD')
+        elif is_active:
+            bg = QColor('#F9EFE7')
+        elif is_hl:
+            bg = QColor('#F3E3DC')
+        else:
+            bg = None
+
+        if bg is not None:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(bg))
+            painter.drawRoundedRect(row_rect, 8.0, 8.0)
+
+        if is_active:
+            bar_rect = QRectF(row_rect.left() + 4.5, row_rect.center().y() - 7.0, 2.5, 14.0)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(QColor('#FF9500')))
+            painter.drawRoundedRect(bar_rect, 1.25, 1.25)
+
+        text = str(index.data(Qt.DisplayRole) or '')
+        font = ui_font(9.6, QFont.Bold if is_active else QFont.Medium)
+        painter.setFont(font)
+        painter.setPen(QPen(QColor('#C46A00') if is_active else QColor('#1D1D1F')))
+
+        left_pad = 13.0 if is_active else 10.0
+        right_pad = 26.0 if self._combo is not None else 10.0
+        text_left = row_rect.left() + left_pad
+        avail_w = max(24, int(row_rect.right() - right_pad - text_left))
+        elided = painter.fontMetrics().elidedText(text, Qt.ElideRight, avail_w)
+        painter.drawText(
+            QRectF(text_left, row_rect.top(), float(avail_w), row_rect.height()),
+            Qt.AlignVCenter | Qt.AlignLeft,
+            elided,
+        )
+
+        if is_active:
+            cx = row_rect.right() - 14.0
+            cy = row_rect.center().y()
+            painter.setPen(QPen(QColor('#FF9500'), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawLine(QPointF(cx - 4.0, cy + 0.3), QPointF(cx - 1.2, cy + 3.2))
+            painter.drawLine(QPointF(cx - 1.2, cy + 3.2), QPointF(cx + 4.4, cy - 2.8))
+
+        painter.restore()
+
+
+class _ApplePopoverFrameFilter(QObject):
+    """为 QComboBoxPrivateContainer / QCompleter 弹出浮层自绘 Apple 圆角柔影卡片"""
+
+    SHADOW_MARGIN = 6
+    INNER_PAD = 4
+    TOTAL_MARGIN = 10
+    RADIUS = 12.0
+
+    def __init__(self, target: QObject, combo: QComboBox = None, draw_shadow: bool = True):
+        super().__init__(target)
+        self._combo = combo
+        self._draw_shadow = bool(draw_shadow)
+        self._adjusting = False
+        self._positioned_by_combo = False
+
+    def eventFilter(self, obj, event):
+        etype = event.type()
+        if etype == QEvent.Paint:
+            p = QPainter(obj)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setCompositionMode(QPainter.CompositionMode_Clear)
+            p.fillRect(obj.rect(), QBrush(QColor(0, 0, 0, 0)))
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+
+            w, h = float(obj.width()), float(obj.height())
+            if self._draw_shadow:
+                sm = float(self.SHADOW_MARGIN)
+                content = QRectF(sm, sm, max(2.0, w - 2.0 * sm), max(2.0, h - 2.0 * sm))
+                for ex, alpha in ((5.0, 5), (3.5, 9), (2.0, 14), (1.0, 18)):
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QBrush(QColor(29, 29, 31, alpha)))
+                    p.drawRoundedRect(
+                        content.adjusted(-ex, -ex + 1.5, ex, ex + 1.5),
+                        self.RADIUS + ex * 0.4,
+                        self.RADIUS + ex * 0.4,
+                    )
+            else:
+                content = QRectF(0.6, 0.6, max(2.0, w - 1.2), max(2.0, h - 1.2))
+
+            p.setBrush(QBrush(QColor('#FDF8F5')))
+            p.setPen(QPen(QColor('#DECBC2'), 1.0))
+            p.drawRoundedRect(content, self.RADIUS, self.RADIUS)
+
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(255, 255, 255, 130), 1.0))
+            p.drawRoundedRect(content.adjusted(1.0, 1.0, -1.0, -1.0), max(1.0, self.RADIUS - 1.0), max(1.0, self.RADIUS - 1.0))
+            p.end()
+            return True
+        if etype == QEvent.Show and self._combo is not None and not self._adjusting:
+            if self._positioned_by_combo:
+                self._positioned_by_combo = False
+            else:
+                self._adjusting = True
+                try:
+                    _position_combobox_popup(self._combo)
+                finally:
+                    self._adjusting = False
+        return super().eventFilter(obj, event)
+
+
+def _position_combobox_popup(combo: QComboBox):
+    """按条目数量与最长文案精确对齐弹出浮层位置（距控件 4px 间隙、防溢出屏幕）"""
+    view = combo.view()
+    if view is None:
+        return
+    container = view.parentWidget()
+    if container is None:
+        return
+
+    sm = _ApplePopoverFrameFilter.SHADOW_MARGIN
+    tm = _ApplePopoverFrameFilter.TOTAL_MARGIN
+    row_h = _AppleComboItemDelegate.ROW_HEIGHT
+
+    count = max(1, combo.count())
+    max_vis = max(1, min(count, combo.maxVisibleItems() or 10, 10))
+    fm = combo.fontMetrics()
+    try:
+        from PySide6.QtGui import QFontMetrics
+        fm = QFontMetrics(ui_font(9.6, QFont.Bold))
+    except Exception:
+        pass
+    max_text_w = 0
+    for i in range(min(combo.count(), 60)):
+        tw = fm.horizontalAdvance(str(combo.itemText(i) or ''))
+        if tw > max_text_w:
+            max_text_w = tw
+    card_w = max(max(120, combo.width()), min(440, max_text_w + 56))
+    list_h = max_vis * row_h + 2
+    popup_w = card_w + 2 * sm
+    popup_h = list_h + 2 * tm
+
+    top_left = combo.mapToGlobal(QPoint(0, 0))
+    gx, gy = top_left.x(), top_left.y()
+    x = gx - sm
+    y = gy + combo.height() + 4 - sm
+
+    screen = None
+    try:
+        screen = combo.screen() or QApplication.screenAt(top_left) or QApplication.primaryScreen()
+    except Exception:
+        screen = None
+    if screen is not None:
+        avail = screen.availableGeometry()
+        if (y + popup_h - sm) > avail.bottom():
+            above_y = gy - popup_h + sm - 4
+            if (above_y + sm) >= avail.top() or (gy - avail.top()) > (avail.bottom() - (gy + combo.height())):
+                y = max(avail.top() - sm + 4, above_y)
+        min_x = avail.left() - sm + 4
+        max_x = avail.right() - popup_w + sm - 4
+        if max_x >= min_x:
+            x = max(min_x, min(max_x, x))
+
+    container.setGeometry(int(x), int(y), int(popup_w), int(popup_h))
 
 
 def build_light_palette() -> QPalette:
     """构建 Foxo 浅色主题调色板，避免 Windows 深色模式下 Fusion 回退到暗色文字/底色"""
     pal = QPalette()
-    bg_window = QColor('#FAF8F5')
-    bg_base = QColor('#FFFFFF')
-    bg_alt = QColor('#F8F6F3')
-    bg_btn = QColor('#F2EFEA')
-    fg_text = QColor('#0F172A')
-    fg_muted = QColor('#A8A29E')
-    accent = QColor('#DC7B45')
-    accent_dark = QColor('#B55E31')
+    bg_window = QColor('#FFF4F0')
+    bg_base = QColor('#FDF8F5')
+    bg_alt = QColor('#F9ECE6')
+    bg_btn = QColor('#F3E3DC')
+    fg_text = QColor('#1D1D1F')
+    fg_muted = QColor('#8A827C')
+    accent = QColor('#FF9500')
+    accent_dark = QColor('#C46A00')
     white = QColor('#FFFFFF')
 
     for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
@@ -247,15 +423,15 @@ def build_light_palette() -> QPalette:
         pal.setColor(group, QPalette.ColorRole.Button, bg_btn)
         pal.setColor(group, QPalette.ColorRole.ButtonText, fg_text)
         pal.setColor(group, QPalette.ColorRole.BrightText, white)
-        pal.setColor(group, QPalette.ColorRole.Light, white)
+        pal.setColor(group, QPalette.ColorRole.Light, bg_base)
         pal.setColor(group, QPalette.ColorRole.Midlight, bg_btn)
-        pal.setColor(group, QPalette.ColorRole.Mid, QColor('#DDD7D0'))
+        pal.setColor(group, QPalette.ColorRole.Mid, QColor('#DECBC2'))
         pal.setColor(group, QPalette.ColorRole.Dark, fg_muted)
-        pal.setColor(group, QPalette.ColorRole.Shadow, QColor('#78716C'))
+        pal.setColor(group, QPalette.ColorRole.Shadow, QColor('#8A827C'))
         pal.setColor(group, QPalette.ColorRole.Highlight, accent)
         pal.setColor(group, QPalette.ColorRole.HighlightedText, white)
-        pal.setColor(group, QPalette.ColorRole.Link, accent)
-        pal.setColor(group, QPalette.ColorRole.LinkVisited, accent_dark)
+        pal.setColor(group, QPalette.ColorRole.Link, accent_dark)
+        pal.setColor(group, QPalette.ColorRole.LinkVisited, QColor('#995200'))
 
     disabled = QPalette.ColorGroup.Disabled
     pal.setColor(disabled, QPalette.ColorRole.Window, bg_window)
@@ -266,8 +442,8 @@ def build_light_palette() -> QPalette:
     pal.setColor(disabled, QPalette.ColorRole.PlaceholderText, fg_muted)
     pal.setColor(disabled, QPalette.ColorRole.Button, bg_btn)
     pal.setColor(disabled, QPalette.ColorRole.ButtonText, fg_muted)
-    pal.setColor(disabled, QPalette.ColorRole.Highlight, QColor('#EAE6E1'))
-    pal.setColor(disabled, QPalette.ColorRole.HighlightedText, QColor('#78716C'))
+    pal.setColor(disabled, QPalette.ColorRole.Highlight, QColor('#EADAD3'))
+    pal.setColor(disabled, QPalette.ColorRole.HighlightedText, QColor('#8A827C'))
     return pal
 
 
@@ -285,26 +461,100 @@ def apply_light_theme(app):
 
 
 def style_combobox_popup(combo: QComboBox):
-    """强制下拉框弹出容器、列表视图与 viewport 使用不透明浅色样式
-
-    规避两个 Qt6/Windows 渲染坑：
-    1. 祖先窗口设置 `QWidget { background: transparent; }` 会级联到
-       QComboBoxPrivateContainer 和 viewport，导致弹出框背景黑底/深灰底。
-    2. 系统深色模式下，弹出容器默认沿用深色 QPalette，导致深色文字与深灰底重合。
-    """
+    """将 QComboBox 弹出列表统一为 Apple 圆角卡片浮层（透明外壳 + 自绘代理 + 平滑滚动）"""
+    try:
+        opt = QStyleOptionComboBox()
+        opt.initFrom(combo)
+        if combo.style().styleHint(QStyle.SH_ComboBox_Popup, opt, combo) != 0:
+            cur_qss = combo.styleSheet() or ''
+            if 'combobox-popup' not in cur_qss:
+                combo.setStyleSheet((cur_qss + '\nQComboBox { combobox-popup: 0; }').strip())
+    except Exception:
+        pass
     view = combo.view()
     if view is None:
         return
-    view.setAutoFillBackground(True)
+    if isinstance(view, QFrame):
+        view.setFrameShape(QFrame.NoFrame)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+    view.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+    view.setUniformItemSizes(True)
+    view.setFocusPolicy(Qt.NoFocus)
+    view.setMouseTracking(True)
+    if not isinstance(view.itemDelegate(), _AppleComboItemDelegate):
+        view.setItemDelegate(_AppleComboItemDelegate(view, combo=combo))
+    attach_smooth_scroll(view)
+
+    view.setAutoFillBackground(False)
     view.setStyleSheet(_COMBO_VIEW_QSS)
     viewport = view.viewport()
     if viewport is not None:
-        viewport.setAutoFillBackground(True)
-        viewport.setStyleSheet('background-color: #FFFFFF; color: #0F172A;')
+        viewport.setMouseTracking(True)
+        viewport.setAutoFillBackground(False)
+        viewport.setStyleSheet('background: transparent;')
+
     container = view.parentWidget()
     if container is not None:
-        container.setAutoFillBackground(True)
-        container.setStyleSheet('QFrame { background-color: #FFFFFF; border: none; }')
+        container.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        container.setAttribute(Qt.WA_TranslucentBackground, True)
+        container.setAttribute(Qt.WA_NoSystemBackground, True)
+        container.setAutoFillBackground(False)
+        if isinstance(container, QFrame):
+            container.setFrameShape(QFrame.NoFrame)
+        container.setStyleSheet('QFrame { background: transparent; border: none; }')
+        for ch in container.children():
+            if isinstance(ch, QWidget) and ch.metaObject().className() == 'QComboBoxPrivateScroller':
+                ch.hide()
+                ch.setMaximumHeight(0)
+        lay = container.layout()
+        if lay is not None:
+            tm = _ApplePopoverFrameFilter.TOTAL_MARGIN
+            lay.setContentsMargins(tm, tm, tm, tm)
+            lay.setSpacing(0)
+        flt = getattr(container, '_foxo_popover_filter', None)
+        if flt is None:
+            flt = _ApplePopoverFrameFilter(container, combo=combo, draw_shadow=True)
+            container.installEventFilter(flt)
+            container._foxo_popover_filter = flt
+
+
+def style_completer_popup(completer):
+    """将 QCompleter 自动补全浮层统一为 Apple 圆角卡片 + 自绘代理 + 平滑滚动"""
+    if completer is None:
+        return
+    popup = completer.popup()
+    if popup is None:
+        return
+    popup.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    popup.setAttribute(Qt.WA_TranslucentBackground, True)
+    popup.setAttribute(Qt.WA_NoSystemBackground, True)
+    popup.setAutoFillBackground(False)
+    if isinstance(popup, QFrame):
+        popup.setFrameShape(QFrame.NoFrame)
+    popup.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    popup.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+    popup.setUniformItemSizes(True)
+    popup.setFocusPolicy(Qt.NoFocus)
+    popup.setMouseTracking(True)
+    if not isinstance(popup.itemDelegate(), _AppleComboItemDelegate):
+        popup.setItemDelegate(_AppleComboItemDelegate(popup, combo=None))
+    attach_smooth_scroll(popup)
+    popup.setStyleSheet(
+        'QAbstractItemView { background: transparent; border: none; padding: 5px; outline: 0; '
+        'selection-background-color: transparent; selection-color: #C46A00; }'
+        'QAbstractItemView::item { background: transparent; border: none; }'
+    )
+    vp = popup.viewport()
+    if vp is not None:
+        vp.setMouseTracking(True)
+        vp.setAutoFillBackground(False)
+        vp.setStyleSheet('background: transparent;')
+    flt = getattr(popup, '_foxo_popover_filter', None)
+    if flt is None:
+        flt = _ApplePopoverFrameFilter(popup, combo=None, draw_shadow=False)
+        popup.installEventFilter(flt)
+        popup._foxo_popover_filter = flt
 
 
 class NoWheelSlider(QSlider):
@@ -457,40 +707,34 @@ class NoWheelSlider(QSlider):
 
         # 底槽
         p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor('#EAE6E1')))
+        p.setBrush(QBrush(QColor('#EDE0D9')))
         p.drawRoundedRect(QRectF(pad, cy - 2.0, track_w, 4.0), 2.0, 2.0)
 
-        # 柔狐橙进度条
+        # Apple System Orange 扁平进度条
         if kx > pad + 1.0:
-            if self.isEnabled():
-                lg = QLinearGradient(pad, 0, kx, 0)
-                lg.setColorAt(0.0, QColor('#ED9E6E'))
-                lg.setColorAt(1.0, QColor('#DC7B45'))
-                p.setBrush(QBrush(lg))
-            else:
-                p.setBrush(QBrush(QColor('#F1C6A5')))
+            p.setBrush(QBrush(QColor('#FF9500') if self.isEnabled() else QColor('#FFC980')))
             p.drawRoundedRect(QRectF(pad, cy - 2.0, kx - pad, 4.0), 2.0, 2.0)
 
-        # 悬停/按下双层柔和光晕
+        # 悬停/按下极轻光晕
         glow_p = max(self._hover_p, self._press_p)
         if glow_p > 0.02 and self.isEnabled():
-            outer_r = 10.5 + 2.2 * self._press_p
-            p.setBrush(QBrush(QColor(220, 123, 69, int(22 * glow_p))))
+            outer_r = 10.5 + 2.0 * self._press_p
+            p.setBrush(QBrush(QColor(255, 149, 0, int(24 * glow_p))))
             p.drawEllipse(QPointF(kx, cy), outer_r, outer_r)
-            p.setBrush(QBrush(QColor(220, 123, 69, int(34 * glow_p))))
-            p.drawEllipse(QPointF(kx, cy), 9.2 + 1.2 * self._press_p, 9.2 + 1.2 * self._press_p)
+            p.setBrush(QBrush(QColor(255, 149, 0, int(40 * glow_p))))
+            p.drawEllipse(QPointF(kx, cy), 9.0 + 1.0 * self._press_p, 9.0 + 1.0 * self._press_p)
 
-        # 拇指投影与纯白拇指
-        thumb_r = 6.8 + 0.35 * self._hover_p + 0.85 * self._press_p
-        p.setBrush(QBrush(QColor(24, 20, 18, int(30 + 14 * self._press_p))))
-        p.drawEllipse(QPointF(kx, cy + 1.2), thumb_r, thumb_r)
+        # 拇指轻影与浅瓷拇指
+        thumb_r = 6.8 + 0.35 * self._hover_p + 0.8 * self._press_p
+        p.setBrush(QBrush(QColor(29, 29, 31, int(26 + 12 * self._press_p))))
+        p.drawEllipse(QPointF(kx, cy + 1.0), thumb_r, thumb_r)
 
-        p.setBrush(QBrush(QColor('#FFFFFF')))
-        ring_col = _lerp_color(QColor('#DC7B45'), QColor('#B55E31'), self._press_p)
+        p.setBrush(QBrush(QColor('#FFFDFC')))
+        ring_col = _lerp_color(QColor('#DECBC2'), QColor('#FF9500'), max(self._hover_p * 0.7, self._press_p))
         if not self.isEnabled():
-            ring_col = QColor('#DDD7D0')
-        p.setPen(QPen(ring_col, 2.2))
-        p.drawEllipse(QPointF(kx, cy), thumb_r - 1.1, thumb_r - 1.1)
+            ring_col = QColor('#EADAD3')
+        p.setPen(QPen(ring_col, 1.8))
+        p.drawEllipse(QPointF(kx, cy), thumb_r - 1.0, thumb_r - 1.0)
         p.end()
 
 
@@ -559,8 +803,15 @@ class NoWheelComboBox(QComboBox):
     def showPopup(self):
         style_combobox_popup(self)
         self._animate_popup_arrow(1.0)
-        super().showPopup()
         view = self.view()
+        container = view.parentWidget() if view is not None else None
+        flt = getattr(container, '_foxo_popover_filter', None) if container is not None else None
+        if flt is not None:
+            flt._positioned_by_combo = True
+        super().showPopup()
+        if flt is not None:
+            flt._positioned_by_combo = False
+        _position_combobox_popup(self)
         if view is not None:
             popup_win = view.window()
             if popup_win is not None and popup_win is not self.window():
@@ -580,7 +831,7 @@ class NoWheelComboBox(QComboBox):
         cx = self.width() - 14.0
         cy = self.height() / 2.0
         highlight = max(self._hover_p, 1.0 if self.hasFocus() else 0.0, self._popup_p)
-        col = _lerp_color(QColor('#78716C'), QColor('#DC7B45'), highlight) if self.isEnabled() else QColor('#A8A29E')
+        col = _lerp_color(QColor('#57534E'), QColor('#C46A00'), highlight) if self.isEnabled() else QColor('#8A827C')
         p.save()
         p.translate(cx, cy)
         p.rotate(180.0 * self._popup_p)
@@ -606,14 +857,15 @@ def _lerp_color(c1: QColor, c2: QColor, t: float) -> QColor:
 
 
 class AnimatedToggleSwitch(QAbstractButton):
-    """极简胶囊拨动开关（苹果式拇指弹性拉伸 + 柔和外光环）"""
+    """极简胶囊拨动开关（Apple iOS 拇指弹性拉伸 + 纯平高亮轨）"""
 
-    def __init__(self, checked=False, accent='#DC7B45', parent=None):
+    def __init__(self, checked=False, accent='#FF9500', parent=None):
         super().__init__(parent)
         self._accent = QColor(accent)
         self._offset = 1.0 if checked else 0.0
         self._hover_p = 0.0
         self._press_p = 0.0
+        self._stretch_p = 0.0
 
         self._anim = QPropertyAnimation(self, b'offset', self)
         self._anim.setDuration(210)
@@ -624,8 +876,12 @@ class AnimatedToggleSwitch(QAbstractButton):
         self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
 
         self._press_anim = QPropertyAnimation(self, b'pressProgress', self)
-        self._press_anim.setDuration(110)
+        self._press_anim.setDuration(85)
         self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self._stretch_anim = QPropertyAnimation(self, b'pressStretch', self)
+        self._stretch_anim.setDuration(85)
+        self._stretch_anim.setEasingCurve(QEasingCurve.OutCubic)
 
         self.setCheckable(True)
         self.setChecked(bool(checked))
@@ -660,6 +916,15 @@ class AnimatedToggleSwitch(QAbstractButton):
         self.update()
 
     pressProgress = Property(float, _get_pp, _set_pp)
+
+    def _get_ps(self):
+        return self._stretch_p
+
+    def _set_ps(self, v):
+        self._stretch_p = float(v)
+        self.update()
+
+    pressStretch = Property(float, _get_ps, _set_ps)
 
     def _on_toggled(self, checked):
         profile = current_motion_profile()
@@ -700,21 +965,34 @@ class AnimatedToggleSwitch(QAbstractButton):
         if event.button() == Qt.LeftButton and self.isEnabled():
             profile = current_motion_profile()
             self._press_anim.stop()
-            self._press_anim.setDuration(profile.press_ms)
+            self._press_anim.setDuration(min(85, profile.press_ms))
             self._press_anim.setEasingCurve(make_press_ease())
             self._press_anim.setStartValue(self._press_p)
             self._press_anim.setEndValue(1.0)
             self._press_anim.start()
+
+            self._stretch_anim.stop()
+            self._stretch_anim.setDuration(85)
+            self._stretch_anim.setEasingCurve(QEasingCurve.OutCubic)
+            self._stretch_anim.setStartValue(self._stretch_p)
+            self._stretch_anim.setEndValue(1.0)
+            self._stretch_anim.start()
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        profile = current_motion_profile()
         self._press_anim.stop()
-        self._press_anim.setDuration(profile.return_ms)
-        self._press_anim.setEasingCurve(make_return_ease())
+        self._press_anim.setDuration(180)
+        self._press_anim.setEasingCurve(QEasingCurve.OutBack)
         self._press_anim.setStartValue(self._press_p)
         self._press_anim.setEndValue(0.0)
         self._press_anim.start()
+
+        self._stretch_anim.stop()
+        self._stretch_anim.setDuration(180)
+        self._stretch_anim.setEasingCurve(QEasingCurve.OutBack)
+        self._stretch_anim.setStartValue(self._stretch_p)
+        self._stretch_anim.setEndValue(0.0)
+        self._stretch_anim.start()
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
@@ -726,38 +1004,40 @@ class AnimatedToggleSwitch(QAbstractButton):
         r = h / 2.0
         clamped_off = max(0.0, min(1.0, self._offset))
 
-        off_track = QColor('#DDD7D0') if self.isEnabled() else QColor('#EAE6E1')
-        on_track = self._accent if self.isEnabled() else QColor('#F1C6A5')
-        track_col = _lerp_color(off_track, on_track, clamped_off)
+        off_track = QColor('#E2D2CA') if self.isEnabled() else QColor('#EADAD3')
         if self._hover_p > 0.01 and self.isEnabled():
-            track_col = _lerp_color(track_col, track_col.darker(105), self._hover_p)
+            off_track = _lerp_color(off_track, QColor('#D7C4BA'), self._hover_p)
+        on_track = self._accent if self.isEnabled() else QColor('#FFC980')
+        if self._hover_p > 0.01 and self.isEnabled():
+            on_track = _lerp_color(on_track, on_track.darker(104), self._hover_p)
+        track_col = _lerp_color(off_track, on_track, clamped_off)
 
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(track_col))
         p.drawRoundedRect(QRectF(0, 0, w, h), r, r)
 
         if self._hover_p > 0.02 and self.isEnabled():
-            ring = QColor(self._accent.red(), self._accent.green(), self._accent.blue(), int(46 * self._hover_p))
-            p.setPen(QPen(ring, 1.4))
+            ring = QColor(self._accent.red(), self._accent.green(), self._accent.blue(), int(40 * self._hover_p))
+            p.setPen(QPen(ring, 1.3))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(QRectF(0.7, 0.7, w - 1.4, h - 1.4), r - 0.5, r - 0.5)
+            p.drawRoundedRect(QRectF(0.65, 0.65, w - 1.3, h - 1.3), r - 0.5, r - 0.5)
 
-        # 白色弹性胶囊滑块 + 细微投影
+        # iOS 风格弹性拉伸胶囊拇指（按压时朝目标方向展宽 +3.5px）
         margin = 3.0
         thumb_d = h - margin * 2.0
-        motion_stretch = math.sin(clamped_off * math.pi) * 4.2
-        press_stretch = self._press_p * 2.6
+        motion_stretch = math.sin(clamped_off * math.pi) * 4.0
+        press_stretch = max(self._press_p, self._stretch_p) * 3.5
         thumb_w = min(w - margin * 2.0, thumb_d + max(motion_stretch, press_stretch))
         travel = max(0.0, w - thumb_w - margin * 2.0)
         x = margin + travel * self._offset
-        x = max(margin - 0.8, min(w - margin - thumb_w + 0.8, x))
+        x = max(margin - 0.6, min(w - margin - thumb_w + 0.6, x))
         tr_radius = thumb_d / 2.0
 
         p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor(24, 20, 18, 30)))
-        p.drawRoundedRect(QRectF(x, margin + 1.0, thumb_w, thumb_d), tr_radius, tr_radius)
+        p.setBrush(QBrush(QColor(29, 29, 31, 24)))
+        p.drawRoundedRect(QRectF(x, margin + 0.9, thumb_w, thumb_d), tr_radius, tr_radius)
 
-        p.setBrush(QBrush(QColor('#FFFFFF')))
+        p.setBrush(QBrush(QColor('#FFFDFC')))
         p.drawRoundedRect(QRectF(x, margin, thumb_w, thumb_d), tr_radius, tr_radius)
         p.end()
 
@@ -770,9 +1050,9 @@ class PulseStatusDot(QWidget):
         self.setFixedSize(16, 16)
         self._active = False
         self._phase = 0.0
-        self._color = QColor('#A8A29E')
-        self._from_color = QColor('#A8A29E')
-        self._target_color = QColor('#A8A29E')
+        self._color = QColor('#B8AEA8')
+        self._from_color = QColor('#B8AEA8')
+        self._target_color = QColor('#B8AEA8')
         self._color_p = 1.0
 
         self._pulse = QVariantAnimation(self)
@@ -800,7 +1080,7 @@ class PulseStatusDot(QWidget):
 
     def set_state(self, active: bool, color: str = None):
         self._active = bool(active)
-        new_col = QColor(color) if color else QColor('#10B981' if active else '#A8A29E')
+        new_col = QColor(color) if color else QColor('#34C759' if active else '#B8AEA8')
         if new_col != self._target_color:
             self._from_color = QColor(self._color)
             self._target_color = new_col
@@ -878,7 +1158,7 @@ class IconGhostButton(QPushButton):
         profile = current_motion_profile()
         self._anim.stop()
         self._anim.setDuration(profile.hover_ms)
-        self._anim.setEasingCurve(make_spring_ease(0.7 if self._kind == 'gear' and profile.uses_spring else 0.0))
+        self._anim.setEasingCurve(make_spring_ease(0.7 if self._kind in ('gear', 'refresh') and profile.uses_spring else 0.0))
         self._anim.setStartValue(self._hover_p)
         self._anim.setEndValue(1.0)
         self._anim.start()
@@ -931,13 +1211,13 @@ class IconGhostButton(QPushButton):
 
         # 悬停胶囊底色
         if self._kind == 'close':
-            bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#FDF2F2'), max(self._hover_p, self._press_p))
-            fg = _lerp_color(QColor('#78716C'), QColor('#D94B4B'), max(self._hover_p, self._press_p))
+            bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#FDECEB'), max(self._hover_p, self._press_p))
+            fg = _lerp_color(QColor('#57534E'), QColor('#FF3B30'), max(self._hover_p, self._press_p))
         else:
-            bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#F2EFEA'), max(self._hover_p, self._press_p))
-            fg = _lerp_color(QColor('#78716C'), QColor('#0F172A'), max(self._hover_p, self._press_p))
+            bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#F3E3DC'), max(self._hover_p, self._press_p))
+            fg = _lerp_color(QColor('#57534E'), QColor('#1D1D1F'), max(self._hover_p, self._press_p))
         if self._press_p > 0.02:
-            bg = _lerp_color(bg, bg.darker(105), self._press_p)
+            bg = _lerp_color(bg, QColor('#EDE0D9') if self._kind != 'close' else QColor('#FAD8D6'), self._press_p)
 
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(bg))
@@ -959,6 +1239,25 @@ class IconGhostButton(QPushButton):
                 p.drawLine(
                     QPointF(math.cos(ang) * 6.2, math.sin(ang) * 6.2),
                     QPointF(math.cos(ang) * 8.4, math.sin(ang) * 8.4),
+                )
+            p.restore()
+        elif self._kind == 'refresh':
+            p.save()
+            p.translate(cx, cy)
+            p.rotate(45.0 * self._hover_p + 120.0 * self._press_p)
+            r = 5.8
+            # 275 度顺时针圆弧，末端位于右上方 35°
+            p.drawArc(QRectF(-r, -r, r * 2.0, r * 2.0), 310 * 16, -275 * 16)
+            rad = math.radians(35.0)
+            tip = QPointF(r * math.cos(rad), -r * math.sin(rad))
+            # 顺时针切线反方向（指向弧线后方）
+            back_ang = math.atan2(-math.cos(rad), -math.sin(rad))
+            wing_len = 3.1
+            for offset in (-0.65, 0.65):
+                ang = back_ang + offset
+                p.drawLine(
+                    tip,
+                    QPointF(tip.x() + wing_len * math.cos(ang), tip.y() + wing_len * math.sin(ang)),
                 )
             p.restore()
         elif self._kind == 'minimize':
@@ -988,7 +1287,7 @@ class AnimatedModeCard(QFrame):
         self._press_p = 0.0
 
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(88 if layout_style == 'horizontal' else 134)
+        self.setFixedHeight(74 if layout_style == 'horizontal' else 134)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
 
         self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
@@ -1133,99 +1432,103 @@ class AnimatedModeCard(QFrame):
         p.setRenderHint(QPainter.TextAntialiasing, True)
 
         w, h = float(self.width()), float(self.height())
-        profile = current_motion_profile()
         press_p = max(0.0, self._press_p)
-        scale = min(1.0, 1.0 + (profile.pressed_scale - 1.0) * press_p)
-        lift = profile.hover_lift * self._hover_p + profile.press_offset * press_p
+        scale = min(1.0, 1.0 - 0.012 * press_p)
 
         p.save()
         p.translate(w / 2.0, h / 2.0)
         p.scale(scale, scale)
         p.translate(-w / 2.0, -h / 2.0)
 
-        rect = QRectF(4.0, 4.5 + lift, w - 8.0, h - 9.0)
+        rect = QRectF(3.0, 3.5, w - 6.0, h - 7.0)
 
-        # 悬停/选中柔和底部阴影
-        sh_alpha = int(max(3.0, 9.0 + 14.0 * self._hover_p + 12.0 * self._select_p - 8.0 * press_p))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor(24, 20, 18, sh_alpha)))
-        p.drawRoundedRect(rect.translated(0, 2.5 - 1.0 * press_p), 16, 16)
-
-        # 卡片渐变背景（未选中纯白，选中淡柔狐腹暖杏渐变）
-        bg_top = _lerp_color(QColor('#FFFFFF'), QColor('#FFFAF5'), self._select_p)
-        bg_bot = _lerp_color(
-            _lerp_color(QColor('#FFFFFF'), QColor('#F8F6F3'), self._hover_p),
-            QColor('#FDF5EE'),
-            self._select_p,
-        )
-        grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        grad.setColorAt(0.0, bg_top)
-        grad.setColorAt(1.0, bg_bot)
+        # Apple 扁平卡片表面：未选分组灰粉 #F9ECE6 -> 悬停 #F3E3DC -> 选中高亮浅瓷 #FDF8F5（零投影、零渐变）
+        rest_or_hover = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
+        bg_col = _lerp_color(rest_or_hover, QColor('#FDF8F5'), self._select_p)
+        if press_p > 0.01:
+            bg_col = _lerp_color(bg_col, QColor('#EDE0D9'), press_p * 0.45)
 
         border_col = _lerp_color(
-            _lerp_color(QColor('#EAE6E1'), QColor('#F1C6A5'), self._hover_p),
-            QColor('#DC7B45'),
+            _lerp_color(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p),
+            QColor('#FF9500'),
             self._select_p,
         )
-        border_w = 1.2 + 0.6 * self._select_p
-        p.setBrush(QBrush(grad))
+        border_w = 1.0 + 0.25 * self._select_p
+        p.setBrush(QBrush(bg_col))
         p.setPen(QPen(border_col, border_w))
-        p.drawRoundedRect(rect, 16, 16)
+        p.drawRoundedRect(rect, 14.0, 14.0)
 
         pill_bg = _lerp_color(
-            _lerp_color(QColor('#F2EFEA'), QColor('#E7E2DC'), self._hover_p),
-            QColor('#DC7B45'),
+            _lerp_color(QColor('#EDE0D9'), QColor('#E5D5CC'), self._hover_p),
+            QColor('#FAEBDD'),
             self._select_p,
         )
-        icon_fg = _lerp_color(QColor('#44403C'), QColor('#FFFFFF'), self._select_p)
-        title_col = _lerp_color(QColor('#0F172A'), QColor('#944A24'), self._select_p * 0.45)
-        icon_scale = 1.0 + 0.06 * self._hover_p - 0.04 * press_p
+        icon_fg = _lerp_color(
+            _lerp_color(QColor('#57534E'), QColor('#1D1D1F'), self._hover_p),
+            QColor('#FF9500'),
+            self._select_p,
+        )
+        title_col = QColor('#1D1D1F')
+        desc_col = QColor('#8A827C')
+        icon_scale = 1.0 + 0.05 * self._hover_p - 0.03 * press_p
 
         if self._layout_style == 'horizontal':
-            icon_cx = rect.left() + 40
+            # 左侧 3px Apple System Orange 指示胶囊（仅悬停/选中优雅浮现）
+            ind_p = max(self._hover_p * 0.55, self._select_p)
+            if ind_p > 0.02:
+                bar_h = 26.0 * ind_p
+                ind_col = QColor(255, 149, 0, int(245 * ind_p))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QBrush(ind_col))
+                p.drawRoundedRect(
+                    QRectF(rect.left() + 6.0, rect.center().y() - bar_h / 2.0, 3.0, bar_h),
+                    1.5, 1.5,
+                )
+
+            icon_cx = rect.left() + 36.0
             icon_cy = rect.center().y()
             p.save()
             p.translate(icon_cx, icon_cy)
             p.scale(icon_scale, icon_scale)
             p.translate(-icon_cx, -icon_cy)
-            pill = QRectF(icon_cx - 22, icon_cy - 22, 44, 44)
+            pill = QRectF(icon_cx - 19.0, icon_cy - 19.0, 38.0, 38.0)
             p.setPen(Qt.NoPen)
             p.setBrush(QBrush(pill_bg))
-            p.drawRoundedRect(pill, 13, 13)
+            p.drawRoundedRect(pill, 10.0, 10.0)
             self._draw_icon(p, icon_cx, icon_cy, icon_fg)
             p.restore()
 
-            text_x = rect.left() + 76
-            text_w = max(80.0, rect.width() - 124.0)
+            text_x = rect.left() + 66.0
+            text_w = max(80.0, rect.width() - 114.0)
             p.setPen(QPen(title_col))
-            p.setFont(ui_font(11.0, QFont.Bold))
-            p.drawText(QRectF(text_x, rect.center().y() - 21, text_w, 24), Qt.AlignVCenter | Qt.AlignLeft, self._title)
+            p.setFont(ui_font(10.8, QFont.Bold))
+            p.drawText(QRectF(text_x, rect.center().y() - 20.0, text_w, 22.0), Qt.AlignVCenter | Qt.AlignLeft, self._title)
 
-            p.setPen(QPen(QColor('#78716C')))
-            p.setFont(ui_font(9.5, QFont.Medium))
-            p.drawText(QRectF(text_x, rect.center().y() + 2, text_w, 20), Qt.AlignVCenter | Qt.AlignLeft, self._desc)
+            p.setPen(QPen(desc_col))
+            p.setFont(ui_font(9.2, QFont.Medium))
+            p.drawText(QRectF(text_x, rect.center().y() + 2.0, text_w, 19.0), Qt.AlignVCenter | Qt.AlignLeft, self._desc)
 
-            # 右侧选中指示圆环 + 渐进描边对勾
-            chk_cx, chk_cy = rect.right() - 26, rect.center().y()
+            # 右侧极简圆环 + 渐进描边对勾
+            chk_cx, chk_cy = rect.right() - 24.0, rect.center().y()
             chk_r = 9.0
             if self._select_p > 0.05:
-                c_fill = _lerp_color(QColor('#FFFFFF'), QColor('#DC7B45'), self._select_p)
-                p.setPen(QPen(_lerp_color(QColor('#DDD7D0'), QColor('#DC7B45'), self._select_p), 1.5))
+                c_fill = _lerp_color(QColor('#FDF8F5'), QColor('#FF9500'), self._select_p)
+                p.setPen(QPen(_lerp_color(QColor('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
                 p.setBrush(QBrush(c_fill))
                 p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
                 tick_p = (self._select_p - 0.25) / 0.75
                 if tick_p > 0.02:
-                    draw_animated_checkmark(p, chk_cx, chk_cy, 1.0, tick_p, QColor(255, 255, 255, 255), 1.8)
+                    draw_animated_checkmark(p, chk_cx, chk_cy, 1.0, tick_p, QColor(255, 255, 255, 255), 1.9)
             else:
-                p.setPen(QPen(_lerp_color(QColor('#DDD7D0'), QColor('#F1C6A5'), self._hover_p), 1.5))
+                p.setPen(QPen(_lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p), 1.5))
                 p.setBrush(Qt.NoBrush)
                 p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
         else:
-            # 垂直双列卡：右上角柔狐橙对勾徽标 + 居中 46x46 图标胶囊 + 居中标题描述
+            # 垂直双列卡：右上角指示圆徽标 + 居中 46x46 图标胶囊 + 居中标题描述
             if self._select_p > 0.05:
                 chk_cx, chk_cy = rect.right() - 16, rect.top() + 16
                 chk_r = 8.0 * min(1.0, self._select_p * 1.15)
-                dot_c = QColor('#DC7B45')
+                dot_c = QColor('#FF9500')
                 dot_c.setAlpha(int(255 * min(1.0, self._select_p * 1.3)))
                 p.setPen(Qt.NoPen)
                 p.setBrush(QBrush(dot_c))
@@ -1243,7 +1546,7 @@ class AnimatedModeCard(QFrame):
             pill = QRectF(icon_cx - 23, icon_cy - 23, 46, 46)
             p.setPen(Qt.NoPen)
             p.setBrush(QBrush(pill_bg))
-            p.drawRoundedRect(pill, 14, 14)
+            p.drawRoundedRect(pill, 13, 13)
 
             self._draw_icon(p, icon_cx, icon_cy, icon_fg)
             p.restore()
@@ -1252,7 +1555,7 @@ class AnimatedModeCard(QFrame):
             p.setFont(ui_font(11.0, QFont.Bold))
             p.drawText(QRectF(rect.left() + 8, rect.top() + 70, rect.width() - 16, 24), Qt.AlignCenter, self._title)
 
-            p.setPen(QPen(QColor('#78716C')))
+            p.setPen(QPen(desc_col))
             p.setFont(ui_font(9.5, QFont.Medium))
             p.drawText(QRectF(rect.left() + 8, rect.top() + 95, rect.width() - 16, 20), Qt.AlignCenter, self._desc)
         p.restore()
@@ -1401,6 +1704,16 @@ class AnimatedNavButton(QFrame):
             # 极速闪电/仪表图标
             p.drawArc(QRectF(cx - 7, cy - 5, 14, 14), 20 * 16, 140 * 16)
             p.drawLine(QPointF(cx, cy + 2), QPointF(cx + 4.5, cy - 3.5))
+        elif self._icon_type == 'hotkeys':
+            # 极简键盘图标
+            p.drawRoundedRect(QRectF(cx - 8.0, cy - 5.2, 16.0, 10.4), 2.3, 2.3)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(color))
+            for dx in (-4.5, -1.5, 1.5, 4.5):
+                p.drawEllipse(QPointF(cx + dx, cy - 1.8), 0.9, 0.9)
+            p.setPen(QPen(color, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawLine(QPointF(cx - 4.0, cy + 2.0), QPointF(cx + 4.0, cy + 2.0))
         elif self._icon_type == 'about':
             # 圆形信息图标
             p.drawEllipse(QPointF(cx, cy), 6.8, 6.8)
@@ -1427,44 +1740,50 @@ class AnimatedNavButton(QFrame):
         if self._external_indicator:
             hover_alpha = self._hover_p * max(0.0, 1.0 - self._select_p)
             if hover_alpha > 0.01:
-                bg = QColor(242, 239, 234, int(235 * hover_alpha))
+                bg = QColor(243, 227, 220, int(235 * hover_alpha))
                 p.setPen(Qt.NoPen)
                 p.setBrush(QBrush(bg))
-                p.drawRoundedRect(QRectF(0, 1, w, h - 2), 10, 10)
+                p.drawRoundedRect(QRectF(0, 1, w, h - 2), 9, 9)
         else:
             bg = _lerp_color(
-                _lerp_color(QColor(255, 255, 255, 0), QColor('#F2EFEA'), self._hover_p),
-                QColor('#FDF5EE'),
+                _lerp_color(QColor(255, 255, 255, 0), QColor('#F3E3DC'), self._hover_p),
+                QColor('#FDF8F5'),
                 self._select_p,
             )
-            p.setPen(Qt.NoPen)
+            p.setPen(QPen(QColor(234, 218, 211, int(255 * self._select_p)), 1.0) if self._select_p > 0.02 else Qt.NoPen)
             p.setBrush(QBrush(bg))
-            p.drawRoundedRect(QRectF(0, 1, w, h - 2), 10, 10)
+            p.drawRoundedRect(QRectF(0.5, 1.0, w - 1.0, h - 2.0), 9, 9)
 
             # 左侧竖向微胶囊指示条
             if self._select_p > 0.05:
                 bar_h = 18.0 * self._select_p
-                ind_col = QColor('#DC7B45')
+                ind_col = QColor('#FF9500')
                 ind_col.setAlpha(int(255 * self._select_p))
+                p.setPen(Qt.NoPen)
                 p.setBrush(QBrush(ind_col))
-                p.drawRoundedRect(QRectF(3, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
+                p.drawRoundedRect(QRectF(4.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
 
-        fg = _lerp_color(
-            _lerp_color(QColor('#78716C'), QColor('#44403C'), self._hover_p),
-            QColor('#B55E31'),
+        icon_fg = _lerp_color(
+            _lerp_color(QColor('#57534E'), QColor('#1D1D1F'), self._hover_p),
+            QColor('#FF9500'),
             self._select_p,
         )
-        shift_x = 3.2 * self._hover_p * (1.0 - 0.3 * self._select_p) - 0.8 * self._press_p
-        press_s = 1.0 - 0.02 * self._press_p
+        txt_fg = _lerp_color(
+            QColor('#57534E'),
+            QColor('#1D1D1F'),
+            max(self._hover_p, self._select_p),
+        )
+        shift_x = 3.0 * self._hover_p * (1.0 - 0.3 * self._select_p) - 0.8 * self._press_p
+        press_s = 1.0 - 0.018 * self._press_p
         p.save()
         p.translate(w / 2.0, h / 2.0)
         p.scale(press_s, press_s)
         p.translate(-w / 2.0, -h / 2.0)
 
-        self._draw_icon(p, 22.0 + shift_x, h / 2.0, fg)
+        self._draw_icon(p, 22.0 + shift_x, h / 2.0, icon_fg)
 
-        p.setPen(QPen(fg))
-        weight = QFont.Bold if self._select_p > 0.5 else QFont.Medium
+        p.setPen(QPen(txt_fg))
+        weight = QFont.Bold if self._select_p > 0.45 else QFont.Medium
         p.setFont(ui_font(10.2, weight))
         p.drawText(QRectF(38.0 + shift_x, 0, max(10.0, w - 44.0 - shift_x), h), Qt.AlignVCenter | Qt.AlignLeft, self._text)
         p.restore()
@@ -1558,8 +1877,8 @@ class AnimatedPrimaryButton(QPushButton):
 
     def sizeHint(self):
         fm = self.fontMetrics()
-        w = max(88, fm.horizontalAdvance(self.text().replace('&', '')) + 38)
-        h = max(36, fm.height() + 18)
+        w = max(88, fm.horizontalAdvance(self.text().replace('&', '')) + 40)
+        h = max(36, fm.height() + 16)
         return QSize(w, h)
 
     def minimumSizeHint(self):
@@ -1616,58 +1935,43 @@ class AnimatedPrimaryButton(QPushButton):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.TextAntialiasing, True)
         w, h = float(self.width()), float(self.height())
-        profile = current_motion_profile()
 
         press_p = max(0.0, self._press_p)
-        scale = min(1.0, 1.0 + (profile.pressed_scale - 1.0) * press_p)
-        lift = (profile.hover_lift * 0.55) * self._hover_p + profile.press_offset * press_p
+        scale = min(1.0, 1.0 - 0.018 * press_p)
 
         p.save()
         p.translate(w / 2.0, h / 2.0)
         p.scale(scale, scale)
         p.translate(-w / 2.0, -h / 2.0)
 
-        rect = QRectF(2.5, 2.5 + lift, w - 5.0, h - 5.5)
+        rect = QRectF(2.5, 2.5, w - 5.0, h - 5.0)
 
         if not self.isEnabled():
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(QColor('#DDD7D0')))
+            p.setBrush(QBrush(QColor('#EDE0D9')))
             p.drawRoundedRect(rect, self._radius, self._radius)
-            p.setPen(QPen(QColor('#FFFFFF')))
+            p.setPen(QPen(QColor('#A69D96')))
             p.setFont(self.font())
             p.drawText(rect, Qt.AlignCenter, self.text())
             p.restore()
             p.end()
             return
 
-        # 柔和狐毛橙 / 朱红投影（随按压渐弱）
-        sh_alpha = int((38 + 26 * self._hover_p) * (1.0 - 0.65 * self._press_p))
-        sh_col = _lerp_color(QColor(220, 123, 69, sh_alpha), QColor(217, 75, 75, sh_alpha), self._danger_p)
-        if sh_alpha > 2:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(sh_col))
-            p.drawRoundedRect(rect.translated(0, 1.8 * (1.0 - 0.6 * self._press_p)), self._radius, self._radius)
+        # Apple 扁平纯色填充（零投影、零渐变）：System Orange #FF9500 / System Red #FF3B30
+        p_fill = _lerp_color(QColor('#FF9500'), QColor('#F28B00'), self._hover_p)
+        d_fill = _lerp_color(QColor('#FF3B30'), QColor('#E53228'), self._hover_p)
+        fill_col = _lerp_color(p_fill, d_fill, self._danger_p)
+        press_target = _lerp_color(QColor('#D97A00'), QColor('#CC2920'), self._danger_p)
+        fill_col = _lerp_color(fill_col, press_target, press_p)
 
-        # 主渐变色插值 + 平滑按压变深
-        p_left = _lerp_color(QColor('#E8925E'), QColor('#ED9E6E'), self._hover_p)
-        p_right = _lerp_color(QColor('#DC7B45'), QColor('#E8925E'), self._hover_p)
-        d_left = _lerp_color(QColor('#E56363'), QColor('#EC7D7D'), self._hover_p)
-        d_right = _lerp_color(QColor('#D94B4B'), QColor('#E56363'), self._hover_p)
-
-        c_left = _lerp_color(p_left, d_left, self._danger_p)
-        c_right = _lerp_color(p_right, d_right, self._danger_p)
-        press_target = _lerp_color(QColor('#B55E31'), QColor('#B83636'), self._danger_p)
-        c_left = _lerp_color(c_left, press_target, self._press_p)
-        c_right = _lerp_color(c_right, press_target, self._press_p)
-
-        lg = QLinearGradient(rect.topLeft(), rect.topRight())
-        lg.setColorAt(0.0, c_left)
-        lg.setColorAt(1.0, c_right)
-
-        border_col = _lerp_color(QColor('#DC7B45'), QColor('#D94B4B'), self._danger_p)
-        p.setBrush(QBrush(lg))
-        p.setPen(QPen(border_col, 1.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(fill_col))
         p.drawRoundedRect(rect, self._radius, self._radius)
+
+        # 顶部极细微高光线，增添 Apple 质感
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 45), 1.0))
+        p.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), max(1.0, self._radius - 0.6), max(1.0, self._radius - 0.6))
 
         # 悬停柔光斜向扫掠
         if -0.15 <= self._sheen_p <= 1.15:
@@ -1685,11 +1989,6 @@ class AnimatedPrimaryButton(QPushButton):
             p.setBrush(QBrush(sheen))
             p.drawRect(rect)
             p.restore()
-
-        # 顶部细微高光
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 65), 1.0))
-        p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), max(1.0, self._radius - 1.0), max(1.0, self._radius - 1.0))
 
         p.setPen(QPen(QColor('#FFFFFF')))
         p.setFont(self.font())
@@ -1767,9 +2066,9 @@ class AnimatedSecondaryButton(QPushButton):
 
     def sizeHint(self):
         fm = self.fontMetrics()
-        pad_x = 18 if self._variant == 'ghost' else (20 if self._variant == 'chip' else 30)
+        pad_x = 26 if self._variant == 'ghost' else (24 if self._variant == 'chip' else 34)
         w = max(54, fm.horizontalAdvance(self.text().replace('&', '')) + pad_x)
-        h = max(26, fm.height() + 12)
+        h = max(28, fm.height() + 12)
         return QSize(w, h)
 
     def minimumSizeHint(self):
@@ -1824,18 +2123,17 @@ class AnimatedSecondaryButton(QPushButton):
         rect = QRectF(2.0, 2.0, max(1.0, w - 4.0), max(1.0, h - 4.0))
 
         if not self.isEnabled():
-            p.setBrush(QBrush(QColor('#F8F6F3')))
-            p.setPen(QPen(QColor('#EAE6E1'), 1.0))
+            p.setBrush(QBrush(QColor('#F9ECE6')))
+            p.setPen(QPen(QColor('#EADAD3'), 1.0))
             p.drawRoundedRect(rect, self._radius, self._radius)
-            p.setPen(QPen(QColor('#A8A29E')))
+            p.setPen(QPen(QColor('#A69D96')))
             p.setFont(self.font())
             p.drawText(rect, Qt.AlignCenter, self.text())
             p.end()
             return
 
-        profile = current_motion_profile()
         press_p = max(0.0, self._press_p)
-        scale = min(1.0, 1.0 + (profile.pressed_scale - 1.0) * press_p)
+        scale = min(1.0, 1.0 - 0.015 * press_p)
         p.save()
         p.translate(w / 2.0, h / 2.0)
         p.scale(scale, scale)
@@ -1843,52 +2141,55 @@ class AnimatedSecondaryButton(QPushButton):
 
         v = self._variant
         if v == 'ghost':
-            bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#F2EFEA'), self._hover_p)
+            bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#F3E3DC'), self._hover_p)
+            if press_p > 0.01:
+                bg = _lerp_color(bg, QColor('#EDE0D9'), press_p)
             bdr = QColor(0, 0, 0, 0)
-            fg = _lerp_color(QColor('#78716C'), QColor('#0F172A'), self._hover_p)
+            fg = _lerp_color(QColor('#57534E'), QColor('#1D1D1F'), max(self._hover_p, press_p))
         elif v == 'danger_ghost':
-            bg = _lerp_color(QColor('#FDF2F2'), QColor('#FCE6E6'), self._hover_p)
-            bdr = _lerp_color(QColor('#F5C2C2'), QColor('#EFA8A8'), self._hover_p)
-            fg = _lerp_color(QColor('#D94B4B'), QColor('#B83636'), self._hover_p)
-        elif v == 'accent_soft':
-            bg = _lerp_color(QColor('#FDF5EE'), QColor('#F8E5D4'), self._hover_p)
-            bdr = _lerp_color(QColor('#F5D8C0'), QColor('#F1C6A5'), self._hover_p)
-            fg = QColor('#B55E31')
+            bg = _lerp_color(QColor('#FDECEB'), QColor('#FAD8D6'), self._hover_p)
+            bdr = _lerp_color(QColor('#F5B8B4'), QColor('#EE9B96'), self._hover_p)
+            fg = _lerp_color(QColor('#D70015'), QColor('#B30012'), self._hover_p)
+        elif v in ('accent_soft', 'accent_ghost'):
+            bg = _lerp_color(QColor('#FAEBDD'), QColor('#F5DFC9'), self._hover_p)
+            if press_p > 0.01:
+                bg = _lerp_color(bg, QColor('#EED1B4'), press_p)
+            bdr = _lerp_color(QColor('#F0C999'), QColor('#E5B67D'), self._hover_p)
+            fg = QColor('#C46A00')
         elif v == 'chip':
             bg = _lerp_color(
-                _lerp_color(QColor('#F8F6F3'), QColor('#FFFAF5'), self._hover_p),
-                QColor('#FDF5EE'),
+                _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p),
+                QColor('#FAEBDD'),
                 self._active_p,
             )
             bdr = _lerp_color(
-                _lerp_color(QColor('#EAE6E1'), QColor('#F1C6A5'), self._hover_p),
-                QColor('#DC7B45'),
+                _lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p),
+                QColor('#FF9500'),
                 self._active_p,
             )
             fg = _lerp_color(
-                _lerp_color(QColor('#44403C'), QColor('#DC7B45'), self._hover_p),
-                QColor('#B55E31'),
+                _lerp_color(QColor('#57534E'), QColor('#1D1D1F'), self._hover_p),
+                QColor('#C46A00'),
                 self._active_p,
             )
         else:  # outline
             bg = _lerp_color(
-                _lerp_color(QColor('#FFFFFF'), QColor('#FFFAF5'), self._hover_p),
-                QColor('#FDF5EE'),
+                _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p),
+                QColor('#FAEBDD'),
                 self._active_p,
             )
+            if press_p > 0.01:
+                bg = _lerp_color(bg, QColor('#EDE0D9'), press_p)
             bdr = _lerp_color(
-                _lerp_color(QColor('#DDD7D0'), QColor('#DC7B45'), self._hover_p),
-                QColor('#DC7B45'),
+                _lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p),
+                QColor('#FF9500'),
                 self._active_p,
             )
             fg = _lerp_color(
-                _lerp_color(QColor('#44403C'), QColor('#DC7B45'), self._hover_p),
-                QColor('#B55E31'),
+                QColor('#1D1D1F'),
+                QColor('#C46A00'),
                 self._active_p,
             )
-
-        if self._press_p > 0.01 and v != 'ghost':
-            bg = _lerp_color(bg, bg.darker(105), self._press_p)
 
         p.setBrush(QBrush(bg))
         if bdr.alpha() > 0:
@@ -1899,9 +2200,14 @@ class AnimatedSecondaryButton(QPushButton):
 
         p.setPen(QPen(fg))
         p.setFont(self.font())
-        align = (Qt.AlignVCenter | Qt.AlignLeft) if v == 'ghost' else Qt.AlignCenter
-        text_rect = rect.adjusted(8, 0, -8, 0) if v == 'ghost' else rect
-        p.drawText(text_rect, align, self.text())
+        label = self.text()
+        if v == 'ghost':
+            align = (Qt.AlignVCenter | Qt.AlignLeft) if label.startswith('←') else Qt.AlignCenter
+            text_rect = rect.adjusted(6, 0, -6, 0)
+        else:
+            align = Qt.AlignCenter
+            text_rect = rect
+        p.drawText(text_rect, align, label)
         p.restore()
         p.end()
 
@@ -2021,9 +2327,9 @@ class AnimatedSegmentedControl(QWidget):
         w, h = float(self.width()), float(self.height())
         n = max(1, len(self._options))
 
-        # 暖石底轨
-        p.setPen(QPen(QColor('#EAE6E1'), 1.0))
-        p.setBrush(QBrush(QColor('#F2EFEA')))
+        # Apple 扁平底轨
+        p.setPen(QPen(QColor('#E3D3CB'), 1.0))
+        p.setBrush(QBrush(QColor('#EDE0D9')))
         p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), self._radius, self._radius)
 
         pad = self._pad
@@ -2034,7 +2340,7 @@ class AnimatedSegmentedControl(QWidget):
         if self._hover_idx >= 0 and self._hover_idx != self._current_idx and self._hover_p > 0.02:
             hov_rect = QRectF(pad + self._hover_idx * seg_w + 1.0, pad + 1.0, max(4.0, seg_w - 2.0), h - 2.0 * pad - 2.0)
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(QColor(255, 255, 255, int(110 * self._hover_p))))
+            p.setBrush(QBrush(QColor(253, 248, 245, int(145 * self._hover_p))))
             p.drawRoundedRect(hov_rect, max(3.0, inner_r - 1.0), max(3.0, inner_r - 1.0))
 
         # 运动中段轻微果冻拉伸
@@ -2043,14 +2349,14 @@ class AnimatedSegmentedControl(QWidget):
         thumb_x = max(pad - 1.0, min(w - pad - seg_w + 1.0, pad + seg_w * self._thumb_pos - stretch_x * 0.5))
         thumb_rect = QRectF(thumb_x, pad, seg_w + stretch_x, h - 2.0 * pad)
 
-        # 滑块柔和投影
+        # 滑块极轻底边线
         p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor(24, 20, 18, 22)))
+        p.setBrush(QBrush(QColor(29, 29, 31, 16)))
         p.drawRoundedRect(thumb_rect.translated(0, 1.0), inner_r, inner_r)
 
-        # 纯白浮起滑块
-        p.setBrush(QBrush(QColor('#FFFFFF')))
-        p.setPen(QPen(QColor('#EAE6E1'), 1.0))
+        # Apple 高亮浮起滑块 #FDF8F5 + 细边框
+        p.setBrush(QBrush(QColor('#FDF8F5')))
+        p.setPen(QPen(QColor('#E5D5CD'), 1.0))
         p.drawRoundedRect(thumb_rect, inner_r, inner_r)
 
         # 各段文本
@@ -2058,8 +2364,8 @@ class AnimatedSegmentedControl(QWidget):
             seg_rect = QRectF(pad + i * seg_w, pad, seg_w, h - 2.0 * pad)
             active_w = max(0.0, 1.0 - abs(self._thumb_pos - i))
             hover_w = self._hover_p if i == self._hover_idx else 0.0
-            base_col = _lerp_color(QColor('#78716C'), QColor('#44403C'), hover_w)
-            fg = _lerp_color(base_col, QColor('#B55E31'), active_w)
+            base_col = _lerp_color(QColor('#57534E'), QColor('#1D1D1F'), hover_w)
+            fg = _lerp_color(base_col, QColor('#1D1D1F'), active_w)
             p.setPen(QPen(fg))
             font = ui_font(self._font_size, QFont.Bold if active_w > 0.45 else QFont.Medium)
             p.setFont(font)
@@ -2239,49 +2545,39 @@ class AnimatedPresetCard(QFrame):
         p.scale(scale, scale)
         p.translate(-w / 2.0, -h / 2.0)
 
-        rect = QRectF(4.0, 4.5 + lift, w - 8.0, h - 9.0)
+        rect = QRectF(3.0, 3.5, w - 6.0, h - 7.0)
 
-        sh_alpha = int(max(2.0, 6.0 + 12.0 * self._hover_p + 10.0 * self._select_p - 7.0 * press_p))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor(24, 20, 18, sh_alpha)))
-        p.drawRoundedRect(rect.translated(0, 2.0 - 0.8 * press_p), 14.0, 14.0)
-
-        bg_top = _lerp_color(QColor('#FFFFFF'), QColor('#FFFAF5'), self._select_p)
-        bg_bot = _lerp_color(
-            _lerp_color(QColor('#FFFFFF'), QColor('#F8F6F3'), self._hover_p),
-            QColor('#FDF5EE'),
+        bg_col = _lerp_color(
+            _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p),
+            QColor('#FDF8F5'),
             self._select_p,
         )
-        grad = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        grad.setColorAt(0.0, bg_top)
-        grad.setColorAt(1.0, bg_bot)
-
         border_col = _lerp_color(
-            _lerp_color(QColor('#EAE6E1'), QColor('#F1C6A5'), self._hover_p),
-            QColor('#DC7B45'),
+            _lerp_color(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p),
+            QColor('#FF9500'),
             self._select_p,
         )
-        p.setBrush(QBrush(grad))
-        p.setPen(QPen(border_col, 1.1 + 0.6 * self._select_p))
+        p.setBrush(QBrush(bg_col))
+        p.setPen(QPen(border_col, 1.0 + 0.25 * self._select_p))
         p.drawRoundedRect(rect, 14.0, 14.0)
 
         # 左侧 42x42 图标胶囊
         icon_cx, icon_cy = rect.left() + 36.0, rect.center().y()
-        icon_scale = 1.0 + 0.06 * self._hover_p - 0.04 * press_p
+        icon_scale = 1.0 + 0.05 * self._hover_p - 0.03 * press_p
         p.save()
         p.translate(icon_cx, icon_cy)
         p.scale(icon_scale, icon_scale)
         p.translate(-icon_cx, -icon_cy)
         pill = QRectF(icon_cx - 21.0, icon_cy - 21.0, 42.0, 42.0)
         pill_bg = _lerp_color(
-            _lerp_color(QColor('#F2EFEA'), QColor('#E7E2DC'), self._hover_p),
-            QColor('#DC7B45'),
+            _lerp_color(QColor('#EDE0D9'), QColor('#E5D5CC'), self._hover_p),
+            QColor('#FAEBDD'),
             self._select_p,
         )
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(pill_bg))
         p.drawRoundedRect(pill, 12.0, 12.0)
-        self._draw_icon(p, icon_cx, icon_cy, _lerp_color(QColor('#44403C'), QColor('#FFFFFF'), self._select_p))
+        self._draw_icon(p, icon_cx, icon_cy, _lerp_color(QColor('#57534E'), QColor('#FF9500'), self._select_p))
         p.restore()
 
         # 中部文字区
@@ -2289,17 +2585,16 @@ class AnimatedPresetCard(QFrame):
         tw = max(120.0, rect.width() - 122.0)
         title_font = ui_font(11.0, QFont.Bold)
         p.setFont(title_font)
-        title_col = _lerp_color(QColor('#0F172A'), QColor('#944A24'), self._select_p * 0.45)
-        p.setPen(QPen(title_col))
+        p.setPen(QPen(QColor('#1D1D1F')))
         p.drawText(QRectF(tx, rect.top() + 11.0, tw, 24.0), Qt.AlignVCenter | Qt.AlignLeft, self._title)
 
         next_x = tx + p.fontMetrics().horizontalAdvance(self._title) + 8.0
         if self._recommended:
             badge_rect = QRectF(next_x, rect.top() + 13.0, 42.0, 20.0)
-            p.setPen(QPen(QColor('#F5D8C0'), 1.0))
-            p.setBrush(QBrush(QColor('#FDF5EE')))
+            p.setPen(QPen(QColor('#F0C999'), 1.0))
+            p.setBrush(QBrush(QColor('#FAEBDD')))
             p.drawRoundedRect(badge_rect, 6.0, 6.0)
-            p.setPen(QPen(QColor('#B55E31')))
+            p.setPen(QPen(QColor('#C46A00')))
             p.setFont(ui_font(8.5, QFont.Bold))
             p.drawText(badge_rect, Qt.AlignCenter, '推荐')
             next_x += 50.0
@@ -2309,12 +2604,12 @@ class AnimatedPresetCard(QFrame):
             det_w = min(p.fontMetrics().horizontalAdvance(self._detail) + 16.0, rect.right() - 48.0 - next_x)
             det_rect = QRectF(next_x, rect.top() + 13.0, det_w, 20.0)
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(_lerp_color(QColor('#F2EFEA'), QColor('#F8E5D4'), self._select_p)))
+            p.setBrush(QBrush(_lerp_color(QColor('#EDE0D9'), QColor('#FAEBDD'), self._select_p)))
             p.drawRoundedRect(det_rect, 6.0, 6.0)
-            p.setPen(QPen(_lerp_color(QColor('#78716C'), QColor('#944A24'), self._select_p)))
+            p.setPen(QPen(_lerp_color(QColor('#8A827C'), QColor('#C46A00'), self._select_p)))
             p.drawText(det_rect, Qt.AlignCenter, self._detail)
 
-        p.setPen(QPen(QColor('#78716C')))
+        p.setPen(QPen(QColor('#8A827C')))
         p.setFont(ui_font(9.5, QFont.Medium))
         p.drawText(QRectF(tx, rect.top() + 40.0, tw, 36.0), Qt.AlignTop | Qt.AlignLeft | Qt.TextWordWrap, self._desc)
 
@@ -2322,15 +2617,15 @@ class AnimatedPresetCard(QFrame):
         chk_cx, chk_cy = rect.right() - 26.0, rect.center().y()
         chk_r = 9.5
         if self._select_p > 0.05:
-            p.setPen(QPen(_lerp_color(QColor('#DDD7D0'), QColor('#DC7B45'), self._select_p), 1.5))
-            p.setBrush(QBrush(_lerp_color(QColor('#FFFFFF'), QColor('#DC7B45'), self._select_p)))
+            p.setPen(QPen(_lerp_color(QColor('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
+            p.setBrush(QBrush(_lerp_color(QColor('#FDF8F5'), QColor('#FF9500'), self._select_p)))
             p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
             tick_p = (self._select_p - 0.25) / 0.75
             if tick_p > 0.02:
                 draw_animated_checkmark(p, chk_cx, chk_cy, 1.0, tick_p, QColor(255, 255, 255, 255), 1.9)
         else:
-            p.setPen(QPen(_lerp_color(QColor('#DDD7D0'), QColor('#F1C6A5'), self._hover_p), 1.5))
-            p.setBrush(QBrush(QColor('#FFFFFF')))
+            p.setPen(QPen(_lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p), 1.5))
+            p.setBrush(Qt.NoBrush)
             p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
         p.restore()
         p.end()
@@ -2481,28 +2776,28 @@ class AnimatedCollapsibleBar(QAbstractButton):
 
         rect = QRectF(2.0, 2.0, max(1.0, w - 4.0), max(1.0, h - 4.0))
 
-        base_bg = _lerp_color(QColor('#FFFFFF'), QColor('#FDFCFB'), self._hover_p)
-        bg_col = _lerp_color(base_bg, QColor('#FFFAF5'), self._expand_p)
+        base_bg = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
+        bg_col = _lerp_color(base_bg, QColor('#FDF8F5'), self._expand_p)
         if press_p > 0.01:
-            bg_col = _lerp_color(bg_col, bg_col.darker(103), press_p)
+            bg_col = _lerp_color(bg_col, QColor('#EDE0D9'), press_p * 0.5)
         border_col = _lerp_color(
-            _lerp_color(QColor('#DDD7D0'), QColor('#F1C6A5'), self._hover_p),
-            QColor('#DC7B45'),
+            _lerp_color(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p),
+            QColor('#FF9500'),
             self._expand_p,
         )
         p.setBrush(QBrush(bg_col))
-        p.setPen(QPen(border_col, 1.0 + 0.3 * self._expand_p))
+        p.setPen(QPen(border_col, 1.0 + 0.2 * self._expand_p))
         p.drawRoundedRect(rect, 10.0, 10.0)
 
         # 右侧矢量箭头与提示文案
         arrow_cx = w - 16.0
         arrow_col = _lerp_color(
-            QColor('#78716C'),
-            QColor('#DC7B45'),
+            QColor('#8A827C'),
+            QColor('#C46A00'),
             max(self._hover_p, self._expand_p),
         )
         if not self.isEnabled():
-            arrow_col = QColor('#A8A29E')
+            arrow_col = QColor('#A69D96')
         p.save()
         p.translate(arrow_cx, cy)
         p.rotate(180.0 * self._expand_p)
@@ -2522,7 +2817,7 @@ class AnimatedCollapsibleBar(QAbstractButton):
             badge_w = float(p.fontMetrics().horizontalAdvance(self._badge))
             badge_right = arrow_cx - 12.0
             badge_left = max(40.0, badge_right - badge_w - 4.0)
-            badge_col = _lerp_color(QColor('#78716C'), QColor('#DC7B45'), self._expand_p)
+            badge_col = _lerp_color(QColor('#8A827C'), QColor('#C46A00'), self._expand_p)
             p.setPen(QPen(badge_col))
             p.drawText(
                 QRectF(badge_left, 0.0, badge_right - badge_left, h),
@@ -2531,12 +2826,12 @@ class AnimatedCollapsibleBar(QAbstractButton):
             )
             right_reserved = badge_left - 10.0
 
-        # 左侧状态圆点（激活时带柔和狐橙光晕）
+        # 左侧状态圆点（激活时带轻柔光晕）
         if self._active:
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(QColor(220, 123, 69, 44)))
-            p.drawEllipse(QPointF(16.0, cy), 6.2, 6.2)
-        dot_col = QColor('#DC7B45') if self._active else QColor('#C8C0B7')
+            p.setBrush(QBrush(QColor(255, 149, 0, 52)))
+            p.drawEllipse(QPointF(16.0, cy), 6.0, 6.0)
+        dot_col = QColor('#FF9500') if self._active else QColor('#CBB5AA')
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(dot_col))
         p.drawEllipse(QPointF(16.0, cy), 3.5, 3.5)
@@ -2546,7 +2841,7 @@ class AnimatedCollapsibleBar(QAbstractButton):
         max_title_w = max(20.0, right_reserved - tx)
         title_font = ui_font(10.0, QFont.Bold)
         p.setFont(title_font)
-        p.setPen(QPen(QColor('#0F172A')))
+        p.setPen(QPen(QColor('#1D1D1F')))
         title_elided = p.fontMetrics().elidedText(self._title, Qt.ElideRight, int(max_title_w))
         title_w = float(p.fontMetrics().horizontalAdvance(title_elided))
         p.drawText(QRectF(tx, 0.0, max_title_w, h), Qt.AlignLeft | Qt.AlignVCenter, title_elided)
@@ -2557,7 +2852,7 @@ class AnimatedCollapsibleBar(QAbstractButton):
             if avail_w > 16.0:
                 sub_font = ui_font(9.5, QFont.Medium)
                 p.setFont(sub_font)
-                p.setPen(QPen(QColor('#78716C')))
+                p.setPen(QPen(QColor('#8A827C')))
                 sub_elided = p.fontMetrics().elidedText(self._subtitle, Qt.ElideRight, int(avail_w))
                 p.drawText(QRectF(sub_x, 0.0, avail_w, h), Qt.AlignLeft | Qt.AlignVCenter, sub_elided)
 
@@ -2566,13 +2861,14 @@ class AnimatedCollapsibleBar(QAbstractButton):
 
 
 class AnimatedSettingCard(QFrame):
-    """设置页自绘暖瓷白卡片（60fps 悬停描边过渡 + 左侧柔狐橙微光指示条展开）"""
+    """自绘圆角白底设置卡片（默认无错位左侧漂浮指示条，按需显式开启）"""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, show_indicator: bool = False):
         super().__init__(parent)
         self.setObjectName('settingCard')
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self._show_indicator = bool(show_indicator)
         self._hover_p = 0.0
         self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
         self._hover_anim.setDuration(170)
@@ -2612,23 +2908,17 @@ class AnimatedSettingCard(QFrame):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.TextAntialiasing, True)
         w, h = float(self.width()), float(self.height())
-        rect = QRectF(1.5, 1.5, max(2.0, w - 3.0), max(2.0, h - 3.0))
+        rect = QRectF(1.0, 1.0, max(2.0, w - 2.0), max(2.0, h - 2.0))
 
-        sh_col = QColor(24, 20, 18, int(5 + 8 * self._hover_p))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(sh_col))
-        p.drawRoundedRect(rect.translated(0, 1.0), 14.0, 14.0)
-
-        bg = _lerp_color(QColor('#FFFFFF'), QColor('#FFFEFC'), self._hover_p)
-        bdr = _lerp_color(QColor('#EAE6E1'), QColor('#E8CFC0'), self._hover_p)
+        bg = _lerp_color(QColor('#F9ECE6'), QColor('#F5E7E0'), self._hover_p)
+        bdr = _lerp_color(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p)
         p.setPen(QPen(bdr, 1.0))
         p.setBrush(QBrush(bg))
         p.drawRoundedRect(rect, 14.0, 14.0)
 
-        # 悬停时左侧 3px 柔狐橙竖向指示条从中心纵向展开（致敬 CardControl）
-        if self._hover_p > 0.02:
-            bar_h = min(max(12.0, h * 0.34), 10.0 + 16.0 * self._hover_p)
-            ind_col = QColor(220, 123, 69, int(195 * self._hover_p))
+        if self._show_indicator and self._hover_p > 0.02:
+            bar_h = min(22.0, max(12.0, 10.0 + 14.0 * self._hover_p))
+            ind_col = QColor(255, 149, 0, int(210 * self._hover_p))
             p.setPen(Qt.NoPen)
             p.setBrush(QBrush(ind_col))
             p.drawRoundedRect(QRectF(rect.left() + 4.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
@@ -2636,21 +2926,21 @@ class AnimatedSettingCard(QFrame):
 
 
 # ============================================================
-# 托盘右键自绘圆角菜单：暖瓷白卡片 + 品牌状态头 + 矢量图标 + 快捷键胶囊
+# 托盘右键自绘圆角菜单：暖米白卡片 + 品牌状态头 + 矢量图标 + 快捷键胶囊
 # ============================================================
 
 _TRAY_STATUS_STYLES = {
     'idle': (
-        QColor('#F3EFEA'), QColor('#E4DFD8'),
-        QColor('#A8A29E'), QColor('#78716C'),
+        QColor('#EDE0D9'), QColor('#DECBC2'),
+        QColor('#8A827C'), QColor('#57534E'),
     ),
     'running': (
-        QColor('#ECFDF5'), QColor('#A7F3D0'),
-        QColor('#10B981'), QColor('#047857'),
+        QColor('#ECF7EE'), QColor('#B7E4C1'),
+        QColor('#34C759'), QColor('#1F8E3D'),
     ),
     'hidden': (
-        QColor('#FDF5EE'), QColor('#F5D8C0'),
-        QColor('#DC7B45'), QColor('#B55E31'),
+        QColor('#FAEBDD'), QColor('#F0C999'),
+        QColor('#FF9500'), QColor('#C46A00'),
     ),
 }
 
@@ -2658,17 +2948,57 @@ _TRAY_STATUS_STYLES = {
 class _TrayMenuHeader(QWidget):
     """托盘菜单顶部品牌栏：左侧 Foxo 图标与标题，右侧实时运行状态胶囊"""
 
-    def __init__(self, logo_icon=None, parent=None):
+    def __init__(self, logo_icon=None, on_click=None, menu=None, parent=None):
         super().__init__(parent)
         self._logo_icon = logo_icon
+        self._on_click = on_click
+        self._menu = menu
+        self._hovered = False
+        self._pressed = False
         self._status_kind = 'idle'
         self._status_text = '已停止'
         self.setFixedHeight(42)
+        if callable(on_click):
+            self.setCursor(Qt.PointingHandCursor)
 
     def set_status(self, kind: str, text: str):
         self._status_kind = kind if kind in _TRAY_STATUS_STYLES else 'idle'
         self._status_text = text or ''
         self.update()
+
+    def enterEvent(self, event):
+        if callable(self._on_click):
+            self._hovered = True
+            self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self._pressed = False
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and callable(self._on_click):
+            self._pressed = True
+            self.update()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        was_pressed = self._pressed
+        self._pressed = False
+        self.update()
+        if was_pressed and event.button() == Qt.LeftButton and callable(self._on_click):
+            if self.rect().contains(event.position().toPoint()):
+                cb = self._on_click
+                if self._menu is not None:
+                    self._menu.close()
+                cb()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -2678,6 +3008,12 @@ class _TrayMenuHeader(QWidget):
 
         w, h = float(self.width()), float(self.height())
         cy = h / 2.0
+
+        if callable(self._on_click) and (self._hovered or self._pressed):
+            tint = QColor('#EDE0D9') if self._pressed else QColor('#F3E3DC')
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(tint))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0), 8.0, 8.0)
 
         # 左侧 Logo
         tx = 8.0
@@ -2689,7 +3025,7 @@ class _TrayMenuHeader(QWidget):
 
         # 品牌标题
         p.setFont(ui_font(11.0, QFont.Bold))
-        p.setPen(QPen(QColor('#0F172A')))
+        p.setPen(QPen(QColor('#1D1D1F')))
         p.drawText(QRectF(tx, 0.0, 96.0, h), Qt.AlignLeft | Qt.AlignVCenter, 'Foxo')
 
         # 右侧状态胶囊
@@ -2732,7 +3068,7 @@ class _TrayMenuDivider(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         y = int(self.height() // 2)
-        p.setPen(QPen(QColor('#EFECE7'), 1.0))
+        p.setPen(QPen(QColor('#EADAD3'), 1.0))
         p.drawLine(8, y, max(8, self.width() - 8), y)
         p.end()
 
@@ -2783,13 +3119,15 @@ class _TrayMenuItem(QWidget):
 
     pressProgress = Property(float, _get_pp, _set_pp)
 
-    def configure(self, icon_kind=None, text=None, tone=None, enabled=None):
+    def configure(self, icon_kind=None, text=None, tone=None, enabled=None, shortcut=None):
         if icon_kind is not None:
             self._icon_kind = icon_kind
         if text is not None:
             self._text = text
         if tone is not None:
             self._tone = tone
+        if shortcut is not None:
+            self._shortcut = shortcut or ''
         if enabled is not None:
             self.setEnabled(bool(enabled))
             self.setCursor(Qt.PointingHandCursor if enabled else Qt.ArrowCursor)
@@ -2871,6 +3209,18 @@ class _TrayMenuItem(QWidget):
         if kind == 'window':
             p.drawRoundedRect(QRectF(cx - 6.0, cy - 5.2, 12.0, 10.4), 2.2, 2.2)
             p.drawLine(QPointF(cx - 6.0, cy - 2.0), QPointF(cx + 6.0, cy - 2.0))
+        elif kind == 'window_hide':
+            p.drawRoundedRect(QRectF(cx - 6.0, cy - 5.2, 12.0, 10.4), 2.2, 2.2)
+            p.drawLine(QPointF(cx - 3.2, cy + 1.8), QPointF(cx + 3.2, cy + 1.8))
+        elif kind == 'settings':
+            p.drawEllipse(QPointF(cx, cy), 2.3, 2.3)
+            p.drawEllipse(QPointF(cx, cy), 5.0, 5.0)
+            for deg in range(0, 360, 45):
+                rad = math.radians(deg)
+                p.drawLine(
+                    QPointF(cx + 5.0 * math.cos(rad), cy + 5.0 * math.sin(rad)),
+                    QPointF(cx + 6.5 * math.cos(rad), cy + 6.5 * math.sin(rad)),
+                )
         elif kind == 'play':
             tri = QPainterPath()
             tri.moveTo(cx - 3.6, cy - 5.2)
@@ -2901,6 +3251,14 @@ class _TrayMenuItem(QWidget):
             arrow.lineTo(cx + 5.6, cy - 4.8)
             arrow.lineTo(cx + 4.8, cy - 1.5)
             p.drawPath(arrow)
+        elif kind == 'hotkey':
+            p.drawRoundedRect(QRectF(cx - 6.0, cy - 4.6, 12.0, 9.2), 2.2, 2.2)
+            p.drawLine(QPointF(cx - 3.0, cy + 1.8), QPointF(cx + 3.0, cy + 1.8))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(col))
+            p.drawEllipse(QPointF(cx - 2.6, cy - 1.5), 0.9, 0.9)
+            p.drawEllipse(QPointF(cx, cy - 1.5), 0.9, 0.9)
+            p.drawEllipse(QPointF(cx + 2.6, cy - 1.5), 0.9, 0.9)
         elif kind == 'quit':
             arc_r = QRectF(cx - 5.2, cy - 4.8, 10.4, 10.4)
             p.drawArc(arc_r, 128 * 16, 284 * 16)
@@ -2920,47 +3278,54 @@ class _TrayMenuItem(QWidget):
         pr = self._press_p if enabled else 0.0
         tone = self._tone
 
-        # 背景高亮与边框
+        # 悬停中性平层洗色 + 左侧 3px 指示胶囊（对齐 Apple + Rino 托盘交互）
         if enabled and t > 0.01:
             if tone in ('danger', 'danger_active'):
-                bg = QColor(253, 242, 242, int(255 * t))
-                bd = QColor(245, 194, 194, int(220 * t)) if tone == 'danger_active' else QColor(245, 194, 194, int(140 * t))
-            elif tone == 'accent':
-                bg = QColor(251, 240, 230, int(255 * t))
-                bd = QColor(241, 198, 165, int(220 * t))
+                bg = QColor(255, 59, 48, int(24 * t))
             else:
-                bg = QColor(253, 245, 238, int(255 * t))
-                bd = QColor(245, 216, 192, int(150 * t))
+                bg = QColor(243, 227, 220, int(245 * t))
             if pr > 0.01:
-                bg = _lerp_color(bg, bg.darker(104), pr)
-            p.setPen(QPen(bd, 1.0))
+                bg = _lerp_color(bg, QColor('#EDE0D9') if tone not in ('danger', 'danger_active') else QColor('#FAD8D6'), pr)
+            p.setPen(Qt.NoPen)
             p.setBrush(QBrush(bg))
             p.drawRoundedRect(rect, 8.0, 8.0)
 
+        if enabled and t > 0.02:
+            bar_h = 16.0 * (0.3 + 0.7 * t)
+            ind_col = QColor('#FF3B30') if tone in ('danger', 'danger_active') else QColor('#FF9500')
+            ind_col.setAlpha(int(255 * t))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(ind_col))
+            p.drawRoundedRect(
+                QRectF(rect.left() + 6.0, cy - bar_h / 2.0, 3.0, bar_h),
+                1.5, 1.5,
+            )
+
         # 色彩计算
         if not enabled:
-            icon_col = QColor('#C7C2BC')
-            text_col = QColor('#A8A29E')
+            icon_col = QColor('#CBB5AA')
+            text_col = QColor('#8A827C')
             bold = False
         elif tone == 'accent':
-            icon_col = _lerp_color(QColor('#DC7B45'), QColor('#B55E31'), t)
-            text_col = _lerp_color(QColor('#0F172A'), QColor('#B55E31'), t)
+            icon_col = _lerp_color(QColor('#FF9500'), QColor('#C46A00'), t)
+            text_col = QColor('#1D1D1F')
             bold = True
         elif tone == 'danger_active':
-            icon_col = _lerp_color(QColor('#D94B4B'), QColor('#B83636'), t)
-            text_col = _lerp_color(QColor('#B83636'), QColor('#992929'), t)
+            icon_col = _lerp_color(QColor('#FF3B30'), QColor('#D70015'), t)
+            text_col = _lerp_color(QColor('#D70015'), QColor('#B30012'), t)
             bold = True
         elif tone == 'danger':
-            icon_col = _lerp_color(QColor('#78716C'), QColor('#D94B4B'), t)
-            text_col = _lerp_color(QColor('#44403C'), QColor('#D94B4B'), t)
+            icon_col = _lerp_color(QColor('#8A827C'), QColor('#FF3B30'), t)
+            text_col = _lerp_color(QColor('#57534E'), QColor('#D70015'), t)
             bold = False
         else:
-            icon_col = _lerp_color(QColor('#57534E'), QColor('#DC7B45'), t)
-            text_col = _lerp_color(QColor('#1C1917'), QColor('#B55E31'), t)
+            icon_col = _lerp_color(QColor('#57534E'), QColor('#FF9500'), t)
+            text_col = QColor('#1D1D1F')
             bold = False
 
-        # 左侧矢量图标（悬停微放大 + 按压回缩）
-        icx = rect.left() + 18.0
+        # 左侧矢量图标（悬停同步右移 + 微放大 + 按压回缩）
+        slide = 3.5 * t - 0.6 * pr
+        icx = rect.left() + 23.0 + slide
         icon_scale = 1.0 + 0.08 * t - 0.05 * pr
         p.save()
         p.translate(icx, cy)
@@ -2981,17 +3346,17 @@ class _TrayMenuItem(QWidget):
             sc_rect = QRectF(sc_x, sc_y, sc_w, sc_h)
 
             if not enabled:
-                sc_bg = QColor('#F8F6F3')
-                sc_bd = QColor('#EFECE7')
-                sc_fg = QColor('#C7C2BC')
+                sc_bg = QColor('#F9ECE6')
+                sc_bd = QColor('#EADAD3')
+                sc_fg = QColor('#CBB5AA')
             elif tone in ('danger', 'danger_active'):
-                sc_bg = _lerp_color(QColor('#F5F2EE'), QColor('#FCE6E6'), t)
-                sc_bd = _lerp_color(QColor('#E5DFD8'), QColor('#EFA8A8'), t)
-                sc_fg = _lerp_color(QColor('#78716C'), QColor('#D94B4B'), t)
+                sc_bg = _lerp_color(QColor('#EDE0D9'), QColor('#FDECEB'), t)
+                sc_bd = _lerp_color(QColor('#DECBC2'), QColor('#F5B8B4'), t)
+                sc_fg = _lerp_color(QColor('#57534E'), QColor('#D70015'), t)
             else:
-                sc_bg = _lerp_color(QColor('#F5F2EE'), QColor('#F8E5D4'), t)
-                sc_bd = _lerp_color(QColor('#E5DFD8'), QColor('#F1C6A5'), t)
-                sc_fg = _lerp_color(QColor('#78716C'), QColor('#B55E31'), t)
+                sc_bg = _lerp_color(QColor('#EDE0D9'), QColor('#FAEBDD'), t)
+                sc_bd = _lerp_color(QColor('#DECBC2'), QColor('#F0C999'), t)
+                sc_fg = _lerp_color(QColor('#57534E'), QColor('#C46A00'), t)
 
             p.setPen(QPen(sc_bd, 1.0))
             p.setBrush(QBrush(sc_bg))
@@ -3000,8 +3365,8 @@ class _TrayMenuItem(QWidget):
             p.drawText(sc_rect, Qt.AlignCenter, self._shortcut)
             text_right = sc_x - 8.0
 
-        # 菜单标题文本（悬停微右移）
-        tx = rect.left() + 36.0 + 2.5 * t - 0.6 * pr
+        # 菜单标题文本（随图标同步右移）
+        tx = rect.left() + 41.0 + slide
         p.setFont(ui_font(10.2, QFont.Bold if bold else QFont.Medium))
         p.setPen(QPen(text_col))
         p.drawText(
@@ -3061,16 +3426,12 @@ class _TrayCardContainer(QWidget):
         ]
         for expand, alpha in layers:
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(QColor(24, 20, 18, int(26 * alpha))))
+            p.setBrush(QBrush(QColor(29, 29, 31, int(22 * alpha))))
             sr = card_rect.adjusted(-expand, -expand + 3, expand, expand + 3)
             p.drawRoundedRect(sr, r + expand * 0.45, r + expand * 0.45)
 
-        lg = QLinearGradient(0, m, 0, h - m)
-        lg.setColorAt(0.0, QColor('#FFFFFF'))
-        lg.setColorAt(0.65, QColor('#FDFCFB'))
-        lg.setColorAt(1.0, QColor('#F8F5F1'))
-        p.setBrush(QBrush(lg))
-        p.setPen(QPen(QColor('#E6E0D8'), 1.0))
+        p.setBrush(QBrush(QColor('#FFF4F0')))
+        p.setPen(QPen(QColor('#DECBC2'), 1.0))
         p.drawRoundedRect(QRectF(card_rect), float(r), float(r))
         p.end()
 
@@ -3078,7 +3439,7 @@ class _TrayCardContainer(QWidget):
 class FoxoTrayMenu(QMenu):
     """Foxo 系统托盘高定圆角右键菜单（继承 QMenu 以直接适配 QSystemTrayIcon.setContextMenu）"""
 
-    def __init__(self, logo_icon=None, parent=None):
+    def __init__(self, logo_icon=None, on_header_click=None, parent=None):
         super().__init__(parent)
         self.setObjectName('foxoTrayMenu')
         self.setFont(ui_font(10.0, QFont.Medium))
@@ -3091,7 +3452,7 @@ class FoxoTrayMenu(QMenu):
         )
 
         self._card = _TrayCardContainer()
-        self._header = _TrayMenuHeader(logo_icon=logo_icon)
+        self._header = _TrayMenuHeader(logo_icon=logo_icon, on_click=on_header_click, menu=self)
         self._card.card_layout.addWidget(self._header)
         self._card.card_layout.addWidget(_TrayMenuDivider())
 
@@ -3202,54 +3563,65 @@ class FoxoTrayMenu(QMenu):
 FOXO_INPUT_QSS = """
 QLineEdit {
     padding: 7px 12px;
-    border: 1px solid #DDD7D0;
-    border-radius: 10px;
-    background: #FFFFFF;
-    color: #0F172A;
+    border: 1px solid #DECBC2;
+    border-radius: 8px;
+    background: #F9ECE6;
+    color: #1D1D1F;
 }
 QLineEdit:hover {
-    border-color: #C8C0B7;
-    background: #FDFCFB;
+    border-color: #CBB5AA;
+    background: #F3E3DC;
 }
 QLineEdit:focus {
-    border: 1.5px solid #DC7B45;
-    background: #FFFFFF;
+    border: 1.5px solid #FF9500;
+    background: #FDF8F5;
 }
 QTextEdit {
     padding: 8px 10px;
-    border: 1px solid #DDD7D0;
-    border-radius: 10px;
-    background: #FAF8F5;
-    color: #0F172A;
+    border: 1px solid #DECBC2;
+    border-radius: 8px;
+    background: #F9ECE6;
+    color: #1D1D1F;
 }
 QTextEdit:hover {
-    border-color: #C8C0B7;
+    border-color: #CBB5AA;
 }
 QTextEdit:focus {
-    border: 1.5px solid #DC7B45;
-    background: #FFFFFF;
+    border: 1.5px solid #FF9500;
+    background: #FDF8F5;
 }
 QComboBox {
+    combobox-popup: 0;
     padding: 7px 30px 7px 12px;
-    border: 1px solid #DDD7D0;
-    border-radius: 10px;
-    background: #FFFFFF;
-    color: #0F172A;
+    border: 1px solid #DECBC2;
+    border-radius: 8px;
+    background: #F9ECE6;
+    color: #1D1D1F;
 }
 QComboBox:hover {
-    border-color: #C8C0B7;
-    background: #FDFCFB;
+    border-color: #CBB5AA;
+    background: #F3E3DC;
 }
 QComboBox:focus {
-    border: 1.5px solid #DC7B45;
-    background: #FFFFFF;
+    border: 1.5px solid #FF9500;
+    background: #FDF8F5;
+}
+QWidget#settingCard QLineEdit,
+QWidget#settingCard QTextEdit,
+QWidget#settingCard QComboBox {
+    background: #FFF4F0;
+}
+QWidget#settingCard QLineEdit:focus,
+QWidget#settingCard QTextEdit:focus,
+QWidget#settingCard QComboBox:focus {
+    background: #FDF8F5;
 }
 QComboBox QLineEdit {
     padding: 0px;
     border: none;
     border-radius: 0px;
     background: transparent;
-    color: #0F172A;
+    color: #1D1D1F;
 }
 QComboBox QLineEdit:focus {
     border: none;
@@ -3267,17 +3639,17 @@ QComboBox::down-arrow {
     height: 0px;
 }
 QComboBox QAbstractItemView {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #DDD7D0;
-    padding: 4px;
-    selection-background-color: #FDF5EE;
-    selection-color: #B55E31;
+    background: transparent;
+    color: #1D1D1F;
+    border: none;
+    padding: 0px;
+    selection-background-color: transparent;
+    selection-color: #C46A00;
     outline: 0;
 }
 QComboBox QAbstractItemView QWidget {
-    background-color: #FFFFFF;
-    color: #0F172A;
+    background: transparent;
+    color: #1D1D1F;
 }
 """
 
@@ -3285,61 +3657,61 @@ FOXO_TABLE_QSS = """
 QTableWidget {
     border: none;
     border-radius: 0px;
-    background-color: #FFFFFF;
-    alternate-background-color: #FAF8F5;
-    color: #0F172A;
-    gridline-color: #F2EFEA;
-    selection-background-color: #FDF5EE;
-    selection-color: #B55E31;
+    background-color: #F9ECE6;
+    alternate-background-color: #F5E7E0;
+    color: #1D1D1F;
+    gridline-color: #EADAD3;
+    selection-background-color: #FAEBDD;
+    selection-color: #C46A00;
     outline: 0;
 }
 QTableWidget::item {
     padding: 5px 10px;
-    border-bottom: 1px solid #F5F2EE;
+    border-bottom: 1px solid #EADAD3;
 }
 QTableWidget::item:hover {
-    background-color: #FAF8F5;
+    background-color: #F0DFD7;
 }
 QTableWidget::item:selected {
-    background-color: #FDF5EE;
-    color: #B55E31;
+    background-color: #FAEBDD;
+    color: #C46A00;
 }
 QHeaderView {
-    background-color: #F8F6F3;
+    background-color: #F3E4DC;
     border: none;
 }
 QHeaderView::section {
-    background-color: #F8F6F3;
-    color: #44403C;
+    background-color: #F3E4DC;
+    color: #57534E;
     border: none;
-    border-bottom: 1px solid #EAE6E1;
-    border-right: 1px solid #F0ECE6;
+    border-bottom: 1px solid #EADAD3;
+    border-right: 1px solid #EADAD3;
     padding: 6px 10px;
     font-weight: bold;
 }
 QTableCornerButton::section {
-    background-color: #F8F6F3;
+    background-color: #F3E4DC;
     border: none;
 }
 QListWidget {
     border: none;
     border-radius: 0px;
-    background-color: #FFFFFF;
-    color: #0F172A;
+    background-color: #F9ECE6;
+    color: #1D1D1F;
     padding: 4px;
     outline: 0;
 }
 QListWidget::item {
     padding: 8px 10px;
     border-radius: 8px;
-    color: #0F172A;
+    color: #1D1D1F;
 }
 QListWidget::item:hover {
-    background-color: #FAF8F5;
+    background-color: #F3E3DC;
 }
 QListWidget::item:selected {
-    background-color: #FDF5EE;
-    color: #B55E31;
+    background-color: #FAEBDD;
+    color: #C46A00;
     font-weight: bold;
 }
 """
@@ -3378,9 +3750,207 @@ class RoundedTableFrame(QFrame):
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
         rect = QRectF(0.6, 0.6, max(2.0, w - 1.2), max(2.0, h - 1.2))
-        p.setBrush(QBrush(QColor('#FFFFFF')))
-        p.setPen(QPen(QColor('#EAE6E1'), 1.0))
+        p.setBrush(QBrush(QColor('#F9ECE6')))
+        p.setPen(QPen(QColor('#EADAD3'), 1.0))
         p.drawRoundedRect(rect, self._radius, self._radius)
+        p.end()
+
+
+class _SearchClearButton(QPushButton):
+    """搜索框右侧极简圆形清除按钮"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._hover_p = 0.0
+        self.setFixedSize(20, 20)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setFlat(True)
+        self.setStyleSheet('QPushButton { background: transparent; border: none; }')
+        self._anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._anim.setDuration(140)
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    def _get_hp(self):
+        return self._hover_p
+
+    def _set_hp(self, v):
+        self._hover_p = float(v)
+        self.update()
+
+    hoverProgress = Property(float, _get_hp, _set_hp)
+
+    def enterEvent(self, event):
+        profile = current_motion_profile()
+        self._anim.stop()
+        self._anim.setDuration(max(0, profile.hover_ms))
+        self._anim.setStartValue(self._hover_p)
+        self._anim.setEndValue(1.0)
+        self._anim.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        profile = current_motion_profile()
+        self._anim.stop()
+        self._anim.setDuration(max(0, profile.return_ms))
+        self._anim.setStartValue(self._hover_p)
+        self._anim.setEndValue(0.0)
+        self._anim.start()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        bg = _lerp_color(QColor(237, 224, 217, 150), QColor('#E5D5CC'), self._hover_p)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(bg))
+        p.drawEllipse(QPointF(cx, cy), 8.5, 8.5)
+        fg = _lerp_color(QColor('#8A827C'), QColor('#57534E'), self._hover_p)
+        p.setPen(QPen(fg, 1.5, Qt.SolidLine, Qt.RoundCap))
+        d = 2.8
+        p.drawLine(QPointF(cx - d, cy - d), QPointF(cx + d, cy + d))
+        p.drawLine(QPointF(cx + d, cy - d), QPointF(cx - d, cy + d))
+        p.end()
+
+
+class AppleSearchBar(QWidget):
+    """Apple Spotlight 风格极简扁平搜索栏（矢量放大镜 + 焦点动画 + 一键清空）"""
+
+    textChanged = Signal(str)
+    returnPressed = Signal()
+
+    def __init__(self, placeholder: str = '', parent=None):
+        super().__init__(parent)
+        self._hover_p = 0.0
+        self._focus_p = 0.0
+        self.setFixedHeight(38)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(160)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self._focus_anim = QPropertyAnimation(self, b'focusProgress', self)
+        self._focus_anim.setDuration(180)
+        self._focus_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(34, 4, 10, 4)
+        lay.setSpacing(6)
+
+        self.line_edit = QLineEdit(self)
+        self.line_edit.setFont(ui_font(9.8, QFont.Medium))
+        self.line_edit.setPlaceholderText(placeholder or '')
+        self.line_edit.setFrame(False)
+        self.line_edit.setStyleSheet(
+            'QLineEdit { background: transparent; border: none; padding: 0px; '
+            'color: #1D1D1F; selection-background-color: #FAEBDD; selection-color: #C46A00; }'
+            'QLineEdit:focus { border: none; background: transparent; }'
+        )
+        self.line_edit.installEventFilter(self)
+        self.line_edit.textChanged.connect(self._on_text_changed)
+        self.line_edit.returnPressed.connect(self.returnPressed.emit)
+        lay.addWidget(self.line_edit, 1)
+
+        self._clear_btn = _SearchClearButton(self)
+        self._clear_btn.setVisible(False)
+        self._clear_btn.clicked.connect(self._on_clear_clicked)
+        lay.addWidget(self._clear_btn, 0, Qt.AlignVCenter)
+
+    def _get_hp(self):
+        return self._hover_p
+
+    def _set_hp(self, v):
+        self._hover_p = float(v)
+        self.update()
+
+    hoverProgress = Property(float, _get_hp, _set_hp)
+
+    def _get_fp(self):
+        return self._focus_p
+
+    def _set_fp(self, v):
+        self._focus_p = float(v)
+        self.update()
+
+    focusProgress = Property(float, _get_fp, _set_fp)
+
+    def _animate_prop(self, anim: QPropertyAnimation, cur: float, target: float, dur: int):
+        anim.stop()
+        if dur <= 0:
+            anim.setDuration(0)
+        else:
+            anim.setDuration(dur)
+        anim.setEasingCurve(make_ease_out())
+        anim.setStartValue(cur)
+        anim.setEndValue(target)
+        anim.start()
+
+    def _on_text_changed(self, text: str):
+        self._clear_btn.setVisible(bool(text))
+        self.textChanged.emit(text)
+
+    def _on_clear_clicked(self):
+        self.line_edit.clear()
+        self.line_edit.setFocus()
+
+    def text(self) -> str:
+        return self.line_edit.text()
+
+    def setText(self, s: str):
+        self.line_edit.setText(s)
+
+    def setPlaceholderText(self, s: str):
+        self.line_edit.setPlaceholderText(s)
+
+    def clear(self):
+        self.line_edit.clear()
+
+    def setFocus(self, reason=Qt.OtherFocusReason):
+        self.line_edit.setFocus(reason)
+
+    def enterEvent(self, event):
+        profile = current_motion_profile()
+        self._animate_prop(self._hover_anim, self._hover_p, 1.0, profile.hover_ms)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        profile = current_motion_profile()
+        self._animate_prop(self._hover_anim, self._hover_p, 0.0, profile.return_ms)
+        super().leaveEvent(event)
+
+    def eventFilter(self, obj, event):
+        if obj is self.line_edit:
+            etype = event.type()
+            profile = current_motion_profile()
+            if etype == QEvent.FocusIn:
+                self._animate_prop(self._focus_anim, self._focus_p, 1.0, profile.hover_ms)
+            elif etype == QEvent.FocusOut:
+                self._animate_prop(self._focus_anim, self._focus_p, 0.0, profile.return_ms)
+        return super().eventFilter(obj, event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        bw = 1.0 + 0.5 * self._focus_p
+        inset = bw / 2.0 + 0.2
+        rect = QRectF(inset, inset, max(2.0, w - 2.0 * inset), max(2.0, h - 2.0 * inset))
+
+        border = _lerp_color(QColor('#EADAD3'), QColor('#CBB5AA'), self._hover_p)
+        border = _lerp_color(border, QColor('#FF9500'), self._focus_p)
+        p.setBrush(QBrush(QColor('#FDF8F5')))
+        p.setPen(QPen(border, bw))
+        p.drawRoundedRect(rect, 10.0, 10.0)
+
+        # 左侧矢量放大镜图标
+        icon_col = _lerp_color(QColor('#8A827C'), QColor('#FF9500'), self._focus_p)
+        p.setPen(QPen(icon_col, 1.6, Qt.SolidLine, Qt.RoundCap))
+        p.setBrush(Qt.NoBrush)
+        lx, ly = 16.5, h / 2.0 - 0.5
+        p.drawEllipse(QPointF(lx, ly), 4.6, 4.6)
+        p.drawLine(QPointF(lx + 3.2, ly + 3.2), QPointF(lx + 6.4, ly + 6.4))
         p.end()
 
 
@@ -3391,7 +3961,7 @@ class FoxoRoundedWindowFrame(QFrame):
     BORDER_RADIUS = 22
     SHADOW_BLUR = 36
     SHADOW_OFFSET_Y = 8
-    SHADOW_COLOR = QColor(24, 20, 18, 28)
+    SHADOW_COLOR = QColor(29, 29, 31, 22)
 
     def __init__(self, parent=None, shadow_margin: int = None, border_radius: int = None):
         super().__init__(parent)
@@ -3440,18 +4010,14 @@ class FoxoRoundedWindowFrame(QFrame):
             shadow_rect = content_rect.adjusted(-ex, -ex + off_y, ex, ex + off_y)
             p.drawRoundedRect(shadow_rect, r + ex * 0.45, r + ex * 0.45)
 
-        # Step 3: 温润暖瓷白背景 + 极细暖石外轮廓描边
-        lg = QLinearGradient(0, margin, 0, h - margin)
-        lg.setColorAt(0.0, QColor('#FFFFFF'))
-        lg.setColorAt(0.5, QColor('#FDFCFB'))
-        lg.setColorAt(1.0, QColor('#F6F3EF'))
-        p.setBrush(QBrush(lg))
-        p.setPen(QPen(QColor(120, 113, 108, 36), 1))
+        # Step 3: Apple 极净纯平画布背景 + 1px 细描边
+        p.setBrush(QBrush(QColor('#FFF4F0')))
+        p.setPen(QPen(QColor(186, 166, 156, 110), 1))
         p.drawRoundedRect(content_rect, r, r)
 
-        # 内部微高光描边
+        # 极微内高光描边
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 220), 1))
+        p.setPen(QPen(QColor(255, 255, 255, 115), 1))
         p.drawRoundedRect(content_rect.adjusted(1, 1, -1, -1), max(1, r - 1), max(1, r - 1))
         p.end()
 
@@ -3481,6 +4047,9 @@ def is_window_drag_target(window: QWidget, pos: QPoint, extra_excluded=()) -> bo
         AnimatedToggleSwitch,
         AnimatedNavButton,
         AnimatedCollapsibleBar,
+        HotkeyCaptureButton,
+        AppleSearchBar,
+        _RinoTopTabItem,
     ) + tuple(extra_excluded or ())
     cur = child
     while cur is not None and cur is not window:
@@ -3522,14 +4091,14 @@ def build_foxo_title_bar(
     title_col.setSpacing(1)
     title_lbl = QLabel(title)
     title_lbl.setFont(ui_font(12.5, QFont.Bold))
-    title_lbl.setStyleSheet('color: #0F172A; background: transparent;')
+    title_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
     title_col.addWidget(title_lbl)
     bar.title_label = title_lbl
 
     if subtitle:
         sub_lbl = QLabel(subtitle)
         sub_lbl.setFont(ui_font(9.2, QFont.Medium))
-        sub_lbl.setStyleSheet('color: #78716C; background: transparent;')
+        sub_lbl.setStyleSheet('color: #8A827C; background: transparent;')
         title_col.addWidget(sub_lbl)
         bar.subtitle_label = sub_lbl
     else:
@@ -3576,11 +4145,11 @@ class _MessageBadge(QWidget):
         cx, cy = self.width() / 2.0, self.height() / 2.0
 
         if self._icon == QMessageBox.Critical:
-            bg, bd, fg = QColor('#FDF2F2'), QColor('#F5C2C2'), QColor('#D94B4B')
+            bg, bd, fg = QColor('#FDECEB'), QColor('#F5B8B4'), QColor('#FF3B30')
         elif self._icon == QMessageBox.Warning:
-            bg, bd, fg = QColor('#FEF7EC'), QColor('#F5D8C0'), QColor('#D97706')
+            bg, bd, fg = QColor('#FAEBDD'), QColor('#F0C999'), QColor('#FF9500')
         else:
-            bg, bd, fg = QColor('#FDF5EE'), QColor('#F5D8C0'), QColor('#DC7B45')
+            bg, bd, fg = QColor('#FAEBDD'), QColor('#F0C999'), QColor('#C46A00')
 
         p.setBrush(QBrush(bg))
         p.setPen(QPen(bd, 1.2))
@@ -3680,7 +4249,7 @@ class FoxoMessageDialog(QDialog):
 
         title_lbl = QLabel(self._title_text)
         title_lbl.setFont(ui_font(12.0, QFont.Bold))
-        title_lbl.setStyleSheet('color: #0F172A; background: transparent;')
+        title_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
         title_lbl.setWordWrap(True)
         header.addWidget(title_lbl, 1, Qt.AlignVCenter)
 
@@ -3692,7 +4261,7 @@ class FoxoMessageDialog(QDialog):
         # 正文区（短文案直接排布，超长风控文案启用无边框平滑滚动）
         body_lbl = QLabel(self._body_text)
         body_lbl.setFont(ui_font(10.0, QFont.Medium))
-        body_lbl.setStyleSheet('color: #44403C; background: transparent;')
+        body_lbl.setStyleSheet('color: #57534E; background: transparent;')
         body_lbl.setWordWrap(True)
         body_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
 
@@ -3847,3 +4416,954 @@ def show_foxo_message_box(
         except Exception:
             pass
     return dlg.exec()
+
+
+class _TooltipOptionCard(QFrame):
+    """Apple 扁平说明卡片（纯 QPainter 自绘，杜绝 QFrame QSS 继承边框并支持 60fps 激活/悬停过渡）"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._active = False
+        self._hovered = False
+        self._active_p = 0.0
+        self._hover_p = 0.0
+        self.setFrameShape(QFrame.NoFrame)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+
+        self._active_anim = QPropertyAnimation(self, b'activeProgress', self)
+        self._active_anim.setDuration(180)
+        self._active_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(150)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    def _get_ap(self):
+        return self._active_p
+
+    def _set_ap(self, v):
+        self._active_p = float(v)
+        self.update()
+
+    activeProgress = Property(float, _get_ap, _set_ap)
+
+    def _get_hp(self):
+        return self._hover_p
+
+    def _set_hp(self, v):
+        self._hover_p = float(v)
+        self.update()
+
+    hoverProgress = Property(float, _get_hp, _set_hp)
+
+    def set_states(self, active: bool, hovered: bool, animate: bool = True):
+        active_b = bool(active)
+        hover_b = bool(hovered) and not active_b
+        self._active = active_b
+        self._hovered = hover_b
+        ta = 1.0 if active_b else 0.0
+        th = 1.0 if hover_b else 0.0
+
+        profile = current_motion_profile()
+        top = self.window()
+        can_anim = (
+            bool(animate)
+            and self.isVisible()
+            and top is not None
+            and not is_headless_or_hidden(top)
+            and profile.selection_ms > 0
+        )
+        if not can_anim:
+            self._active_anim.stop()
+            self._hover_anim.stop()
+            self._active_p = ta
+            self._hover_p = th
+            self.update()
+            return
+
+        if abs(self._active_p - ta) > 0.005:
+            self._active_anim.stop()
+            self._active_anim.setDuration(profile.selection_ms)
+            self._active_anim.setEasingCurve(make_ease_out())
+            self._active_anim.setStartValue(self._active_p)
+            self._active_anim.setEndValue(ta)
+            self._active_anim.start()
+        if abs(self._hover_p - th) > 0.005:
+            self._hover_anim.stop()
+            self._hover_anim.setDuration(profile.hover_ms if th > 0.5 else profile.return_ms)
+            self._hover_anim.setEasingCurve(make_ease_out())
+            self._hover_anim.setStartValue(self._hover_p)
+            self._hover_anim.setEndValue(th)
+            self._hover_anim.start()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        rect = QRectF(0.75, 0.75, max(2.0, w - 1.5), max(2.0, h - 1.5))
+
+        bg = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
+        bg = _lerp_color(bg, QColor('#FDF8F5'), self._active_p)
+        bd = _lerp_color(QColor('#EADAD3'), QColor('#FF9500'), self._active_p)
+        bw = 1.0 + 0.25 * self._active_p
+
+        p.setBrush(QBrush(bg))
+        p.setPen(QPen(bd, bw))
+        p.drawRoundedRect(rect, 10.0, 10.0)
+
+        if self._active_p > 0.01:
+            ind_col = QColor('#FF9500')
+            ind_col.setAlpha(int(round(255 * self._active_p)))
+            max_h = max(8.0, rect.height() - 16.0)
+            ind_h = min(max_h, 14.0 + 10.0 * self._active_p)
+            ind_rect = QRectF(
+                rect.left() + 5.5,
+                rect.center().y() - ind_h / 2.0,
+                3.0,
+                ind_h,
+            )
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(ind_col))
+            p.drawRoundedRect(ind_rect, 1.5, 1.5)
+
+        p.end()
+
+
+class FoxoTooltipPopup(QWidget):
+    """Foxo Apple 扁平浮动说明卡片（QPainter 自绘透明圆角阴影，悬停展示模式详情）"""
+
+    SHADOW_MARGIN = 10
+    BORDER_RADIUS = 14
+    CARD_WIDTH = 320
+
+    def __init__(
+        self,
+        title: str,
+        items,
+        active_key: str = '',
+        active_badge_text: str = '',
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._title_text = str(title or '')
+        self._items = [(str(k), str(t), str(d)) for k, t, d in (items or ())]
+        self._active_key = str(active_key or '')
+        self._hovered_key = ''
+        self._active_badge_text = str(active_badge_text or '')
+        self._item_widgets = {}
+
+        self.setWindowFlags(
+            Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.NoDropShadowWindowHint
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setFixedWidth(self.CARD_WIDTH + self.SHADOW_MARGIN * 2)
+
+        self._build_ui()
+        self._refresh_styles()
+
+    def _build_ui(self):
+        m = self.SHADOW_MARGIN
+        root = QVBoxLayout(self)
+        root.setContentsMargins(m + 14, m + 12, m + 14, m + 12)
+        root.setSpacing(8)
+        self._root_lay = root
+
+        header = QHBoxLayout()
+        header.setContentsMargins(2, 0, 2, 0)
+        header.setSpacing(8)
+
+        self._title_lbl = QLabel(self._title_text)
+        self._title_lbl.setFont(ui_font(10.0, QFont.Bold))
+        self._title_lbl.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
+        header.addWidget(self._title_lbl, 1, Qt.AlignVCenter)
+
+        self._status_pill = QLabel('')
+        self._status_pill.setFont(ui_font(8.3, QFont.Medium))
+        self._status_pill.setStyleSheet(
+            'background-color: #F3E3DC;'
+            'color: #57534E;'
+            'border: none;'
+            'border-radius: 6px;'
+            'padding: 2px 8px;'
+        )
+        header.addWidget(self._status_pill, 0, Qt.AlignVCenter)
+        root.addLayout(header)
+
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet('background: #EADAD3; border: none;')
+        root.addWidget(sep)
+
+        for key, item_title, desc in self._items:
+            card = _TooltipOptionCard(self)
+            card_lay = QVBoxLayout(card)
+            card_lay.setContentsMargins(15, 10, 12, 10)
+            card_lay.setSpacing(4)
+
+            top_row = QHBoxLayout()
+            top_row.setContentsMargins(0, 0, 0, 0)
+            top_row.setSpacing(6)
+
+            title_lbl = QLabel(item_title)
+            title_lbl.setFont(ui_font(9.5, QFont.Bold))
+            title_lbl.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
+            top_row.addWidget(title_lbl, 1, Qt.AlignVCenter)
+
+            badge_lbl = QLabel(self._active_badge_text)
+            badge_lbl.setFont(ui_font(8.1, QFont.Bold))
+            badge_lbl.setStyleSheet(
+                'background-color: #FAEBDD;'
+                'color: #C46A00;'
+                'border: none;'
+                'border-radius: 6px;'
+                'padding: 2px 7px;'
+            )
+            top_row.addWidget(badge_lbl, 0, Qt.AlignVCenter)
+            card_lay.addLayout(top_row)
+
+            desc_lbl = QLabel(desc)
+            desc_lbl.setWordWrap(True)
+            desc_lbl.setFont(ui_font(8.7, QFont.Medium))
+            desc_lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
+            card_lay.addWidget(desc_lbl)
+
+            root.addWidget(card)
+            self._item_widgets[key] = (card, title_lbl, badge_lbl, desc_lbl, item_title, desc)
+
+    def _refresh_styles(self):
+        from foxo.i18n import tr
+        active_title = ''
+        for key, _title, _desc in self._items:
+            if key == self._active_key:
+                active_title = _title
+                break
+        if active_title:
+            self._status_pill.setText(tr('当前：{mode}', mode=active_title))
+            self._status_pill.show()
+        else:
+            self._status_pill.hide()
+
+        for key, (card, title_lbl, badge_lbl, _desc_lbl, _t, _d) in self._item_widgets.items():
+            is_active = (key == self._active_key)
+            is_hovered = (not is_active) and (key == self._hovered_key)
+            card.set_states(is_active, is_hovered, animate=self.isVisible())
+            title_lbl.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
+            badge_lbl.setVisible(is_active and bool(self._active_badge_text))
+
+    def _sync_size(self):
+        self._root_lay.activate()
+        self.adjustSize()
+
+    def active_key(self) -> str:
+        return self._active_key
+
+    def set_items(self, items):
+        self._items = list(items or [])
+        for key, item_title, desc in self._items:
+            entry = self._item_widgets.get(key)
+            if entry is None:
+                continue
+            card, title_lbl, badge_lbl, desc_lbl, _t, _d = entry
+            title_lbl.setText(item_title)
+            desc_lbl.setText(desc)
+            self._item_widgets[key] = (card, title_lbl, badge_lbl, desc_lbl, item_title, desc)
+        self._refresh_styles()
+        self._sync_size()
+
+    def set_active_key(self, key: str):
+        key_s = str(key or '')
+        if key_s == self._active_key:
+            return
+        self._active_key = key_s
+        self._refresh_styles()
+        self._sync_size()
+
+    def set_hovered_key(self, key: str):
+        key_s = str(key or '')
+        if key_s == self._hovered_key:
+            return
+        self._hovered_key = key_s
+        self._refresh_styles()
+
+    def summary_text(self) -> str:
+        parts = [self._title_text]
+        for _k, title, desc in self._items:
+            parts.append(f'{title}: {desc}')
+        return '\n'.join(parts)
+
+    def show_for_widget(self, anchor: QWidget):
+        if anchor is None or not is_valid_qwidget(anchor):
+            return
+        win = anchor.window()
+        headless = anchor.testAttribute(Qt.WA_DontShowOnScreen) or (
+            win is not None and win.testAttribute(Qt.WA_DontShowOnScreen)
+        )
+        if headless:
+            self.setAttribute(Qt.WA_DontShowOnScreen, True)
+
+        self._sync_size()
+        m = self.SHADOW_MARGIN
+        anchor_tl = anchor.mapToGlobal(QPoint(0, 0))
+        anchor_w = anchor.width()
+        anchor_h = anchor.height()
+
+        w = self.width()
+        h = self.height()
+        x = anchor_tl.x() + anchor_w - (w - m)
+        y = anchor_tl.y() + anchor_h + 6 - m
+
+        screen = QApplication.screenAt(anchor.mapToGlobal(anchor.rect().center()))
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            if y + h - m > avail.bottom() - 6:
+                y = anchor_tl.y() - 6 - (h - m)
+            min_x = avail.left() + 6 - m
+            max_x = avail.right() - 6 - (w - m)
+            x = max(min_x, min(max_x, x)) if max_x >= min_x else min_x
+            min_y = avail.top() + 6 - m
+            max_y = avail.bottom() - 6 - (h - m)
+            y = max(min_y, min(max_y, y)) if max_y >= min_y else min_y
+
+        self.move(int(x), int(y))
+        self.show()
+        self.raise_()
+        animate_popup_fade_in(self, 130)
+
+    def hide_popup(self):
+        prev = getattr(self, '_popup_fade_anim', None)
+        if prev is not None:
+            try:
+                prev.stop()
+            except Exception:
+                pass
+            self._popup_fade_anim = None
+        self.setWindowOpacity(1.0)
+        self.hide()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+
+        w, h = self.width(), self.height()
+        m = self.SHADOW_MARGIN
+        r = self.BORDER_RADIUS
+
+        p.setCompositionMode(QPainter.CompositionMode_Clear)
+        p.fillRect(self.rect(), Qt.transparent)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+
+        card_rect = QRect(m, m, max(2, w - 2 * m), max(2, h - 2 * m))
+        layers = [
+            (9, 0.08),
+            (7, 0.13),
+            (5, 0.19),
+            (3, 0.27),
+            (2, 0.34),
+            (1, 0.22),
+        ]
+        for expand, alpha in layers:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(29, 29, 31, int(20 * alpha))))
+            sr = card_rect.adjusted(-expand, -expand + 2, expand, expand + 2)
+            p.drawRoundedRect(sr, r + expand * 0.45, r + expand * 0.45)
+
+        p.setBrush(QBrush(QColor('#FFF4F0')))
+        p.setPen(QPen(QColor('#DECBC2'), 1.0))
+        p.drawRoundedRect(QRectF(card_rect), float(r), float(r))
+
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(255, 255, 255, 130), 1.0))
+        p.drawRoundedRect(QRectF(card_rect.adjusted(1, 1, -1, -1)), float(max(1, r - 1)), float(max(1, r - 1)))
+        p.end()
+
+
+def is_valid_qwidget(widget) -> bool:
+    if widget is None:
+        return False
+    try:
+        from shiboken6 import isValid
+        return bool(isValid(widget))
+    except ImportError:
+        return True
+
+
+class FoxoHoverTooltipController(QObject):
+    """在悬停目标控件时延迟弹出自绘提示框，支持分段控件选项高亮同步"""
+
+    def __init__(self, target: QWidget, popup: FoxoTooltipPopup, delay_ms: int = 160):
+        super().__init__(target)
+        self._target = target
+        self._popup = popup
+        self._delay_ms = max(0, int(delay_ms))
+        self._win = None
+
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._show_now)
+
+        target.installEventFilter(self)
+        self._ensure_window_filter()
+
+    def _ensure_window_filter(self):
+        if not is_valid_qwidget(self._target):
+            return
+        win = self._target.window()
+        if win is not None and win is not self._target and win is not self._win:
+            if self._win is not None and is_valid_qwidget(self._win):
+                try:
+                    self._win.removeEventFilter(self)
+                except Exception:
+                    pass
+            self._win = win
+            self._win.installEventFilter(self)
+
+    def _update_hovered_segment(self, x_pos: float):
+        if hasattr(self._target, '_index_at') and hasattr(self._target, '_keys'):
+            keys = self._target._keys
+            if keys:
+                idx = self._target._index_at(float(x_pos))
+                if 0 <= idx < len(keys):
+                    self._popup.set_hovered_key(keys[idx])
+
+    def _show_now(self):
+        if not is_valid_qwidget(self._target) or not is_valid_qwidget(self._popup):
+            return
+        if self._target.isVisible() and self._target.underMouse():
+            self._popup.show_for_widget(self._target)
+
+    def _hide_now(self):
+        self._timer.stop()
+        if is_valid_qwidget(self._popup):
+            self._popup.set_hovered_key('')
+            self._popup.hide_popup()
+
+    def eventFilter(self, obj, event):
+        etype = event.type()
+        if obj is self._target:
+            if etype == QEvent.Show:
+                self._ensure_window_filter()
+            elif etype == QEvent.Enter:
+                self._ensure_window_filter()
+                if hasattr(event, 'position'):
+                    self._update_hovered_segment(event.position().x())
+                if self._delay_ms <= 0:
+                    self._popup.show_for_widget(self._target)
+                else:
+                    self._timer.start(self._delay_ms)
+            elif etype == QEvent.MouseMove:
+                if hasattr(event, 'position'):
+                    self._update_hovered_segment(event.position().x())
+            elif etype == QEvent.ToolTip:
+                self._timer.stop()
+                if not self._popup.isVisible():
+                    self._popup.show_for_widget(self._target)
+                return True
+            elif etype in (QEvent.Leave, QEvent.Hide, QEvent.Destroy):
+                self._hide_now()
+        elif obj is self._win:
+            if etype in (QEvent.Hide, QEvent.Close, QEvent.WindowDeactivate, QEvent.Move):
+                self._hide_now()
+        return super().eventFilter(obj, event)
+
+
+def attach_hover_tooltip(
+    target: QWidget,
+    popup: FoxoTooltipPopup,
+    delay_ms: int = 160,
+) -> FoxoHoverTooltipController:
+    """为控件绑定悬停浮动提示卡，并挂载生命周期引用避免 GC 回收"""
+    ctrl = FoxoHoverTooltipController(target, popup, delay_ms=delay_ms)
+    target._hover_tooltip_ctrl = ctrl
+    return ctrl
+
+
+class HotkeyCaptureButton(QPushButton):
+    """60fps 自绘快捷键录入键帽按钮（点击录入、支持组合键、Esc 取消、失焦自动安全退出）"""
+
+    hotkey_captured = Signal(str)
+    recording_changed = Signal(bool)
+
+    def __init__(self, hotkey: str = '', empty_text: str = '', prompt_text: str = '', parent=None):
+        super().__init__(parent)
+        from foxo.hotkey import normalize_hotkey
+
+        self._hotkey = normalize_hotkey(hotkey) if hotkey else ''
+        self._empty_text = empty_text
+        self._prompt_text = prompt_text
+        self._recording = False
+        self._preview_mods = ''
+        self._hover_p = 0.0
+        self._record_p = 0.0
+        self._pulse_p = 0.65
+
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFixedSize(136, 32)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self._record_anim = QPropertyAnimation(self, b'recordProgress', self)
+        self._record_anim.setDuration(180)
+        self._record_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self._pulse_anim = QVariantAnimation(self)
+        self._pulse_anim.setDuration(900)
+        self._pulse_anim.setStartValue(0.0)
+        self._pulse_anim.setEndValue(1.0)
+        self._pulse_anim.setLoopCount(-1)
+        self._pulse_anim.valueChanged.connect(self._on_pulse_tick)
+
+        self.clicked.connect(self.start_recording)
+
+    def _on_pulse_tick(self, val):
+        # 在 0.35..1.0 之间平滑正弦脉动
+        self._pulse_p = 0.35 + 0.65 * (0.5 - 0.5 * math.cos(float(val) * 2.0 * math.pi))
+        self.update()
+
+    def set_recording(self, recording: bool):
+        if recording:
+            self.start_recording()
+        else:
+            self.cancel_recording()
+
+    def _get_hp(self):
+        return self._hover_p
+
+    def _set_hp(self, v):
+        self._hover_p = float(v)
+        self.update()
+
+    hoverProgress = Property(float, _get_hp, _set_hp)
+
+    def _get_rp(self):
+        return self._record_p
+
+    def _set_rp(self, v):
+        self._record_p = float(v)
+        self.update()
+
+    recordProgress = Property(float, _get_rp, _set_rp)
+
+    def hotkey(self) -> str:
+        return self._hotkey
+
+    def set_hotkey(self, hotkey: str):
+        from foxo.hotkey import normalize_hotkey
+
+        self._hotkey = normalize_hotkey(hotkey) if hotkey else ''
+        self.update()
+
+    def is_recording(self) -> bool:
+        return self._recording
+
+    def _animate_record(self, target: float):
+        profile = current_motion_profile()
+        self._record_anim.stop()
+        self._record_anim.setDuration(profile.selection_ms)
+        self._record_anim.setEasingCurve(make_ease_out())
+        self._record_anim.setStartValue(self._record_p)
+        self._record_anim.setEndValue(float(target))
+        self._record_anim.start()
+
+    def start_recording(self):
+        if self._recording:
+            return
+        self._recording = True
+        self._preview_mods = ''
+        self.setFocus(Qt.MouseFocusReason)
+        self._animate_record(1.0)
+        if self.isVisible() and not is_headless_or_hidden(self):
+            self._pulse_anim.start()
+        self.recording_changed.emit(True)
+        self.update()
+
+    def cancel_recording(self):
+        if not self._recording:
+            return
+        self._recording = False
+        self._preview_mods = ''
+        self._pulse_anim.stop()
+        self._pulse_p = 0.65
+        self._animate_record(0.0)
+        self.recording_changed.emit(False)
+        self.update()
+
+    @staticmethod
+    def _format_modifier_preview(modifiers, extra_key=None) -> str:
+        parts = []
+        if (modifiers & Qt.ControlModifier) or extra_key == Qt.Key_Control:
+            parts.append('Ctrl')
+        if (modifiers & Qt.AltModifier) or extra_key in (Qt.Key_Alt, Qt.Key_AltGr):
+            parts.append('Alt')
+        if (modifiers & Qt.ShiftModifier) or extra_key == Qt.Key_Shift:
+            parts.append('Shift')
+        if (modifiers & Qt.MetaModifier) or extra_key in (Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R):
+            parts.append('Win')
+        return (' + '.join(parts) + ' + ...') if parts else ''
+
+    def enterEvent(self, event):
+        profile = current_motion_profile()
+        self._hover_anim.stop()
+        self._hover_anim.setDuration(profile.hover_ms)
+        self._hover_anim.setEasingCurve(make_ease_out())
+        self._hover_anim.setStartValue(self._hover_p)
+        self._hover_anim.setEndValue(1.0)
+        self._hover_anim.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        profile = current_motion_profile()
+        self._hover_anim.stop()
+        self._hover_anim.setDuration(profile.return_ms)
+        self._hover_anim.setEasingCurve(make_ease_out())
+        self._hover_anim.setStartValue(self._hover_p)
+        self._hover_anim.setEndValue(0.0)
+        self._hover_anim.start()
+        super().leaveEvent(event)
+
+    def keyPressEvent(self, event):
+        if not self._recording:
+            super().keyPressEvent(event)
+            return
+        event.accept()
+        if event.isAutoRepeat():
+            return
+        key = event.key()
+        if key == Qt.Key_Escape:
+            self.cancel_recording()
+            return
+        mods = event.modifiers()
+        if key in (
+            Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_AltGr,
+            Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R,
+        ):
+            self._preview_mods = self._format_modifier_preview(mods, extra_key=key)
+            self.update()
+            return
+
+        from foxo.hotkey import qt_key_event_to_hotkey
+
+        native_vk = event.nativeVirtualKey() if hasattr(event, 'nativeVirtualKey') else 0
+        spec = qt_key_event_to_hotkey(key, mods, native_vk=native_vk)
+        if not spec:
+            return
+
+        self._recording = False
+        self._preview_mods = ''
+        self._hotkey = spec
+        self._pulse_anim.stop()
+        self._pulse_p = 0.65
+        self._animate_record(0.0)
+        self.recording_changed.emit(False)
+        self.hotkey_captured.emit(spec)
+        self.update()
+
+    def keyReleaseEvent(self, event):
+        if self._recording:
+            event.accept()
+            self._preview_mods = self._format_modifier_preview(event.modifiers())
+            self.update()
+            return
+        super().keyReleaseEvent(event)
+
+    def focusOutEvent(self, event):
+        if self._recording:
+            self.cancel_recording()
+        super().focusOutEvent(event)
+
+    def hideEvent(self, event):
+        self._pulse_anim.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        from foxo.i18n import tr
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        rect = QRectF(2.0, 2.0, max(2.0, w - 4.0), max(2.0, h - 4.0))
+
+        rec_p = max(self._record_p, 1.0 if self._recording else 0.0)
+        if rec_p > 0.05:
+            pulse = self._pulse_p if self._recording else 1.0
+            halo = QColor(255, 149, 0, int(68 * rec_p * pulse))
+            p.setPen(QPen(halo, 2.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(rect.adjusted(-1.0, -1.0, 1.0, 1.0), 9.0, 9.0)
+
+        if self._recording:
+            bg = _lerp_color(QColor('#FAEBDD'), QColor('#FDF2E8'), self._pulse_p)
+            bd = QColor('#FF9500')
+            fg = QColor('#C46A00')
+            bd_w = 1.5
+            label = self._preview_mods or self._prompt_text or tr('请按下按键...')
+            font = ui_font(9.2, QFont.Bold)
+        elif self._hotkey:
+            bg = _lerp_color(QColor('#FAEBDD'), QColor('#F5DFC9'), self._hover_p)
+            bd = _lerp_color(QColor('#F0C999'), QColor('#FF9500'), self._hover_p)
+            fg = QColor('#C46A00')
+            bd_w = 1.0 + 0.3 * self._hover_p
+            label = self._hotkey
+            font = mono_font(9.5, QFont.Bold)
+        else:
+            bg = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
+            bd = _lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p)
+            fg = _lerp_color(QColor('#8A827C'), QColor('#57534E'), self._hover_p)
+            bd_w = 1.0
+            label = self._empty_text or tr('未设置')
+            font = ui_font(9.2, QFont.Medium)
+
+        p.setBrush(QBrush(bg))
+        p.setPen(QPen(bd, bd_w))
+        p.drawRoundedRect(rect, 8.0, 8.0)
+
+        p.setPen(QPen(fg))
+        p.setFont(font)
+        elided = p.fontMetrics().elidedText(label, Qt.ElideRight, int(rect.width() - 12.0))
+        p.drawText(rect, Qt.AlignCenter, elided)
+        p.end()
+
+
+class _RinoTopTabItem(QAbstractButton):
+    """Rino 风格顶部导航标签项（底部 3px Apple System Orange 胶囊短线 60fps 弹性伸缩）"""
+
+    def __init__(self, key: str, label: str, height: int = 44, font_size: float = 13.0, parent=None):
+        super().__init__(parent)
+        self.key = str(key)
+        self._label = str(label or '')
+        self._tab_h = int(height)
+        self._font_size = float(font_size)
+        self._selected = False
+        self._hover_p = 0.0
+        self._select_p = 0.0
+
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.setFixedHeight(self._tab_h)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(160)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        self._select_anim = QPropertyAnimation(self, b'selectProgress', self)
+        self._select_anim.setDuration(200)
+        self._select_anim.setEasingCurve(QEasingCurve.OutQuart)
+
+    def _get_hp(self):
+        return self._hover_p
+
+    def _set_hp(self, v):
+        self._hover_p = float(v)
+        self.update()
+
+    hoverProgress = Property(float, _get_hp, _set_hp)
+
+    def _get_sp(self):
+        return self._select_p
+
+    def _set_sp(self, v):
+        self._select_p = float(v)
+        self.update()
+
+    selectProgress = Property(float, _get_sp, _set_sp)
+
+    def set_selected(self, selected: bool, animate: bool = True):
+        selected = bool(selected)
+        self._selected = selected
+        self.setChecked(selected)
+        target = 1.0 if selected else 0.0
+        if not animate or not self.isVisible() or is_headless_or_hidden(self):
+            self._select_anim.stop()
+            self._select_p = target
+            self.update()
+            return
+        profile = current_motion_profile()
+        self._select_anim.stop()
+        self._select_anim.setDuration(profile.selection_ms)
+        self._select_anim.setEasingCurve(make_ease_out())
+        self._select_anim.setStartValue(self._select_p)
+        self._select_anim.setEndValue(target)
+        self._select_anim.start()
+
+    def sizeHint(self):
+        from PySide6.QtGui import QFontMetrics
+        fm = QFontMetrics(ui_font(self._font_size, QFont.Bold))
+        w = max(76, fm.horizontalAdvance(self._label) + 32)
+        return QSize(w, self._tab_h)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def enterEvent(self, event):
+        profile = current_motion_profile()
+        self._hover_anim.stop()
+        self._hover_anim.setDuration(profile.hover_ms)
+        self._hover_anim.setEasingCurve(make_ease_out())
+        self._hover_anim.setStartValue(self._hover_p)
+        self._hover_anim.setEndValue(1.0)
+        self._hover_anim.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        profile = current_motion_profile()
+        self._hover_anim.stop()
+        self._hover_anim.setDuration(profile.return_ms)
+        self._hover_anim.setEasingCurve(make_ease_out())
+        self._hover_anim.setStartValue(self._hover_p)
+        self._hover_anim.setEndValue(0.0)
+        self._hover_anim.start()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+
+        w, h = float(self.width()), float(self.height())
+        sp = max(0.0, min(1.0, self._select_p))
+        hp = max(0.0, min(1.0, self._hover_p))
+
+        # 悬停柔和中性胶囊背板（选中态隐藏悬停背板，保持极净扁平）
+        if hp > 0.01 and sp < 0.8:
+            hv_alpha = int(190 * hp * (1.0 - sp))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(243, 227, 220, hv_alpha)))
+            p.drawRoundedRect(QRectF(4.0, 4.0, max(2.0, w - 8.0), max(2.0, h - 10.0)), 8.0, 8.0)
+
+        fg = _lerp_color(
+            _lerp_color(QColor('#8A827C'), QColor('#57534E'), hp),
+            QColor('#1D1D1F'),
+            sp,
+        )
+        font = ui_font(self._font_size, QFont.Bold if sp > 0.45 else QFont.Medium)
+        p.setFont(font)
+        p.setPen(QPen(fg))
+        text_w = float(p.fontMetrics().horizontalAdvance(self._label))
+        p.drawText(QRectF(0.0, 0.0, w, h - 5.0), Qt.AlignCenter, self._label)
+
+        # 底部居中的 3px Apple System Orange 圆角短线：未选隐藏，悬停 0.52，选中 1.0
+        base_line_w = min(68.0, max(32.0, text_w + 8.0))
+        scale_x = 0.52 * hp
+        scale_x = scale_x + (1.0 - scale_x) * sp
+        opacity = 0.45 * hp
+        opacity = opacity + (1.0 - opacity) * sp
+
+        line_w = base_line_w * scale_x
+        if line_w >= 2.0 and opacity > 0.02:
+            line_col = QColor(255, 149, 0, int(255 * opacity))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(line_col))
+            p.drawRoundedRect(
+                QRectF((w - line_w) / 2.0, h - 3.5, line_w, 3.0),
+                1.5, 1.5,
+            )
+        p.end()
+
+
+class RinoTopTabBar(QWidget):
+    """Rino 风格单窗顶部标签导航栏（左侧标签组 + 右侧可挂载扩展区，留白处支持拖窗）"""
+
+    changed = Signal(str)
+
+    def __init__(self, tabs, current_key=None, height: int = 44, font_size: float = 13.0, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(int(height))
+        self.setStyleSheet('background: transparent;')
+        self._tabs = {}
+        self._keys = []
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(4)
+        self._root_layout = root
+
+        for key, label in (tabs or ()):
+            k = str(key)
+            btn = _RinoTopTabItem(k, str(label), height=int(height), font_size=float(font_size), parent=self)
+            btn.clicked.connect(lambda _checked=False, target=k: self._on_tab_clicked(target))
+            self._tabs[k] = btn
+            self._keys.append(k)
+            root.addWidget(btn)
+
+        root.addStretch(1)
+
+        self.right_layout = QHBoxLayout()
+        self.right_layout.setContentsMargins(0, 0, 0, 0)
+        self.right_layout.setSpacing(8)
+        root.addLayout(self.right_layout)
+
+        initial = current_key if current_key in self._tabs else (self._keys[0] if self._keys else '')
+        self._current_key = initial
+        if initial:
+            self.set_current(initial, animate=False)
+
+    def _on_tab_clicked(self, key: str):
+        if key == self._current_key:
+            self._tabs[key].setChecked(True)
+            return
+        self.set_current(key, animate=True)
+        self.changed.emit(key)
+
+    def current_key(self) -> str:
+        return self._current_key
+
+    def tab_button(self, key: str):
+        return self._tabs.get(str(key))
+
+    def set_current(self, key: str, animate: bool = True):
+        key_s = str(key or '')
+        if key_s not in self._tabs:
+            return
+        self._current_key = key_s
+        for k, btn in self._tabs.items():
+            btn.set_selected(k == key_s, animate=animate)
+
+
+class SectionDivider(QWidget):
+    """Rino 风格去框化分节标题线（左侧标题 + 弹性细横线 + 右侧可选辅助控件）"""
+
+    def __init__(self, title: str = '', right_widgets=None, parent=None):
+        super().__init__(parent)
+        self.setStyleSheet('background: transparent;')
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 4, 0, 2)
+        lay.setSpacing(10)
+        self._layout = lay
+
+        self.title_label = QLabel(str(title or ''))
+        self.title_label.setFont(ui_font(10.8, QFont.Bold))
+        self.title_label.setStyleSheet('color: #1D1D1F; background: transparent;')
+        lay.addWidget(self.title_label, 0, Qt.AlignVCenter)
+
+        self.line = QFrame()
+        self.line.setFixedHeight(1)
+        self.line.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.line.setStyleSheet('background: #EADAD3; border: none;')
+        lay.addWidget(self.line, 1, Qt.AlignVCenter)
+
+        if right_widgets:
+            for w in right_widgets:
+                if w is not None:
+                    lay.addWidget(w, 0, Qt.AlignVCenter)
+
+    def text(self) -> str:
+        return self.title_label.text()
+
+    def setText(self, text: str):
+        self.title_label.setText(str(text or ''))
+
+    def add_right_widget(self, widget: QWidget):
+        if widget is not None:
+            self._layout.addWidget(widget, 0, Qt.AlignVCenter)

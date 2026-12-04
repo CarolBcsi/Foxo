@@ -7,6 +7,21 @@ from foxo.worker import _should_translate, _merge_lines_into_paragraphs, _texts_
 from foxo.color_sampler import sample_box_style
 from foxo.dxgi_capture import compute_dirty_rects, merge_nearby_rects, pad_rects
 
+_ORIG_MODULE_TRANSLATION_MODE = None
+
+
+def setUpModule():
+    global _ORIG_MODULE_TRANSLATION_MODE
+    from foxo.config import config
+    _ORIG_MODULE_TRANSLATION_MODE = config.get('translation_mode', 'online')
+    config['translation_mode'] = 'online'
+
+
+def tearDownModule():
+    from foxo.config import config
+    if _ORIG_MODULE_TRANSLATION_MODE is not None:
+        config['translation_mode'] = _ORIG_MODULE_TRANSLATION_MODE
+
 
 class TestJapaneseFilteringAndMerge(unittest.TestCase):
     def test_japanese_kanji_ui_not_dropped(self):
@@ -64,6 +79,94 @@ class TestJapaneseFilteringAndMerge(unittest.TestCase):
         self.assertFalse(_is_redundant_identical_translation('攻撃力', '攻击力', 'ja', 'zh-CN'))
         self.assertFalse(_is_redundant_identical_translation('スキル', 'スキル', 'ja', 'zh-CN'))
 
+    def test_short_tail_continuation_merge_and_list_isolation(self):
+        """短尾续行应合并至完整段落，同时保持新圆点项、短词菜单与左右双栏隔离"""
+        # 1. 「間：12秒)。」短尾行不能被 _x_overlap_ratio 拆断
+        lines_12s = [
+            ([[31, 19], [391, 19], [391, 42], [31, 42]], '装着者が氷属性ダメージを与えた後、チー'),
+            ([[32, 45], [371, 45], [371, 65], [32, 65]], 'ム全体のEX強度が6％上昇する(効果時'),
+            ([[31, 69], [119, 69], [119, 90], [31, 90]], '間：12秒)。'),
+        ]
+        merged_12s = _merge_lines_into_paragraphs(lines_12s)
+        self.assertEqual(len(merged_12s), 1)
+        self.assertEqual(
+            merged_12s[0][1],
+            '装着者が氷属性ダメージを与えた後、チーム全体のEX強度が6％上昇する(効果時間：12秒)。',
+        )
+
+        # 2. 套装圆点列表：悬挂缩进短尾「る。」与「時間：30秒)。」各自併入所属项，新圆点行不被吸入
+        lines_set = [
+            ([[18, 15], [134, 15], [134, 37], [18, 37]], '旅路の錬磨'),
+            ([[21, 52], [347, 52], [347, 72], [21, 72]], '・2点セット：攻撃力が10%上昇す'),
+            ([[42, 85], [70, 85], [70, 103], [42, 103]], 'る。'),
+            ([[21, 118], [365, 118], [365, 138], [21, 138]], '・4点セット：装着者が星響スキルを'),
+            ([[41, 150], [373, 150], [373, 170], [41, 170]], '発動した後、チーム全体の与える全'),
+            ([[41, 182], [377, 182], [377, 202], [41, 202]], '属性ダメージが25%増加する（効果'),
+            ([[41, 214], [179, 214], [179, 234], [41, 234]], '時間：30秒）。'),
+        ]
+        merged_set = _merge_lines_into_paragraphs(lines_set)
+        self.assertEqual(len(merged_set), 3)
+        self.assertEqual(merged_set[0][1], '旅路の錬磨')
+        self.assertEqual(merged_set[1][1], '・2点セット：攻撃力が10%上昇する。')
+        self.assertEqual(
+            merged_set[2][1],
+            '・4点セット：装着者が星響スキルを発動した後、チーム全体の与える全属性ダメージが25%増加する（効果時間：30秒）。',
+        )
+
+        # 3. 灵子限制横幅单字尾巴「す。」合并
+        lines_banner = [
+            ([[83, 52], [388, 52], [388, 71], [83, 71]], '以下の効果は[支援]に適用されま'),
+            ([[85, 73], [108, 73], [108, 91], [85, 91]], 'す。'),
+        ]
+        merged_banner = _merge_lines_into_paragraphs(lines_banner)
+        self.assertEqual(len(merged_banner), 1)
+        self.assertEqual(merged_banner[0][1], '以下の効果は[支援]に適用されます。')
+
+        # 4. 竖排短属性菜单（主项 < 8 字且次项过窄 < 0.45 重叠）与左右双栏不得误合
+        lines_menu_and_cols = [
+            ([[20, 100], [120, 100], [120, 120], [20, 120]], '物理防御力'),
+            ([[20, 126], [56, 126], [56, 146], [20, 146]], 'HP'),
+            ([[260, 100], [420, 100], [420, 120], [260, 120]], '最大HP増加'),
+        ]
+        merged_menu = _merge_lines_into_paragraphs(lines_menu_and_cols)
+        self.assertEqual(len(merged_menu), 3)
+
+    def test_winrt_join_ocr_words_preserves_compact_numbers_and_percent(self):
+        """WinRT 词元拼接不得在紧凑数字与百分号/小数点间插入空格，但保留英文与远距数字空格"""
+        from types import SimpleNamespace
+        from foxo.ocr_winrt import _join_ocr_words
+
+        def w(text, x, width, height=20):
+            return SimpleNamespace(text=text, bounding_rect=SimpleNamespace(x=x, y=0, width=width, height=height))
+
+        self.assertEqual(_join_ocr_words([w('攻撃力が', 0, 60), w('1', 62, 8), w('0', 71, 8), w('%', 80, 12), w('上昇する', 94, 60)]), '攻撃力が10%上昇する')
+        self.assertEqual(_join_ocr_words([w('Lv.', 10, 22), w('1', 33, 8)]), 'Lv.1')
+        self.assertEqual(_join_ocr_words([w('100', 10, 26), w('200', 60, 26)]), '100 200')
+        self.assertEqual(_join_ocr_words([w('60', 10, 18), w('FPS', 32, 30)]), '60 FPS')
+
+    def test_standalone_kv_and_stat_delta_lines_not_merged(self):
+        """独立属性键值对与增益短行不得并入料理名或下一条效果描述，同时不破坏原有短尾续行"""
+        lines = [
+            ([[49, 44], [242, 44], [242, 61], [49, 61]], '上質なコーンクラッカー'),
+            ([[49, 79], [145, 79], [145, 98], [49, 98]], '所持数：0'),
+            ([[49, 107], [212, 107], [212, 128], [49, 128]], '販売価格：110'),
+            ([[59, 413], [279, 413], [279, 435], [59, 435]], 'キボの満腹度+30'),
+            ([[94, 459], [423, 459], [423, 482], [94, 482]], 'チーム全体の防御力30上昇（効'),
+            ([[93, 487], [261, 487], [261, 510], [93, 510]], '果時間：325秒）'),
+        ]
+        merged = _merge_lines_into_paragraphs(lines)
+        texts = [m[1] for m in merged]
+        self.assertEqual(
+            texts,
+            [
+                '上質なコーンクラッカー',
+                '所持数：0',
+                '販売価格：110',
+                'キボの満腹度+30',
+                'チーム全体の防御力30上昇（効果時間：325秒）',
+            ],
+        )
+
 
 class TestBackpackIncrementalLogic(unittest.TestCase):
     def test_partial_detail_change_triggers_update(self):
@@ -90,6 +193,22 @@ class TestBackpackIncrementalLogic(unittest.TestCase):
         # 左侧固定栏 (x < 400) 不在脏区内
         self.assertGreater(rx, 700)
         self.assertLess(rw, 500)
+
+    def test_compute_dirty_rects_simd_edge_cases(self):
+        """SIMD 脏矩形检测在静止帧、极小帧与局部变化时行为准确"""
+        same = np.full((360, 640, 3), 50, dtype=np.uint8)
+        self.assertEqual(compute_dirty_rects(same, same.copy(), block_size=32, threshold=8), [])
+
+        tiny = np.full((16, 16, 3), 50, dtype=np.uint8)
+        tiny2 = np.full((16, 16, 3), 200, dtype=np.uint8)
+        self.assertEqual(compute_dirty_rects(tiny, tiny2, block_size=32, threshold=8), [])
+
+        changed = same.copy()
+        changed[64:128, 128:256] = 220
+        rects = compute_dirty_rects(same, changed, block_size=32, threshold=8)
+        self.assertEqual(len(rects), 1)
+        rx, ry, rw, rh = rects[0]
+        self.assertEqual((rx, ry, rw, rh), (128, 64, 128, 64))
 
 
 class TestAdaptiveColorSampler(unittest.TestCase):
@@ -248,9 +367,9 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
         apply_light_theme(app)
 
         pal = app.palette()
-        self.assertEqual(pal.color(QPalette.ColorRole.Base).name().lower(), '#ffffff')
-        self.assertEqual(pal.color(QPalette.ColorRole.Text).name().lower(), '#0f172a')
-        self.assertEqual(pal.color(QPalette.ColorRole.WindowText).name().lower(), '#0f172a')
+        self.assertEqual(pal.color(QPalette.ColorRole.Base).name().lower(), '#fdf8f5')
+        self.assertEqual(pal.color(QPalette.ColorRole.Text).name().lower(), '#1d1d1f')
+        self.assertEqual(pal.color(QPalette.ColorRole.WindowText).name().lower(), '#1d1d1f')
 
         host = QFrame()
         host.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -264,20 +383,60 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
         combo.showPopup()
         app.processEvents()
         try:
-            container = combo.view().parentWidget()
+            from foxo.ui.motion import AnimatedScrollBar
+            from foxo.ui.widgets import _AppleComboItemDelegate
+            view = combo.view()
+            self.assertEqual(view.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
+            self.assertIsInstance(view.verticalScrollBar(), AnimatedScrollBar)
+            self.assertIsInstance(view.itemDelegate(), _AppleComboItemDelegate)
+            container = view.parentWidget()
             img = container.grab().toImage()
-            bg = img.pixelColor(max(2, img.width() - 12), img.height() // 2)
-            corner = img.pixelColor(2, 2)
-            self.assertGreater(bg.red(), 240)
-            self.assertGreater(bg.green(), 240)
-            self.assertGreater(bg.blue(), 240)
-            self.assertGreater(corner.red(), 240)
+            corner = img.pixelColor(0, 0)
+            self.assertEqual(corner.alpha(), 0)
+            inner_top = img.pixelColor(14, 14)
+            inner_right = img.pixelColor(max(14, img.width() - 14), img.height() // 2)
+            for px in (inner_top, inner_right):
+                self.assertEqual(px.alpha(), 255)
+                self.assertGreater(px.red(), 240)
+                self.assertGreater(px.green(), 230)
+                self.assertGreater(px.blue(), 220)
         finally:
             combo.hidePopup()
             host.close()
+            app.processEvents()
+
+        # 多条目下拉应自动注入 combobox-popup: 0 隐藏 scroller 箭头并启用 AnimatedScrollBar
+        from PySide6.QtWidgets import QWidget as _QW
+        host2 = _QW()
+        host2.setAttribute(Qt.WA_DontShowOnScreen, True)
+        lay2 = QVBoxLayout(host2)
+        combo_long = NoWheelComboBox()
+        combo_long.addItems([f'model/item-{i}' for i in range(15)])
+        lay2.addWidget(combo_long)
+        host2.show()
+        app.processEvents()
+        combo_long.showPopup()
+        app.processEvents()
+        try:
+            v_long = combo_long.view()
+            c_long = v_long.parentWidget()
+            self.assertEqual(v_long.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
+            self.assertGreater(v_long.verticalScrollBar().maximum(), 0)
+            self.assertTrue(v_long.verticalScrollBar().isVisibleTo(v_long))
+            vis_scrollers = [
+                ch for ch in c_long.children()
+                if isinstance(ch, _QW)
+                and ch.metaObject().className() == 'QComboBoxPrivateScroller'
+                and ch.isVisible()
+            ]
+            self.assertEqual(vis_scrollers, [])
+        finally:
+            combo_long.hidePopup()
+            host2.close()
 
     def test_ai_settings_presets_above_api_key_and_editable_model_list(self):
         from unittest.mock import patch
+        from PySide6.QtCore import Qt
         from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QApplication
         from foxo.config import config, AI_PRESETS
@@ -332,7 +491,9 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
                 self.assertEqual(config['ai']['model'], 'custom/my-model')
                 self.assertEqual(panel._ai_preset_toggle_btn.title_text(), '自定义配置')
 
-                # 拉取官方列表后：下拉填充模型且不覆盖用户已输入的自定义模型名
+                # 拉取官方列表后：下拉填充模型且不覆盖用户已输入的自定义模型名，并应用 Apple 补全样式
+                from foxo.ui.motion import AnimatedScrollBar
+                from foxo.ui.widgets import _AppleComboItemDelegate
                 panel._apply_fetched_models(['anthropic/claude-3.5-haiku', 'openai/gpt-4o-mini'])
                 items = [
                     panel._ai_model_combo.itemText(i)
@@ -340,6 +501,12 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
                 ]
                 self.assertEqual(items, ['anthropic/claude-3.5-haiku', 'openai/gpt-4o-mini'])
                 self.assertEqual(panel._ai_model_combo.currentText(), 'custom/my-model')
+                comp = panel._ai_model_combo.completer()
+                self.assertIsNotNone(comp)
+                comp_pop = comp.popup()
+                self.assertEqual(comp_pop.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
+                self.assertIsInstance(comp_pop.verticalScrollBar(), AnimatedScrollBar)
+                self.assertIsInstance(comp_pop.itemDelegate(), _AppleComboItemDelegate)
         finally:
             if panel is not None:
                 panel.close()
@@ -383,23 +550,29 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
                             f'Tab {tab} content frame crushed vertically: {cf.height()} < {cf.minimumSizeHint().height()}',
                         )
                         if tab == 'provider':
+                            from foxo.ui.settings_window import _ApplePresetRowDelegate
                             self.assertTrue(win.settings_panel._ai_preset_panel.isHidden())
                             win.settings_panel._set_ai_presets_expanded(True, animate=False)
                             app.processEvents()
                             self.assertFalse(win.settings_panel._ai_preset_panel.isHidden())
-                            self.assertGreater(win.settings_panel._ai_preset_table.height(), 0)
+                            pt = win.settings_panel._ai_preset_table
+                            self.assertGreater(pt.height(), 0)
+                            self.assertIsInstance(pt.itemDelegate(), _ApplePresetRowDelegate)
+                            self.assertFalse(pt.horizontalHeader().isVisible())
+                            self.assertTrue(pt.isColumnHidden(1))
+                            self.assertTrue(pt.isColumnHidden(2))
                             self.assertGreaterEqual(
                                 cf.height(),
                                 cf.minimumSizeHint().height(),
                                 f'Expanded provider tab crushed vertically: {cf.height()} < {cf.minimumSizeHint().height()}',
                             )
-                            img = win.settings_panel._ai_preset_table.grab().toImage()
+                            img = pt.grab().toImage()
                             hdr_px = img.pixelColor(img.width() // 2, 12)
                             body_px = img.pixelColor(img.width() // 2, img.height() // 2)
                             for px in (hdr_px, body_px):
-                                self.assertGreater(px.red(), 230)
-                                self.assertGreater(px.green(), 230)
-                                self.assertGreater(px.blue(), 230)
+                                self.assertGreater(px.red(), 235)
+                                self.assertGreater(px.green(), 215)
+                                self.assertGreater(px.blue(), 210)
                     self.assertNotIn('general', win.settings_panel._nav_buttons)
                 finally:
                     if win is not None:
@@ -858,24 +1031,34 @@ class TestLogoRenderingAndAssets(unittest.TestCase):
         self.assertEqual((pm.width(), pm.height()), (256, 256))
 
         img = pm.toImage()
-        for cx, cy in ((0, 0), (255, 0), (0, 255), (255, 255), (128, 30), (128, 226)):
+        for cx, cy in ((0, 0), (255, 0), (0, 255), (255, 255), (128, 128)):
             self.assertEqual(img.pixelColor(cx, cy).alpha(), 0)
 
-        has_orange_stroke = False
-        for y in range(60, 200, 2):
-            for x in range(16, 240, 2):
-                c = img.pixelColor(x, y)
-                if (
-                    c.alpha() == 255
-                    and c.red() > 190
-                    and c.green() > 75
-                    and c.red() > c.green() > c.blue()
-                ):
-                    has_orange_stroke = True
-                    break
-            if has_orange_stroke:
-                break
-        self.assertTrue(has_orange_stroke)
+        def _has_orange_in_box(x0, y0, x1, y1):
+            for y in range(y0, y1, 2):
+                for x in range(x0, x1, 2):
+                    c = img.pixelColor(x, y)
+                    if (
+                        c.alpha() == 255
+                        and c.red() > 190
+                        and c.green() > 75
+                        and c.red() > c.green() > c.blue()
+                    ):
+                        return True
+            return False
+
+        # 外圆角方框四边中点区域与四象限 FO / XO 字母区域均包含不透明暖橙线条
+        for box in (
+            (116, 8, 140, 30),      # 顶边
+            (116, 226, 140, 248),   # 底边
+            (8, 116, 30, 140),      # 左边
+            (226, 116, 248, 140),   # 右边
+            (54, 50, 116, 118),     # 左上 F
+            (140, 50, 202, 118),    # 右上 O
+            (54, 138, 116, 206),    # 左下 X
+            (140, 138, 202, 206),   # 右下 O
+        ):
+            self.assertTrue(_has_orange_in_box(*box), f'missing orange stroke in {box}')
 
         for icon in (generate_logo(), load_logo_icon(), load_logo_icon_tight()):
             self.assertIsInstance(icon, QIcon)
@@ -883,29 +1066,38 @@ class TestLogoRenderingAndAssets(unittest.TestCase):
 
         tight_img = load_logo_icon_tight(64).pixmap(64, 64).toImage()
         tw, th = tight_img.width(), tight_img.height()
-        for cx, cy in ((0, 0), (tw - 1, 0), (0, th - 1), (tw - 1, th - 1), (tw // 2, 0), (tw // 2, th - 1)):
+        for cx, cy in ((0, 0), (tw - 1, 0), (0, th - 1), (tw - 1, th - 1)):
             self.assertEqual(tight_img.pixelColor(cx, cy).alpha(), 0)
         edge_band = max(4, tw // 6)
-        has_left_ear = any(
-            tight_img.pixelColor(x, y).alpha() > 200
-            for x in range(edge_band)
-            for y in range(th)
-        )
-        has_right_ear = any(
-            tight_img.pixelColor(x, y).alpha() > 200
-            for x in range(tw - edge_band, tw)
-            for y in range(th)
-        )
-        self.assertTrue(has_left_ear)
-        self.assertTrue(has_right_ear)
+        self.assertTrue(any(tight_img.pixelColor(x, y).alpha() > 200 for x in range(edge_band) for y in range(th)))
+        self.assertTrue(any(tight_img.pixelColor(x, y).alpha() > 200 for x in range(tw - edge_band, tw) for y in range(th)))
+        self.assertTrue(any(tight_img.pixelColor(x, y).alpha() > 200 for x in range(tw) for y in range(edge_band)))
+        self.assertTrue(any(tight_img.pixelColor(x, y).alpha() > 200 for x in range(tw) for y in range(th - edge_band, th)))
 
         logo_path = os.path.join(PROJECT_ROOT, 'assets', 'logo.png')
         self.assertTrue(os.path.exists(logo_path))
         with Image.open(logo_path) as asset_img:
             self.assertEqual(asset_img.size, (256, 256))
             self.assertEqual(asset_img.mode, 'RGBA')
-            for cx, cy in ((0, 0), (255, 0), (0, 255), (255, 255)):
+            for cx, cy in ((0, 0), (255, 0), (0, 255), (255, 255), (128, 128)):
                 self.assertEqual(asset_img.getpixel((cx, cy))[3], 0)
+            for qx0, qy0, qx1, qy1 in (
+                (54, 50, 116, 118),
+                (140, 50, 202, 118),
+                (54, 138, 116, 206),
+                (140, 138, 202, 206),
+            ):
+                self.assertTrue(
+                    any(
+                        asset_img.getpixel((x, y))[3] == 255
+                        and asset_img.getpixel((x, y))[0] > 190
+                        and asset_img.getpixel((x, y))[1] > 75
+                        and asset_img.getpixel((x, y))[0] > asset_img.getpixel((x, y))[1] > asset_img.getpixel((x, y))[2]
+                        for y in range(qy0, qy1, 2)
+                        for x in range(qx0, qx1, 2)
+                    ),
+                    f'missing orange stroke in asset quadrant {(qx0, qy0, qx1, qy1)}',
+                )
 
     def test_windows_app_user_model_id(self):
         import ctypes
@@ -1079,8 +1271,11 @@ class TestSoftFoxThemeAndCopyrightSafeTypography(unittest.TestCase):
 
         self.assertNotIn('yahei', f.family().lower())
         self.assertNotIn('yahei', ui_font_qss().lower())
-        self.assertEqual(THEME['accent'], '#DC7B45')
-        self.assertEqual(THEME['accent_dark'], '#B55E31')
+        self.assertEqual(THEME['accent'], '#FF9500')
+        self.assertEqual(THEME['accent_dark'], '#C46A00')
+        self.assertEqual(THEME['bg_window'], '#FFF4F0')
+        self.assertEqual(THEME['card_bg'], '#F9ECE6')
+        self.assertEqual(THEME['surface_elevated'], '#FDF8F5')
 
 
 class TestDirtyRectExpansionAndAdaptiveOverlay(unittest.TestCase):
@@ -2219,6 +2414,49 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
                 self.assertTrue(ocr_models.is_japan_rec_model_ready())
                 self.assertEqual(ocr_models.get_japan_rec_model_paths(), (p_onnx, p_dict))
 
+    def test_ocr_models_resolves_from_bundle_dir_and_prefers_user_dir(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from foxo import ocr_models
+
+        with tempfile.TemporaryDirectory() as user_dir, tempfile.TemporaryDirectory() as bundle_root:
+            bundle_ocr_dir = os.path.join(bundle_root, 'models', 'ocr')
+            os.makedirs(bundle_ocr_dir, exist_ok=True)
+            bundle_onnx = os.path.join(bundle_ocr_dir, ocr_models.JAPAN_REC_ONNX_NAME)
+            bundle_dict = os.path.join(bundle_ocr_dir, ocr_models.JAPAN_REC_DICT_NAME)
+            with open(bundle_onnx, 'wb') as f:
+                f.write(b'B' * (ocr_models.JAPAN_REC_MIN_BYTES + 16))
+            with open(bundle_dict, 'w', encoding='utf-8') as f:
+                f.write('あ\nい\nう\n')
+
+            with patch.object(ocr_models._config_mod, 'OCR_MODELS_DIR', user_dir), \
+                 patch.object(ocr_models._config_mod, 'BUNDLE_DIR', bundle_root):
+                self.assertTrue(ocr_models.is_japan_rec_model_ready())
+                self.assertEqual(ocr_models.get_japan_rec_model_paths(), (bundle_onnx, bundle_dict))
+
+                # 用户目录写入自定义模型后应优先于内置 BUNDLE_DIR
+                user_onnx = os.path.join(user_dir, ocr_models.JAPAN_REC_ONNX_NAME)
+                user_dict = os.path.join(user_dir, ocr_models.JAPAN_REC_DICT_NAME)
+                with open(user_onnx, 'wb') as f:
+                    f.write(b'U' * (ocr_models.JAPAN_REC_MIN_BYTES + 16))
+                with open(user_dict, 'w', encoding='utf-8') as f:
+                    f.write('え\nお\n')
+
+                self.assertEqual(ocr_models.get_japan_rec_model_paths(), (user_onnx, user_dict))
+
+    def test_foxo_spec_bundles_ocr_models_and_excludes_cache_db(self):
+        import os
+
+        spec_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'foxo.spec')
+        with open(spec_path, 'r', encoding='utf-8') as f:
+            spec_text = f.read()
+
+        self.assertIn('japan_PP-OCRv4_rec_mobile.onnx', spec_text)
+        self.assertIn('japan_dict.txt', spec_text)
+        self.assertIn('ocr_model_files', spec_text)
+        self.assertIn("if _fname.endswith('.json'):", spec_text)
+
     def test_should_use_winrt_auto_prefers_directml_jp_model_and_falls_back(self):
         from unittest.mock import patch
         from foxo import worker as worker_mod
@@ -2282,7 +2520,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
                 self.assertIs(calls[0]['use_cls'], False)
                 self.assertEqual(calls[0]['rec_model_path'], '/tmp/jp.onnx')
                 self.assertEqual(calls[0]['rec_keys_path'], '/tmp/jp.txt')
-                self.assertEqual(m1.text_rec.rec_batch_num, 16)
+                self.assertEqual(m1.text_rec.rec_batch_num, 8)
 
                 # 切换 DirectML 开关后应重建引擎并调整 batch_num
                 config['use_directml'] = False
@@ -2370,6 +2608,163 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
             config['enable_incremental_ocr'] = orig_inc
             worker_mod.reset_dedup_state()
 
+    def test_dml_bucketed_rec_pads_and_preserves_right_edge(self):
+        import math
+        from unittest.mock import MagicMock
+        from foxo.worker import _run_dml_bucketed_rec
+
+        sess = MagicMock()
+
+        def _fake_run(out_names, feed_dict):
+            arr = next(iter(feed_dict.values()))
+            n, _, _, w = arr.shape
+            t_pad = w // 4
+            return [np.ones((n, t_pad, 99), dtype=np.float32)]
+
+        sess.run.side_effect = _fake_run
+
+        rec_inp = np.ones((7, 3, 48, 210), dtype=np.float32)
+        out = _run_dml_bucketed_rec(sess, ['x'], ['y'], rec_inp)
+        fed = sess.run.call_args.args[1]['x']
+        self.assertEqual(fed.shape, (8, 3, 48, 320))
+        self.assertEqual(out[0].shape[0], 7)
+        expected_min_t = math.ceil((320 // 4) * (210.0 / 320.0))
+        self.assertGreaterEqual(out[0].shape[1], expected_min_t)
+
+        # 宽行输入（W > 640）应按微批 4 切片并分桶至 1152，拼接还原完整批次与右端时间步
+        sess.run.reset_mock()
+        wide_inp = np.ones((6, 3, 48, 1020), dtype=np.float32)
+        out_wide = _run_dml_bucketed_rec(sess, ['x'], ['y'], wide_inp)
+        self.assertEqual(sess.run.call_count, 2)
+        for call_args in sess.run.call_args_list:
+            self.assertEqual(call_args.args[1]['x'].shape, (4, 3, 48, 1152))
+        self.assertEqual(out_wide[0].shape[0], 6)
+        expected_wide_min_t = math.ceil((1152 // 4) * (1020.0 / 1152.0))
+        self.assertGreaterEqual(out_wide[0].shape[1], expected_wide_min_t)
+
+        # det 张量（H != 48）应保持零填充原样透传
+        sess.run.reset_mock()
+        det_inp = np.ones((1, 3, 704, 1280), dtype=np.float32)
+        _run_dml_bucketed_rec(sess, ['x'], ['y'], det_inp)
+        self.assertIs(sess.run.call_args.args[1]['x'], det_inp)
+
+    def test_warmup_ocr_engine_skips_winrt_and_warms_dml_buckets(self):
+        from unittest.mock import MagicMock, patch
+        from foxo import worker as worker_mod
+
+        with patch.object(worker_mod, '_should_use_winrt', return_value=True), \
+             patch.object(worker_mod, '_get_ocr') as mock_get_ocr:
+            self.assertFalse(worker_mod.warmup_ocr_engine())
+            mock_get_ocr.assert_not_called()
+
+        fake_ocr = MagicMock()
+        fake_rec_sess = MagicMock()
+        fake_rec_sess.active_provider = 'DmlExecutionProvider'
+        fake_ocr.text_rec.session = fake_rec_sess
+
+        with patch.object(worker_mod, '_should_use_winrt', return_value=False), \
+             patch.object(worker_mod, 'is_directml_available', return_value=True), \
+             patch.object(worker_mod, '_ocr_max_width', return_value=1280), \
+             patch.object(worker_mod, '_get_ocr', return_value=fake_ocr):
+            self.assertTrue(worker_mod.warmup_ocr_engine())
+
+        dummy_shape = fake_ocr.call_args.args[0].shape
+        self.assertEqual(dummy_shape, (720, 1280, 3))
+        rec_shapes = [c.args[0].shape for c in fake_rec_sess.call_args_list]
+        self.assertEqual(
+            rec_shapes,
+            [
+                (8, 3, 48, 320), (8, 3, 48, 512), (8, 3, 48, 640),
+                (4, 3, 48, 896), (4, 3, 48, 1152), (4, 3, 48, 1536),
+            ],
+        )
+
+    def test_worker_rapidocr_gpu_skips_incremental_and_uses_winrt_retention(self):
+        from unittest.mock import MagicMock, patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        app = QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
+        orig_inc = config.get('enable_incremental_ocr')
+        orig_dml = config.get('use_directml')
+        orig_temp = config.get('temporal_confirm_frames')
+        orig_thresh = config.get('frame_hash_threshold')
+
+        config['ai'] = {
+            'base_url': 'https://api.deepseek.com/v1',
+            'api_key': 'sk-test',
+            'model': 'deepseek-flash',
+        }
+        config['active_game_pack'] = 'none'
+        config['enable_incremental_ocr'] = True
+        config['use_directml'] = True
+        config['temporal_confirm_frames'] = 1
+        config['frame_hash_threshold'] = 4
+
+        frame1 = np.full((320, 640, 3), 20, dtype=np.uint8)
+        frame2 = frame1.copy()
+        frame2[0:80, 0:80] = 240
+        box1 = [[100, 100], [320, 100], [320, 132], [100, 132]]
+        ocr_calls = []
+
+        # 预置上一帧状态，验证 DirectML GPU 模式下不会走局部裁块增量 OCR
+        worker_mod._state.prev_frame = frame1.copy()
+        worker_mod._state.prev_ocr_results = [(box1, '旧のテキスト', 0.95)]
+
+        def _fake_ocr(im, *_a, **_kw):
+            ocr_calls.append(im.shape[:2])
+            return [(box1, '冒険の記録を確認', 0.96)], 1.0
+
+        fake_winrt = MagicMock()
+        fake_winrt.has_language.return_value = True
+        retention_calls = []
+        frame_minor_anim = frame2.copy()
+        frame_minor_anim[0:140, 0:260] = 220
+
+        def _slow_ai(batch, *_a, **_kw):
+            import time as _t
+            _t.sleep(0.18)
+            return {orig_idx: '确认冒险记录' for orig_idx, _ in batch}, ''
+
+        def _fake_retention(*_a, **_kw):
+            retention_calls.append(True)
+            return 0.90
+
+        emitted = []
+        w = worker_mod.TranslationWorker(
+            'ja', 'zh-CN', mode='fullscreen', provider='ai', initial_frame=frame2
+        )
+        w.result_ready.connect(lambda _b, t, _s: emitted.append(t))
+
+        try:
+            with patch.object(worker_mod, '_HAS_DXGI', False), \
+                 patch.object(worker_mod, '_HAS_CACHE', False), \
+                 patch.object(worker_mod, '_HAS_WINRT_OCR', True), \
+                 patch.object(worker_mod, '_winrt_ocr', fake_winrt), \
+                 patch.object(worker_mod, 'is_directml_available', return_value=True), \
+                 patch.object(worker_mod, '_should_use_winrt', return_value=False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', side_effect=_fake_ocr), \
+                 patch.object(worker_mod, '_check_text_retention_winrt', side_effect=_fake_retention), \
+                 patch.object(w, '_grab_check_frame', return_value=('ok', frame_minor_anim)), \
+                 patch('foxo.translation.translate_ai_chunk', side_effect=_slow_ai):
+                w.run()
+
+            self.assertEqual(ocr_calls, [(320, 640)])
+            self.assertGreaterEqual(len(retention_calls), 1)
+            self.assertEqual(emitted, ['确认冒险记录'])
+        finally:
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            config['enable_incremental_ocr'] = orig_inc
+            config['use_directml'] = orig_dml
+            config['temporal_confirm_frames'] = orig_temp
+            config['frame_hash_threshold'] = orig_thresh
+            worker_mod.reset_dedup_state()
+
 
 class TestOverlayTypographyCalibrationAndLayout(unittest.TestCase):
     def test_tighten_rapidocr_box_trims_inflation_without_distorting_small_squares(self):
@@ -2433,6 +2828,897 @@ class TestOverlayTypographyCalibrationAndLayout(unittest.TestCase):
         finally:
             ov.hide_overlay()
             ov.close()
+
+
+class TestWindowModeFocusAndQualityParity(unittest.TestCase):
+    def test_is_window_foreground_matches_target_and_owned_popups(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from foxo import capture as capture_mod
+
+        fake_fg = {'hwnd': 100, 'root': 100, 'owner': 100}
+
+        def _get_ancestor(hwnd_arg, flags):
+            _val = capture_mod._hwnd_to_int(hwnd_arg)
+            if flags == capture_mod.GA_ROOT:
+                return fake_fg['root']
+            if flags == capture_mod.GA_ROOTOWNER:
+                return fake_fg['owner']
+            return 0
+
+        fake_user32 = SimpleNamespace(
+            GetForegroundWindow=lambda: fake_fg['hwnd'],
+            GetAncestor=_get_ancestor,
+        )
+
+        with patch.object(capture_mod, 'user32', fake_user32), \
+             patch.object(capture_mod, 'is_window_valid', return_value=True):
+            self.assertTrue(capture_mod.is_window_foreground(100))
+
+            # 目标窗口内部弹窗/子窗口获焦时仍视为在前台
+            fake_fg.update({'hwnd': 202, 'root': 999, 'owner': 100})
+            self.assertTrue(capture_mod.is_window_foreground(100))
+
+            # 切换到其他应用后返回 False
+            fake_fg.update({'hwnd': 303, 'root': 303, 'owner': 303})
+            self.assertFalse(capture_mod.is_window_foreground(100))
+
+        with patch.object(capture_mod, 'is_window_valid', return_value=False):
+            self.assertFalse(capture_mod.is_window_foreground(100))
+
+    def test_get_window_rect_uses_dwm_bounds_and_clips_maximized_overhang(self):
+        import ctypes
+        from ctypes import wintypes
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from foxo import capture as capture_mod
+
+        state = {'dwm_hr': 0, 'dwm_rect': (0, 0, 1920, 1080), 'win_rect': (-8, -8, 1928, 1088), 'zoomed': True}
+
+        def _fill_rect(ptr, coords):
+            r = ctypes.cast(ptr, ctypes.POINTER(wintypes.RECT)).contents
+            r.left, r.top, r.right, r.bottom = coords
+
+        def _fake_dwm(_hwnd, _attr, ptr, _sz):
+            if state['dwm_hr'] == 0:
+                _fill_rect(ptr, state['dwm_rect'])
+            return state['dwm_hr']
+
+        def _fake_get_window_rect(_hwnd, ptr):
+            _fill_rect(ptr, state['win_rect'])
+            return 1
+
+        def _fake_get_monitor_info(_hmon, ptr):
+            mi = ctypes.cast(ptr, ctypes.POINTER(capture_mod._MONITORINFO)).contents
+            mi.rcMonitor.left, mi.rcMonitor.top = 0, 0
+            mi.rcMonitor.right, mi.rcMonitor.bottom = 1920, 1080
+            mi.rcWork.left, mi.rcWork.top = 0, 0
+            mi.rcWork.right, mi.rcWork.bottom = 1920, 1080
+            mi.dwFlags = 1
+            return 1
+
+        fake_dwm = SimpleNamespace(DwmGetWindowAttribute=_fake_dwm)
+        fake_user32 = SimpleNamespace(
+            GetWindowRect=_fake_get_window_rect,
+            MonitorFromWindow=lambda _h, _f: 1,
+            GetMonitorInfoW=_fake_get_monitor_info,
+            IsZoomed=lambda _h: 1 if state['zoomed'] else 0,
+            GetSystemMetrics=lambda idx: {
+                capture_mod.SM_XVIRTUALSCREEN: 0,
+                capture_mod.SM_YVIRTUALSCREEN: 0,
+                capture_mod.SM_CXVIRTUALSCREEN: 1920,
+                capture_mod.SM_CYVIRTUALSCREEN: 1080,
+            }.get(idx, 0),
+        )
+
+        with patch.object(capture_mod, 'dwmapi', fake_dwm), \
+             patch.object(capture_mod, 'user32', fake_user32):
+            self.assertEqual(capture_mod.get_window_rect(12345), (0, 0, 1920, 1080))
+
+            # DWM 失败回退 GetWindowRect 且窗口覆盖主屏带隐形边框时，应裁剪为干净主屏尺寸
+            state['dwm_hr'] = -1
+            state['zoomed'] = False
+            state['win_rect'] = (-8, -8, 1928, 1088)
+            self.assertEqual(capture_mod.get_window_rect(12345), (0, 0, 1920, 1080))
+
+    def test_capture_region_dxgi_full_monitor_calls_grab_without_region(self):
+        from unittest.mock import patch
+        from foxo import dxgi_capture
+
+        grab_calls = []
+
+        class _FakeCam:
+            width = 1920
+            height = 1080
+
+            def grab(self, region=None):
+                grab_calls.append(region)
+                return np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+        with patch.object(dxgi_capture, '_get_camera', return_value=_FakeCam()):
+            full_img = dxgi_capture.capture_region_dxgi(0, 0, 1920, 1080)
+            sub_img = dxgi_capture.capture_region_dxgi(100, 100, 800, 600)
+
+        self.assertIsNotNone(full_img)
+        self.assertIsNotNone(sub_img)
+        self.assertEqual(grab_calls, [None, (100, 100, 900, 700)])
+
+    def test_window_mode_directml_enforces_1280_min_width(self):
+        from unittest.mock import patch
+        from foxo.config import config
+        from foxo import worker as worker_mod
+
+        orig_mw = config.get('ocr_max_width', 1280)
+        orig_dml = config.get('use_directml', True)
+        seen_shapes = []
+
+        def _fake_ocr(ocr_img, **_kw):
+            seen_shapes.append(ocr_img.shape[:2])
+            return [], None
+
+        try:
+            config['ocr_max_width'] = 960
+            config['use_directml'] = True
+            img = np.zeros((1080, 1920, 3), dtype=np.uint8)
+            with patch.object(worker_mod, '_should_use_winrt', return_value=False), \
+                 patch.object(worker_mod, 'is_directml_available', return_value=True), \
+                 patch.object(worker_mod, '_get_ocr', return_value=_fake_ocr):
+                worker_mod._run_ocr_on_image(img, 'ja', 'window', use_multi_scale=False)
+
+            self.assertEqual(seen_shapes, [(720, 1280)])
+        finally:
+            config['ocr_max_width'] = orig_mw
+            config['use_directml'] = orig_dml
+
+    def test_worker_window_mode_pauses_when_inactive_and_reuses_initial_frame(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QApplication
+        from foxo import worker as worker_mod
+
+        QApplication.instance() or QApplication([])
+        worker_mod.reset_dedup_state()
+
+        # 1) 目标窗口不在前台时：直接清空覆盖层并跳过 OCR
+        w_inactive = worker_mod.TranslationWorker('ja', 'zh-CN', mode='window', target_hwnd=12345)
+        events = []
+        statuses = []
+        w_inactive.batch_start.connect(lambda n: events.append(('batch_start', n)))
+        w_inactive.batch_done.connect(lambda: events.append(('batch_done',)))
+        w_inactive.finished_status.connect(lambda s: statuses.append(s))
+
+        with patch.object(worker_mod, 'is_window_valid', return_value=True), \
+             patch.object(worker_mod, 'is_window_foreground', return_value=False), \
+             patch.object(worker_mod, '_HAS_DXGI', False), \
+             patch.object(worker_mod, '_run_ocr_on_image') as mock_ocr:
+            w_inactive.run()
+            self.assertEqual(w_inactive._grab_check_frame(False), ('window_inactive', None))
+
+        self.assertEqual(events, [('batch_start', 0), ('batch_done',)])
+        self.assertIn('目标窗口未在前台，已暂停翻译', statuses)
+        mock_ocr.assert_not_called()
+
+        # 2) 目标窗口在前台且传入匹配 initial_frame 时：直接复用预检帧不再重复截图
+        frame = np.zeros((360, 640, 3), dtype=np.uint8)
+        w_active = worker_mod.TranslationWorker(
+            'ja', 'zh-CN', mode='window', target_hwnd=12345,
+            initial_frame=frame, initial_rect=(10, 20, 640, 360),
+        )
+        ocr_inputs = []
+
+        def _fake_ocr(im, *_a, **_kw):
+            ocr_inputs.append(im)
+            return [], 1.0
+
+        with patch.object(worker_mod, 'is_window_valid', return_value=True), \
+             patch.object(worker_mod, 'is_window_foreground', return_value=True), \
+             patch.object(worker_mod, 'get_window_rect', return_value=(10, 20, 640, 360)), \
+             patch.object(worker_mod, '_HAS_DXGI', False), \
+             patch.object(worker_mod, '_run_ocr_on_image', side_effect=_fake_ocr), \
+             patch.object(w_active, '_safe_capture_region') as mock_cap:
+            w_active.run()
+
+        mock_cap.assert_not_called()
+        self.assertEqual(len(ocr_inputs), 1)
+        self.assertIs(ocr_inputs[0], frame)
+        worker_mod.reset_dedup_state()
+
+    def test_settings_window_pauses_inactive_window_and_uses_frame_hash(self):
+        from unittest.mock import MagicMock, patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.i18n import get_language, set_language, tr
+        from foxo.ui.settings_window import SettingsWindow
+
+        QApplication.instance() or QApplication([])
+        orig_full_ms = config.get('fullscreen_interval_ms', 150)
+        orig_sub_ms = config.get('subtitle_interval_ms', 100)
+        orig_hash = config.get('frame_hash', True)
+        orig_lang = get_language()
+
+        win = None
+        try:
+            config['fullscreen_interval_ms'] = 175
+            config['subtitle_interval_ms'] = 90
+            config['frame_hash'] = True
+
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.SettingsWindow._preload_ocr'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.overlay.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.mode = 'window'
+                win.target_hwnd = 12345
+                win.running = True
+                self.assertEqual(win._compute_base_interval(), 175)
+
+                # 切到其他应用：立即中止活跃 worker、清空覆盖层并暂停
+                fake_worker = MagicMock()
+                fake_worker.isRunning.return_value = True
+                win.worker = fake_worker
+                win.overlay.begin_batch(1)
+                win.overlay.add_result([[10, 10], [80, 10], [80, 30], [10, 30]], '测试')
+                win.overlay.finish_batch()
+                self.assertEqual(len(win.overlay.labels), 1)
+
+                with patch('foxo.ui.settings_window.is_window_valid', return_value=True), \
+                     patch('foxo.ui.settings_window.is_window_foreground', return_value=False):
+                    win.check_and_dispatch()
+
+                fake_worker.abort.assert_called_once()
+                self.assertIsNone(win.worker)
+                self.assertEqual(len(win.overlay.labels), 0)
+                self.assertEqual(win.status_label.text(), tr('目标窗口未在前台，已暂停翻译'))
+
+                # 切回目标窗口：启用帧哈希预检并在静止帧跳过重复派发
+                static_frame = np.full((360, 640, 3), 42, dtype=np.uint8)
+                dispatched = []
+                with patch('foxo.ui.settings_window.is_window_valid', return_value=True), \
+                     patch('foxo.ui.settings_window.is_window_foreground', return_value=True), \
+                     patch('foxo.ui.settings_window.get_window_rect', return_value=(0, 0, 640, 360)), \
+                     patch('foxo.ui.settings_window._DXGI_AVAILABLE', False), \
+                     patch('foxo.ui.settings_window.capture_region', return_value=static_frame), \
+                     patch.object(win, 'dispatch_worker', side_effect=lambda **kw: dispatched.append(kw)):
+                    win.check_and_dispatch()
+                    win.check_and_dispatch()
+
+                self.assertEqual(len(dispatched), 1)
+                self.assertIs(dispatched[0]['initial_frame'], static_frame)
+                self.assertEqual(dispatched[0]['initial_rect'], (0, 0, 640, 360))
+
+                with patch('foxo.config.save_config'):
+                    set_language('en')
+                    self.assertNotEqual(tr('目标窗口未在前台，已暂停翻译'), '目标窗口未在前台，已暂停翻译')
+                    self.assertNotEqual(tr('目标窗口已最小化或关闭，等待恢复...'), '目标窗口已最小化或关闭，等待恢复...')
+        finally:
+            config['fullscreen_interval_ms'] = orig_full_ms
+            config['subtitle_interval_ms'] = orig_sub_ms
+            config['frame_hash'] = orig_hash
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            if win is not None:
+                win.running = False
+                win._retiring_workers.clear()
+                win.overlay.hide_overlay()
+                win.overlay.close()
+                win.close()
+                QApplication.instance().processEvents()
+
+
+class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
+    def test_main_window_drag_target_and_mouse_move(self):
+        """主窗口标题栏/导航空白区可正常拖拽移动，交互按钮与模式卡不误触发拖拽"""
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt, QPoint, QPointF, QEvent
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.ui.settings_window import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        orig_warmup = config.get('ocr_warmup', True)
+        orig_auto = config.get('auto_check_update', True)
+        config['ocr_warmup'] = False
+        config['auto_check_update'] = False
+        win = None
+        try:
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.move(120, 100)
+                win.show()
+                app.processEvents()
+
+                drag_pt = QPoint(420, 44)
+                self.assertTrue(win._is_in_drag_area(drag_pt))
+
+                for widget in (
+                    win.btn_toggle,
+                    win._top_tabs.tab_button('settings'),
+                    win.card_fullscreen,
+                    win._hk_custom_btn,
+                ):
+                    pt_in_win = widget.mapTo(win, widget.rect().center())
+                    self.assertFalse(win._is_in_drag_area(pt_in_win), f'Should exclude {type(widget).__name__}')
+
+                start_pos = win.pos()
+                start_global = QPointF(win.mapToGlobal(drag_pt))
+                press = QMouseEvent(
+                    QEvent.MouseButtonPress,
+                    QPointF(drag_pt),
+                    start_global,
+                    Qt.LeftButton,
+                    Qt.LeftButton,
+                    Qt.NoModifier,
+                )
+                win.mousePressEvent(press)
+                self.assertIsNotNone(win._drag_pos)
+
+                move_global = QPointF(start_global.x() + 45.0, start_global.y() + 28.0)
+                move_ev = QMouseEvent(
+                    QEvent.MouseMove,
+                    QPointF(drag_pt),
+                    move_global,
+                    Qt.NoButton,
+                    Qt.LeftButton,
+                    Qt.NoModifier,
+                )
+                win.mouseMoveEvent(move_ev)
+                self.assertEqual(win.pos().x(), start_pos.x() + 45)
+                self.assertEqual(win.pos().y(), start_pos.y() + 28)
+
+                rel = QMouseEvent(
+                    QEvent.MouseButtonRelease,
+                    QPointF(drag_pt),
+                    move_global,
+                    Qt.LeftButton,
+                    Qt.NoButton,
+                    Qt.NoModifier,
+                )
+                win.mouseReleaseEvent(rel)
+                self.assertIsNone(win._drag_pos)
+        finally:
+            config['ocr_warmup'] = orig_warmup
+            config['auto_check_update'] = orig_auto
+            if win is not None:
+                win.overlay.close()
+                win.close()
+                app.processEvents()
+
+    def test_tray_menu_rino_parity_visibility_settings_and_header(self):
+        """托盘菜单应支持顶部卡片直达主窗、显示/隐藏动态切换以及打开设置快捷项"""
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.i18n import tr, get_language, set_language
+        from foxo.ui.settings_window import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        orig_lang = get_language()
+        orig_warmup = config.get('ocr_warmup', True)
+        orig_auto = config.get('auto_check_update', True)
+        config['ocr_warmup'] = False
+        config['auto_check_update'] = False
+        win = None
+        try:
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                menu = win.tray.contextMenu()
+                self.assertEqual(menu._header._on_click, win.restore_from_tray)
+                self.assertEqual(win._tray_act_show._text, tr('显示主窗口'))
+                self.assertEqual(win._tray_act_show._icon_kind, 'window')
+                self.assertEqual(win._tray_act_settings._text, tr('打开设置'))
+                self.assertEqual(win._tray_act_settings._icon_kind, 'settings')
+
+                # 显示主窗后应自动切换为「隐藏主窗口」
+                win.show()
+                app.processEvents()
+                win._sync_tray_menu_state()
+                self.assertEqual(win._tray_act_show._text, tr('隐藏主窗口'))
+                self.assertEqual(win._tray_act_show._icon_kind, 'window_hide')
+
+                # 最小化到托盘后应恢复为「显示主窗口」
+                with patch.object(win.tray, 'showMessage'):
+                    win.toggle_main_window_visibility()
+                app.processEvents()
+                self.assertFalse(win.isVisible())
+                self.assertEqual(win._tray_act_show._text, tr('显示主窗口'))
+                self.assertEqual(win._tray_act_show._icon_kind, 'window')
+
+                # 从托盘直接打开设置页
+                win.open_settings_from_tray()
+                app.processEvents()
+                self.assertTrue(win.isVisible())
+                self.assertEqual(win._top_tabs.current_key(), 'settings')
+                self.assertIs(win._page_stack.currentWidget(), win.settings_panel)
+
+                with patch('foxo.config.save_config'):
+                    set_language('en')
+                    self.assertNotEqual(tr('隐藏主窗口'), '隐藏主窗口')
+                    self.assertNotEqual(tr('打开设置'), '打开设置')
+        finally:
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            config['ocr_warmup'] = orig_warmup
+            config['auto_check_update'] = orig_auto
+            if win is not None:
+                win.overlay.close()
+                win.close()
+                app.processEvents()
+
+    def test_close_button_and_spontaneous_close_hide_to_tray_while_tray_quit_exits(self):
+        """点击主窗口关闭按钮(X)或系统级关闭应隐藏到托盘继续运行，仅托盘退出才真正退出"""
+        import pathlib
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.i18n import tr, get_language, set_language
+        from foxo.ui.settings_window import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        orig_lang = get_language()
+        orig_warmup = config.get('ocr_warmup', True)
+        orig_auto = config.get('auto_check_update', True)
+        config['ocr_warmup'] = False
+        config['auto_check_update'] = False
+        win = None
+        try:
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.show()
+                app.processEvents()
+
+                # 1. 点击右上角 X 按钮：隐藏到托盘，不销毁主窗、不隐藏托盘图标
+                with patch.object(win.tray, 'showMessage') as mock_msg, \
+                     patch.object(win.tray, 'hide', wraps=win.tray.hide) as mock_tray_hide:
+                    win._close_btn.clicked.emit()
+                    app.processEvents()
+                    self.assertFalse(win.isVisible())
+                    self.assertFalse(win._closing)
+                    mock_tray_hide.assert_not_called()
+                    mock_msg.assert_called_once()
+                    self.assertEqual(win._tray_act_show._text, tr('显示主窗口'))
+
+                # 2. 系统自发关闭事件（如 Alt+F4 / 任务栏关闭窗口）：忽略退出并隐藏到托盘
+                win.restore_from_tray()
+                app.processEvents()
+                self.assertTrue(win.isVisible())
+
+                class _SpontaneousCloseEvent:
+                    def __init__(self):
+                        self.ignored = False
+                        self.accepted = False
+
+                    def spontaneous(self):
+                        return True
+
+                    def ignore(self):
+                        self.ignored = True
+
+                    def accept(self):
+                        self.accepted = True
+
+                ev = _SpontaneousCloseEvent()
+                with patch.object(win.tray, 'showMessage'), \
+                     patch.object(win.tray, 'hide', wraps=win.tray.hide) as mock_tray_hide:
+                    win.closeEvent(ev)
+                    app.processEvents()
+                    self.assertTrue(ev.ignored)
+                    self.assertFalse(ev.accepted)
+                    self.assertFalse(win.isVisible())
+                    self.assertFalse(win._closing)
+                    mock_tray_hide.assert_not_called()
+
+                # 3. 托盘「退出」菜单项：触发 quit_app，真正清理并退出应用
+                self.assertEqual(win._tray_act_quit._callback, win.quit_app)
+                with patch.object(win.tray, 'hide', wraps=win.tray.hide) as mock_tray_hide, \
+                     patch.object(QApplication, 'quit') as mock_app_quit:
+                    win.quit_app()
+                    app.processEvents()
+                    self.assertTrue(win._force_quit)
+                    self.assertTrue(win._closing)
+                    mock_tray_hide.assert_called_once()
+                    mock_app_quit.assert_called_once()
+
+                # 4. 英文文案与入口防止末窗口关闭退出设置
+                with patch('foxo.config.save_config'):
+                    set_language('en')
+                    self.assertNotEqual(tr('关闭窗口到托盘'), '关闭窗口到托盘')
+                main_src = pathlib.Path('foxo/__main__.py').read_text(encoding='utf-8')
+                self.assertIn('setQuitOnLastWindowClosed(False)', main_src)
+        finally:
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            config['ocr_warmup'] = orig_warmup
+            config['auto_check_update'] = orig_auto
+            if win is not None and not win._closing:
+                win.overlay.close()
+                win.close()
+                app.processEvents()
+
+    def test_button_clearance_and_warm_theme_preservation(self):
+        """按钮文字在中英文界面下均不得裁切，且窗口背景色保持暖调奶白不变"""
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.ui.settings_window import SettingsWindow
+        from foxo.ui.widgets import THEME, apply_light_theme
+
+        app = QApplication.instance() or QApplication([])
+        apply_light_theme(app)
+        self.assertEqual(THEME['bg_window'], '#FFF4F0')
+
+        orig_warmup = config.get('ocr_warmup', True)
+        orig_auto = config.get('auto_check_update', True)
+        config['ocr_warmup'] = False
+        config['auto_check_update'] = False
+        win = None
+        try:
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.show()
+                app.processEvents()
+
+                for btn in (
+                    win._hk_custom_btn,
+                    win._home_dict_btn,
+                    win.btn_toggle,
+                    win.btn_manual_once,
+                ):
+                    tw = btn.fontMetrics().horizontalAdvance(btn.text().replace('&', ''))
+                    var = getattr(btn, '_variant', '')
+                    inner_w = btn.width() - 4 - (12 if var == 'ghost' else 0)
+                    self.assertGreaterEqual(inner_w, tw, f'{btn.text()} clipped horizontally')
+                    self.assertGreaterEqual(btn.height(), btn.sizeHint().height(), f'{btn.text()} shorter than sizeHint')
+
+                win._switch_main_page('settings')
+                app.processEvents()
+                sp = win.settings_panel
+                for tab_key, attr_name in (
+                    ('perf', '_ocr_model_btn'),
+                    ('perf', '_clear_cache_btn'),
+                    ('hotkeys', '_reset_hotkeys_btn'),
+                ):
+                    sp._switch_tab(tab_key)
+                    app.processEvents()
+                    btn = getattr(sp, attr_name)
+                    tw = btn.fontMetrics().horizontalAdvance(btn.text().replace('&', ''))
+                    self.assertGreaterEqual(btn.width() - 4, tw)
+                    self.assertGreaterEqual(btn.height(), btn.sizeHint().height())
+        finally:
+            config['ocr_warmup'] = orig_warmup
+            config['auto_check_update'] = orig_auto
+            if win is not None:
+                win.overlay.close()
+                win.close()
+                app.processEvents()
+
+    def test_apple_flat_design_system_and_rich_motion_widgets(self):
+        """全界面应采用统一 Apple 扁平层次（无 #FFFFFF 孤岛与旧橙色卡片底），并支持增强微交互动效"""
+        import glob
+        import os
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import PROJECT_ROOT, config
+        from foxo.ui.game_dict_dialog import GameDictDialog
+        from foxo.ui.settings_window import SettingsWindow
+        from foxo.ui.welcome_wizard import WelcomeWizard
+        from foxo.ui.widgets import (
+            AnimatedModeCard,
+            AnimatedToggleSwitch,
+            FOXO_INPUT_QSS,
+            FOXO_TABLE_QSS,
+            HotkeyCaptureButton,
+            RinoTopTabBar,
+            THEME,
+        )
+
+        app = QApplication.instance() or QApplication([])
+
+        for forbidden in ('#FFF2E5', '#FFECD8', '#DC7B45', '#FFB44F'):
+            for path in glob.glob(os.path.join(PROJECT_ROOT, 'foxo', 'ui', '*.py')):
+                if os.path.basename(path) == 'overlay.py':
+                    continue
+                with open(path, 'r', encoding='utf-8') as f:
+                    src = f.read()
+                self.assertNotIn(forbidden, src, f'Legacy color {forbidden} found in {path}')
+
+        self.assertEqual(THEME['card_bg'], '#F9ECE6')
+        self.assertEqual(THEME['surface_elevated'], '#FDF8F5')
+        self.assertNotIn('#FFFFFF', FOXO_INPUT_QSS.upper())
+        self.assertNotIn('#FFFFFF', FOXO_TABLE_QSS.upper())
+
+        # AnimatedModeCard 无橙色渐变重底且绘制正常
+        mc = AnimatedModeCard('fullscreen', '全屏翻译', '翻译整个屏幕内容', layout_style='horizontal')
+        mc.setAttribute(Qt.WA_DontShowOnScreen, True)
+        mc.resize(320, 74)
+        mc.set_selected(True, animate=False)
+        mc.show()
+        app.processEvents()
+        self.assertFalse(mc.grab().isNull())
+        mc.close()
+
+        # AnimatedToggleSwitch 支持 pressStretch 属性
+        sw = AnimatedToggleSwitch(checked=True)
+        self.assertIsNotNone(sw.property('pressStretch'))
+        sw.setProperty('pressStretch', 1.0)
+        self.assertAlmostEqual(float(sw.property('pressStretch')), 1.0)
+        sw.setAttribute(Qt.WA_DontShowOnScreen, True)
+        sw.show()
+        self.assertFalse(sw.grab().isNull())
+        sw.close()
+
+        # HotkeyCaptureButton 支持录制状态启停与脉冲
+        hk = HotkeyCaptureButton('F6')
+        hk.setAttribute(Qt.WA_DontShowOnScreen, True)
+        hk.show()
+        hk.set_recording(True)
+        self.assertTrue(hk.is_recording())
+        hk.set_recording(False)
+        self.assertFalse(hk.is_recording())
+        hk.close()
+
+        # GameDictDialog 统一使用 RinoTopTabBar 且无白色卡片样式
+        with patch('foxo.ui.game_dict_dialog.save_game_dict'):
+            dlg = GameDictDialog()
+            dlg.setAttribute(Qt.WA_DontShowOnScreen, True)
+            dlg.show()
+            app.processEvents()
+            try:
+                self.assertIsInstance(dlg._tab_bar, RinoTopTabBar)
+                for tab_i in range(dlg.tabs.count()):
+                    dlg.tabs.setCurrentIndex(tab_i)
+                    app.processEvents()
+                    self.assertNotIn('#FFFFFF', dlg.styleSheet().upper())
+            finally:
+                dlg.close()
+
+        # WelcomeWizard 统一扁平卡片与无渐变顶栏
+        wiz = WelcomeWizard()
+        wiz.setAttribute(Qt.WA_DontShowOnScreen, True)
+        wiz.show()
+        app.processEvents()
+        try:
+            self.assertEqual(wiz._stack.currentIndex(), 0)
+            wiz._current_step = 1
+            wiz._update_step()
+            app.processEvents()
+            self.assertEqual(wiz._stack.currentIndex(), 1)
+        finally:
+            wiz.close()
+
+        # SettingsWindow 主页右侧卡片使用统一 #F9ECE6 扁平表面
+        orig_warmup = config.get('ocr_warmup', True)
+        orig_auto = config.get('auto_check_update', True)
+        config['ocr_warmup'] = False
+        config['auto_check_update'] = False
+        win = None
+        try:
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.show()
+                app.processEvents()
+                for card in (win._mode_card_box, win._status_card_box, win._hotkey_card_box, win._action_bar_wrap):
+                    self.assertIn('#F9ECE6', card.styleSheet().upper())
+                    self.assertNotIn('#FFFFFF', card.styleSheet().upper())
+        finally:
+            config['ocr_warmup'] = orig_warmup
+            config['auto_check_update'] = orig_auto
+            if win is not None:
+                win.overlay.close()
+                win.close()
+                app.processEvents()
+
+    def test_window_picker_dialog_apple_flat_and_interactions(self):
+        """选择应用窗口弹窗应采用 Apple 扁平设计：无原生水平滚动条、自绘圆角行、平滑检索与刷新"""
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt, QEvent
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtWidgets import QApplication, QDialog
+        from foxo.i18n import get_language, set_language, tr
+        from foxo.ui.motion import AnimatedScrollBar
+        from foxo.ui.settings_window import (
+            _AppleWindowRowDelegate,
+            _WindowPickerDialog,
+        )
+        from foxo.ui.widgets import AppleSearchBar
+
+        app = QApplication.instance() or QApplication([])
+        long_title = 'ExpGiftia/azur-promilia-optimizer-cn: ' + '很长的游戏窗口标题测试' * 6
+        sample_windows = [
+            (101, long_title),
+            (102, r'C:\WINDOWS\system32\cmd.exe'),
+            (103, 'Azur Promilia Client'),
+        ]
+        refreshed_windows = sample_windows + [(104, 'New Game Window')]
+
+        orig_lang = get_language()
+        dlg = _WindowPickerDialog(
+            parent=None,
+            windows=sample_windows,
+            refresh_callback=lambda: refreshed_windows,
+        )
+        dlg.setAttribute(Qt.WA_DontShowOnScreen, True)
+        dlg.show()
+        app.processEvents()
+        try:
+            self.assertEqual(dlg.window_list.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
+            self.assertIsInstance(dlg.window_list.verticalScrollBar(), AnimatedScrollBar)
+            self.assertIsInstance(dlg.window_list.horizontalScrollBar(), AnimatedScrollBar)
+            self.assertIsInstance(dlg.window_list.itemDelegate(), _AppleWindowRowDelegate)
+            self.assertIsInstance(dlg.search_bar, AppleSearchBar)
+            self.assertEqual(dlg.refresh_btn._kind, 'refresh')
+            self.assertEqual(dlg.window_list.count(), 3)
+            self.assertEqual(dlg.window_list.currentRow(), 0)
+            self.assertTrue(dlg.btn_ok.isEnabled())
+            self.assertEqual(dlg.selected_window(), (101, long_title))
+
+            # 关键词过滤 + 空匹配禁用确定按钮
+            dlg.search_bar.setText('nomatch_xyz')
+            app.processEvents()
+            self.assertEqual(dlg.window_list.count(), 0)
+            self.assertFalse(dlg.btn_ok.isEnabled())
+            self.assertIn('0 / 3', dlg.count_label.text())
+            self.assertFalse(dlg.grab().isNull())
+
+            # 清空检索恢复全部
+            dlg.search_bar.clear()
+            app.processEvents()
+            self.assertEqual(dlg.window_list.count(), 3)
+            self.assertTrue(dlg.btn_ok.isEnabled())
+
+            # 搜索框内上下键切换列表选中项
+            ev_down = QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier)
+            app.sendEvent(dlg.search_bar.line_edit, ev_down)
+            app.processEvents()
+            self.assertEqual(dlg.window_list.currentRow(), 1)
+            self.assertEqual(dlg.selected_window(), (102, r'C:\WINDOWS\system32\cmd.exe'))
+
+            ev_up = QKeyEvent(QEvent.KeyPress, Qt.Key_Up, Qt.NoModifier)
+            app.sendEvent(dlg.search_bar.line_edit, ev_up)
+            app.processEvents()
+            self.assertEqual(dlg.window_list.currentRow(), 0)
+
+            # 刷新列表保留之前选中的 hwnd 并更新总数
+            dlg.window_list.setCurrentRow(2)
+            dlg.refresh_btn.click()
+            app.processEvents()
+            self.assertEqual(dlg.window_list.count(), 4)
+            self.assertEqual(dlg.selected_window(), (103, 'Azur Promilia Client'))
+
+            # 回车确认选中
+            dlg.search_bar.returnPressed.emit()
+            app.processEvents()
+            self.assertEqual(dlg.result(), QDialog.Accepted)
+
+            # 中英文按钮零裁切校验
+            for lang in ('zh', 'en'):
+                with patch('foxo.config.save_config'):
+                    set_language(lang)
+                d2 = _WindowPickerDialog(parent=None, windows=sample_windows)
+                d2.setAttribute(Qt.WA_DontShowOnScreen, True)
+                d2.show()
+                app.processEvents()
+                try:
+                    for btn in (d2.btn_cancel, d2.btn_ok):
+                        tw = btn.fontMetrics().horizontalAdvance(btn.text().replace('&', ''))
+                        self.assertGreaterEqual(btn.width() - 4, tw)
+                        self.assertGreaterEqual(btn.height(), btn.sizeHint().height())
+                    self.assertFalse(d2.grab().isNull())
+                    for key in ('刷新窗口列表', '未找到匹配的窗口', '共 {n} 个可用窗口', '匹配 {shown} / {total} 个窗口'):
+                        self.assertNotEqual(tr(key, n=3, shown=1, total=3), key) if lang == 'en' else None
+                finally:
+                    d2.close()
+                    app.processEvents()
+        finally:
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            dlg.close()
+            app.processEvents()
+
+
+class TestPipelineOptimizations(unittest.TestCase):
+    def test_frame_hash_and_dirty_rects_cover_1080p_bottom_edge(self):
+        from foxo.capture import frame_hash, frame_hash_local_distance
+        from foxo.dxgi_capture import compute_dirty_rects
+
+        f1 = np.full((1080, 1920, 3), 30, dtype=np.uint8)
+        f2 = f1.copy()
+        # 仅修改 1080p 底部最后 20px（旧版 frame_hash 丢弃底 56px，旧版 dirty_rect 丢弃底 24px）
+        f2[1058:1078, 500:1300] = 240
+
+        h1, h2 = frame_hash(f1), frame_hash(f2)
+        self.assertGreater(frame_hash_local_distance(h1, h2), 0)
+
+        rects = compute_dirty_rects(f1, f2, block_size=32, threshold=8)
+        self.assertTrue(any((y + h) > 1056 for _x, y, _w, h in rects))
+
+    def test_dxgi_ex_distinguishes_unchanged_and_fallback(self):
+        from unittest.mock import patch
+        from foxo import dxgi_capture
+
+        orig_region = dxgi_capture._dxgi_last_ok_region
+        orig_cool = dxgi_capture._dxgi_cooldown_until
+        try:
+            dxgi_capture._dxgi_last_ok_region = None
+            dxgi_capture._dxgi_cooldown_until = 0.0
+
+            frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+            responses = [None, frame, None]
+
+            class _SeqCam:
+                width = 1920
+                height = 1080
+
+                def grab(self, region=None):
+                    return responses.pop(0)
+
+            with patch.object(dxgi_capture, '_get_camera', return_value=_SeqCam()):
+                self.assertEqual(dxgi_capture.capture_fullscreen_dxgi_ex(), ('fallback', None))
+                st, img = dxgi_capture.capture_fullscreen_dxgi_ex()
+                self.assertEqual(st, 'ok')
+                self.assertIs(img, frame)
+                self.assertEqual(dxgi_capture.capture_fullscreen_dxgi_ex(), ('unchanged', None))
+        finally:
+            dxgi_capture._dxgi_last_ok_region = orig_region
+            dxgi_capture._dxgi_cooldown_until = orig_cool
+
+    def test_merge_lines_isolates_two_columns_below_wide_header(self):
+        lines = [
+            ([[50, 20], [900, 20], [900, 48], [50, 48]], '装備詳細ステータス一覧'),
+            ([[50, 90], [460, 90], [460, 112], [50, 112]], '装着者がスキルを発動した時、'),
+            ([[520, 90], [890, 90], [890, 112], [520, 112]], '敵に与える氷属性ダメージが'),
+            ([[50, 118], [460, 118], [460, 140], [50, 140]], '自身の攻撃力が上昇する。'),
+            ([[520, 118], [890, 118], [890, 140], [520, 140]], '20%増加し、移動速度が下がる。'),
+        ]
+        merged = _merge_lines_into_paragraphs(lines)
+        texts = [t for _b, t, _i in merged]
+        self.assertIn('装着者がスキルを発動した時、自身の攻撃力が上昇する。', texts)
+        self.assertIn('敵に与える氷属性ダメージが20%増加し、移動速度が下がる。', texts)
+        self.assertIn('装備詳細ステータス一覧', texts)
+
+    def test_multi_scale_ocr_uses_rec_only_and_parses_2tuple(self):
+        from foxo.ocr_advanced import multi_scale_ocr
+
+        calls = []
+
+        def _fake_ocr(im, use_det=None, use_cls=None, use_rec=None, **_kw):
+            calls.append((use_det, use_rec))
+            if use_det is False:
+                return [['高い文字', 0.95]], [0.01]
+            return [([[10, 10], [100, 10], [100, 26], [10, 26]], '低い', 0.40)], [0.01]
+
+        img = np.full((80, 160, 3), 255, dtype=np.uint8)
+        res = multi_scale_ocr(_fake_ocr, img, {'box_thresh': 0.5, 'unclip_ratio': 1.5, 'text_score': 0.5})
+        self.assertEqual(res[0][1], '高い文字')
+        self.assertAlmostEqual(float(res[0][2]), 0.95)
+        self.assertIn((False, True), calls)
 
 
 if __name__ == '__main__':

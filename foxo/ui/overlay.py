@@ -22,16 +22,47 @@ QSS_H_OVERHEAD = 10     # QSS padding-left+right (4+4) + 2px 渲染余量
 QSS_V_OVERHEAD = 4      # QSS padding-top+bottom (1+1) + 2px 渲染余量
 
 
+_FONT_CACHE = {}
+_FM_CACHE = {}
+_FONT_CACHE_MAX = 128
+
+
 def _overlay_font(pixel_size: int, weight=QFont.Bold) -> QFont:
-    """使用像素字号 + 灰度平滑抗锯齿无网格微调构建覆盖层字体，消除透明分层窗高 DPI 锯齿"""
+    """使用像素字号 + 灰度平滑抗锯齿无网格微调构建覆盖层字体并按 (字体, 字号, 字重) 缓存"""
+    px = max(9, int(pixel_size))
     if weight == QFont.DemiBold:
         weight = QFont.Bold
-    f = QFont(ui_font_family())
-    f.setPixelSize(max(9, int(pixel_size)))
+    w_key = int(weight.value) if hasattr(weight, 'value') else int(weight)
+    fam = ui_font_family()
+    key = (fam, px, w_key)
+    cached = _FONT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    if len(_FONT_CACHE) >= _FONT_CACHE_MAX:
+        _FONT_CACHE.clear()
+        _FM_CACHE.clear()
+    f = QFont(fam)
+    f.setPixelSize(px)
     f.setWeight(weight)
     f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.NoSubpixelAntialias)
     f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    _FONT_CACHE[key] = f
     return f
+
+
+def _overlay_font_metrics(pixel_size: int, weight=QFont.Bold) -> QFontMetrics:
+    """返回缓存的覆盖层字体度量对象，避免二分拟合与批量排版重复分配"""
+    px = max(9, int(pixel_size))
+    if weight == QFont.DemiBold:
+        weight = QFont.Bold
+    w_key = int(weight.value) if hasattr(weight, 'value') else int(weight)
+    key = (ui_font_family(), px, w_key)
+    cached = _FM_CACHE.get(key)
+    if cached is not None:
+        return cached
+    fm = QFontMetrics(_overlay_font(px, weight))
+    _FM_CACHE[key] = fm
+    return fm
 
 
 class _OverlayTextLabel(QLabel):
@@ -80,8 +111,6 @@ class _OverlayTextLabel(QLabel):
         self._show_border = bool(show_border)
         self._border_radius = int(r)
         self._is_multiline = bool(is_multiline)
-        if qss and self.styleSheet() != qss:
-            self.setStyleSheet(qss)
         self.update()
 
     def paintEvent(self, event):
@@ -352,7 +381,69 @@ class TranslationOverlay(QWidget):
         """在发起网络翻译前清除已消失旧标签，若传入 keep_boxes 则暂留原地待刷新的字幕"""
         if not self._stale_labels:
             return
-        if not keep_boxes:
+        was_enabled = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
+        try:
+            if not keep_boxes:
+                for lbl in self._stale_labels.values():
+                    self._dispose_label(lbl)
+                self._stale_labels = {}
+                self._old_labels = []
+                if not self.labels and self._visible:
+                    self.hide()
+                    self._visible = False
+                return
+
+            keep_rects = []
+            for box in keep_boxes:
+                if not box:
+                    continue
+                kx, ky, kw, kh = self._physical_box_to_local_rect(box)
+                keep_rects.append(QRect(kx, ky, kw, kh).adjusted(-16, -10, 16, 10))
+
+            to_remove = [
+                lid for lid, lbl in self._stale_labels.items()
+                if not any(lbl.geometry().intersects(kr) for kr in keep_rects)
+            ]
+            for lid in to_remove:
+                self._dispose_label(self._stale_labels.pop(lid))
+            self._old_labels = list(self._stale_labels.values())
+            if not self.labels and not self._stale_labels and self._visible:
+                self.hide()
+                self._visible = False
+        finally:
+            self.setUpdatesEnabled(was_enabled)
+
+    def clear_labels(self):
+        """立即清空所有译文与任何游离残余子标签并隐藏覆盖层，保留用户 F7 手动隐藏状态"""
+        was_enabled = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
+        try:
+            seen = set()
+            for lbl in list(self.labels) + list(self._stale_labels.values()):
+                if lbl is not None and id(lbl) not in seen:
+                    seen.add(id(lbl))
+                    self._dispose_label(lbl)
+            for child in self.findChildren(_OverlayTextLabel):
+                if id(child) not in seen:
+                    seen.add(id(child))
+                    self._dispose_label(child)
+            self.labels = []
+            self._old_labels = []
+            self._stale_labels = {}
+            if self._visible or self.isVisible():
+                self.hide()
+                self._visible = False
+        finally:
+            self.setUpdatesEnabled(was_enabled)
+
+    def finish_batch(self):
+        """所有新结果到达后，清理未被复用的旧标签"""
+        if not self._stale_labels and not self._old_labels and (self.labels or not self._visible):
+            return
+        was_enabled = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
+        try:
             for lbl in self._stale_labels.values():
                 self._dispose_label(lbl)
             self._stale_labels = {}
@@ -360,53 +451,8 @@ class TranslationOverlay(QWidget):
             if not self.labels and self._visible:
                 self.hide()
                 self._visible = False
-            return
-
-        keep_rects = []
-        for box in keep_boxes:
-            if not box:
-                continue
-            kx, ky, kw, kh = self._physical_box_to_local_rect(box)
-            keep_rects.append(QRect(kx, ky, kw, kh).adjusted(-16, -10, 16, 10))
-
-        to_remove = [
-            lid for lid, lbl in self._stale_labels.items()
-            if not any(lbl.geometry().intersects(kr) for kr in keep_rects)
-        ]
-        for lid in to_remove:
-            self._dispose_label(self._stale_labels.pop(lid))
-        self._old_labels = list(self._stale_labels.values())
-        if not self.labels and not self._stale_labels and self._visible:
-            self.hide()
-            self._visible = False
-
-    def clear_labels(self):
-        """立即清空所有译文与任何游离残余子标签并隐藏覆盖层，保留用户 F7 手动隐藏状态"""
-        seen = set()
-        for lbl in list(self.labels) + list(self._stale_labels.values()):
-            if lbl is not None and id(lbl) not in seen:
-                seen.add(id(lbl))
-                self._dispose_label(lbl)
-        for child in self.findChildren(_OverlayTextLabel):
-            if id(child) not in seen:
-                seen.add(id(child))
-                self._dispose_label(child)
-        self.labels = []
-        self._old_labels = []
-        self._stale_labels = {}
-        if self._visible or self.isVisible():
-            self.hide()
-            self._visible = False
-
-    def finish_batch(self):
-        """所有新结果到达后，清理未被复用的旧标签"""
-        for lbl in self._stale_labels.values():
-            self._dispose_label(lbl)
-        self._stale_labels = {}
-        self._old_labels = []
-        if not self.labels and self._visible:
-            self.hide()
-            self._visible = False
+        finally:
+            self.setUpdatesEnabled(was_enabled)
 
     def _find_matching_label(self, translated, target_x, target_y, target_w=0):
         """查找可复用的旧标签：优先原位近邻匹配，其次同列滚动/位移跟随匹配（避免销毁重建闪烁）"""
@@ -570,12 +616,30 @@ class TranslationOverlay(QWidget):
         if not is_multiline_block:
             cover_w = bbox_w + eff_pad_x * 2
             min_px = max(9, int(round(base_px * 0.58)))
-            fm = QFontMetrics(_overlay_font(font_size, QFont.Bold))
+            fm = _overlay_font_metrics(font_size, QFont.Bold)
             text_w = fm.horizontalAdvance(text)
-            while text_w + QSS_H_OVERHEAD > cover_w and font_size > min_px:
-                font_size -= 1
-                fm = QFontMetrics(_overlay_font(font_size, QFont.Bold))
-                text_w = fm.horizontalAdvance(text)
+            if text_w + QSS_H_OVERHEAD > cover_w and font_size > min_px:
+                est_px = max(
+                    min_px,
+                    min(font_size - 1, int(font_size * max(1, cover_w - QSS_H_OVERHEAD) / max(1, text_w))),
+                )
+                lo, hi = min_px, font_size - 1
+                best_px, best_w = min_px, None
+                while lo <= hi:
+                    mid = est_px if (est_px is not None and lo <= est_px <= hi) else (lo + hi) // 2
+                    est_px = None
+                    w_mid = _overlay_font_metrics(mid, QFont.Bold).horizontalAdvance(text)
+                    if w_mid + QSS_H_OVERHEAD <= cover_w:
+                        best_px, best_w = mid, w_mid
+                        lo = mid + 1
+                    else:
+                        hi = mid - 1
+                font_size = best_px
+                text_w = (
+                    best_w
+                    if best_w is not None
+                    else _overlay_font_metrics(font_size, QFont.Bold).horizontalAdvance(text)
+                )
             if (text_w + QSS_H_OVERHEAD > cover_w * 1.28
                     and len(text) > 8
                     and bbox_w >= 44):
@@ -594,15 +658,25 @@ class TranslationOverlay(QWidget):
             wrap_flags = Qt.TextFlag.TextWordWrap | (qt_align & Qt.AlignHorizontal_Mask)
 
             def _measure_multiline(px_val, box_w_val):
-                fm_cur = QFontMetrics(_overlay_font(px_val, QFont.Bold))
+                fm_cur = _overlay_font_metrics(px_val, QFont.Bold)
                 avail_w = max(box_w_val - QSS_H_OVERHEAD, 16)
                 rect = fm_cur.boundingRect(QRect(0, 0, avail_w, 999999), wrap_flags, text)
                 return rect.height() + QSS_V_OVERHEAD, rect.width() + QSS_H_OVERHEAD
 
             req_h, _req_w = _measure_multiline(font_size, target_w)
-            while req_h > cover_h + 4 and font_size > 9:
-                font_size -= 1
-                req_h, _req_w = _measure_multiline(font_size, target_w)
+            if req_h > cover_h + 4 and font_size > 9:
+                lo, hi = 9, font_size - 1
+                best_px, best_h = 9, None
+                while lo <= hi:
+                    mid = (lo + hi) // 2
+                    h_mid, _ = _measure_multiline(mid, target_w)
+                    if h_mid <= cover_h + 4:
+                        best_px, best_h = mid, h_mid
+                        lo = mid + 1
+                    else:
+                        hi = mid - 1
+                font_size = best_px
+                req_h = best_h if best_h is not None else _measure_multiline(font_size, target_w)[0]
 
             if req_h > cover_h + 4 and wrap_forced_w is None:
                 max_extra_w = min(48, max(12, int(round(bbox_w * 0.25))))
@@ -689,7 +763,7 @@ class TranslationOverlay(QWidget):
         ideal_x, ideal_y, final_w, final_h, font_size, qt_align = self._compute_label_geometry(
             translated, bbox_w, bbox_h, x, y, style_info=style_info, check_overlap=False
         )
-        qss = _make_label_stylesheet(style_info)
+        qss = ''
         new_bg = style_info.get('bg') if style_info else None
         new_fg = style_info.get('fg') if style_info else None
 
@@ -813,22 +887,50 @@ class TranslationOverlay(QWidget):
                 label.setFixedWidth(final_w)
                 label.setGeometry(new_geo)
                 self.labels.append(label)
-                # 新出现的译文柔和 150ms OutQuart 自绘透明淡入（不使用 QGraphicsOpacityEffect 离屏缓存模糊）
-                label._set_fade_opacity(0.0)
-                label.show()
-                anim = QPropertyAnimation(label, b'fadeOpacity', label)
-                anim.setDuration(150)
-                anim.setStartValue(0.0)
-                anim.setEndValue(1.0)
-                anim.setEasingCurve(QEasingCurve.OutQuart)
-                label._fade_anim = anim
-                anim.start()
+                # 按动效档位与本地/网络模式动态调节淡入时长（性能档零动画直出，本地模式缩短至 60ms）
+                anim_level = config.get('animation_level', 'comfort')
+                is_local = (config.get('translation_mode', 'online') == 'local')
+                fade_ms = (
+                    0 if anim_level == 'performance'
+                    else (60 if is_local else (90 if anim_level == 'balanced' else 130))
+                )
+                if fade_ms <= 0:
+                    label._set_fade_opacity(1.0)
+                    label.show()
+                    label._fade_anim = None
+                else:
+                    label._set_fade_opacity(0.0)
+                    label.show()
+                    anim = QPropertyAnimation(label, b'fadeOpacity', label)
+                    anim.setDuration(fade_ms)
+                    anim.setStartValue(0.0)
+                    anim.setEndValue(1.0)
+                    anim.setEasingCurve(QEasingCurve.OutQuart)
+                    label._fade_anim = anim
+                    anim.start()
 
         if not self._visible and not self._user_hidden:
             make_click_through(self, exclude_from_capture=True)
             self.show()
             make_click_through(self, exclude_from_capture=True)
             self._visible = True
+
+    def add_results_batch(self, items):
+        """批量添加译文并合并窗口重绘，减少高密度瞬时命中时的重复合成"""
+        if not items:
+            return
+        was_enabled = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
+        try:
+            for item in items:
+                if not item or len(item) < 2:
+                    continue
+                box = item[0]
+                translated = item[1]
+                style_info = item[2] if len(item) >= 3 else None
+                self.add_result(box, translated, style_info)
+        finally:
+            self.setUpdatesEnabled(was_enabled)
 
     def hide_overlay(self):
         self.clear_labels()

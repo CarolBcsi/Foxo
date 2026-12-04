@@ -92,18 +92,18 @@ class RegionSelector(QWidget):
             painter.fillRect(x1, y1, w, h, QColor(0, 0, 0, 0))
             painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
 
-            # 柔和狐橙外光晕边线 + 主框线
+            # 柔和系统橙外光晕边线 + 主框线
             painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor(220, 123, 69, 64), 6))
+            painter.setPen(QPen(QColor(255, 149, 0, 64), 6))
             painter.drawRect(QRectF(x1 - 1, y1 - 1, w + 2, h + 2))
 
-            pen = QPen(QColor('#DC7B45'), 2)
+            pen = QPen(QColor('#FF9500'), 2)
             painter.setPen(pen)
             painter.drawRect(x1, y1, w, h)
 
-            # 四角柔亮狐橙加粗定位角标
+            # 四角柔亮系统橙加粗定位角标
             corner_len = min(10, max(4, min(w, h) // 3))
-            cpen = QPen(QColor('#E8925E'), 3, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
+            cpen = QPen(QColor('#FFA933'), 3, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin)
             painter.setPen(cpen)
             for cx1, cy1, cx2, cy2 in (
                 (x1, y1, x1 + corner_len, y1), (x1, y1, x1, y1 + corner_len),
@@ -124,7 +124,7 @@ class RegionSelector(QWidget):
                 bx = x1
                 by = y1 - bh - 6 if y1 >= bh + 8 else y1 + 6
                 pill_rect = QRectF(bx, by, bw, bh)
-                painter.setPen(QPen(QColor(220, 123, 69, 180), 1))
+                painter.setPen(QPen(QColor(255, 149, 0, 180), 1))
                 painter.setBrush(QBrush(QColor(15, 23, 42, 210)))
                 painter.drawRoundedRect(pill_rect, 6, 6)
                 painter.setPen(QPen(QColor('#FFFFFF')))

@@ -35,6 +35,8 @@ from foxo.ui.motion import (
     animate_window_hide,
     animate_popup_fade_in,
     animate_widget_fade_in,
+    animate_stack_page_transition,
+    _PageTransitionOverlay,
 )
 from foxo.ui.widgets import (
     AnimatedSettingCard,
@@ -54,6 +56,7 @@ from foxo.ui.widgets import (
     FoxoRoundedWindowFrame,
     RoundedTableFrame,
     FoxoMessageDialog,
+    RinoTopTabBar,
 )
 
 
@@ -254,15 +257,16 @@ class TestSmoothScrollAndIndicators(unittest.TestCase):
         try:
             self.assertIsInstance(dlg._container, FoxoRoundedWindowFrame)
             self.assertTrue(bool(dlg.windowFlags() & Qt.FramelessWindowHint))
-            self.assertIsInstance(dlg._tab_seg, AnimatedSegmentedControl)
+            self.assertIsInstance(dlg._tab_bar, RinoTopTabBar)
+            self.assertIs(dlg._tab_seg, dlg._tab_bar)
             self.assertIsInstance(dlg.tabs, QStackedWidget)
-            self.assertEqual(dlg._tab_seg.current_key(), 'terms')
+            self.assertEqual(dlg._tab_bar.current_key(), 'terms')
 
             dlg.tabs.setCurrentIndex(1)
             self.app.processEvents()
-            self.assertEqual(dlg._tab_seg.current_key(), 'entries')
+            self.assertEqual(dlg._tab_bar.current_key(), 'entries')
 
-            dlg._tab_seg.changed.emit('refs')
+            dlg._tab_bar.changed.emit('refs')
             self.app.processEvents()
             self.assertEqual(dlg.tabs.currentIndex(), 2)
         finally:
@@ -573,6 +577,47 @@ class TestWidgetsAndCascadeSafety(unittest.TestCase):
             ctrl.cancel()
             win.close()
 
+    def test_animate_stack_page_transition_headless_and_cleanup(self):
+        stack = QStackedWidget()
+        stack.setAttribute(Qt.WA_DontShowOnScreen, True)
+        stack.resize(320, 200)
+        p0 = QLabel('Page 0')
+        p1 = QLabel('Page 1')
+        stack.addWidget(p0)
+        stack.addWidget(p1)
+        stack.show()
+        self.app.processEvents()
+        try:
+            # 无头态下应瞬时切换且不挂载覆盖层
+            ov = animate_stack_page_transition(stack, 1, direction=1, slide_px=24)
+            self.assertIsNone(ov)
+            self.assertEqual(stack.currentIndex(), 1)
+
+            # 同索引或越界索引安全返回
+            self.assertIsNone(animate_stack_page_transition(stack, 1))
+            self.assertIsNone(animate_stack_page_transition(stack, 99))
+
+            # 支持按 QWidget 引用切换
+            ov2 = animate_stack_page_transition(stack, p0, direction=-1, slide_px=24)
+            self.assertIsNone(ov2)
+            self.assertEqual(stack.currentIndex(), 0)
+
+            # 覆盖层组件绘制与防叠压清理逻辑可正常运作
+            ov_w = _PageTransitionOverlay(
+                stack,
+                old_pix=p0.grab(),
+                new_pix=p1.grab(),
+                direction=1,
+                slide_px=24.0,
+            )
+            ov_w.start(120)
+            self.app.processEvents()
+            self.assertFalse(ov_w.grab().isNull())
+            ov_w.stop_and_cleanup()
+            self.app.processEvents()
+        finally:
+            stack.close()
+
 
 class TestMotionI18nAndCompliance(unittest.TestCase):
     def test_motion_i18n_keys_and_no_forbidden_fonts_or_emoji(self):
@@ -608,6 +653,105 @@ class TestMotionI18nAndCompliance(unittest.TestCase):
             self.assertNotIn('font-family: __UI_FONT__', src, f'Found QSS font override in {path}')
             for ch in src:
                 self.assertLess(ord(ch), 0x1F300, f'Unexpected emoji character in {path}: {ch!r}')
+
+
+class TestRinoLayoutRefactor(unittest.TestCase):
+    def test_rino_top_tabs_section_divider_and_setting_card_defaults(self):
+        from PySide6.QtWidgets import QApplication, QLabel
+        from foxo.ui.widgets import AnimatedSettingCard, RinoTopTabBar, SectionDivider
+
+        app = QApplication.instance() or QApplication([])
+
+        tabs = RinoTopTabBar([('home', '主页'), ('settings', '设置')], current_key='home')
+        switched = []
+        tabs.changed.connect(switched.append)
+        self.assertEqual(tabs.current_key(), 'home')
+        tabs.tab_button('settings').click()
+        app.processEvents()
+        self.assertEqual(tabs.current_key(), 'settings')
+        self.assertEqual(switched, ['settings'])
+
+        sec = SectionDivider('基础优化', parent=None)
+        self.assertEqual(sec.text(), '基础优化')
+        sec.setText('高级选项')
+        self.assertEqual(sec.text(), '高级选项')
+        extra = QLabel('tag')
+        sec.add_right_widget(extra)
+        self.assertIs(extra.parentWidget(), sec)
+
+        card = AnimatedSettingCard()
+        self.assertFalse(card._show_indicator)
+
+    def test_settings_window_unified_top_nav_and_context_bar(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.settings_window import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        with patch('foxo.ui.settings_window.GlobalHotkeyManager') as mock_hk:
+            mock_hk.return_value.register_defaults.return_value = {}
+            win = SettingsWindow()
+            win.setAttribute(Qt.WA_DontShowOnScreen, True)
+            win.show()
+            app.processEvents()
+            try:
+                self.assertEqual(win._main_size, (900, 636))
+                self.assertEqual(win._settings_size, (900, 636))
+                self.assertEqual(win._top_tabs.current_key(), 'home')
+                self.assertIs(win._page_stack.currentWidget(), win._home_page)
+                self.assertFalse(win.settings_panel.isVisible())
+
+                # 顶部导航切到设置页再切回主页
+                win._top_tabs.tab_button('settings').click()
+                app.processEvents()
+                self.assertEqual(win._top_tabs.current_key(), 'settings')
+                self.assertIs(win._page_stack.currentWidget(), win.settings_panel)
+                self.assertTrue(win.settings_panel.isVisible())
+
+                win._top_tabs.tab_button('home').click()
+                app.processEvents()
+                self.assertEqual(win._top_tabs.current_key(), 'home')
+                self.assertIs(win._page_stack.currentWidget(), win._home_page)
+                self.assertFalse(win.settings_panel.isVisible())
+
+                # 三种模式下上下文栏均非空展示
+                win._on_mode_selected('fullscreen', animate=False)
+                app.processEvents()
+                self.assertFalse(win._fs_mode_hint.isHidden())
+                self.assertTrue(win._win_target_lbl.isHidden())
+                self.assertTrue(win.sentence_cb.isHidden())
+
+                win.target_hwnd = 12345
+                win._on_mode_selected('window', animate=False)
+                app.processEvents()
+                self.assertTrue(win._fs_mode_hint.isHidden())
+                self.assertFalse(win._win_target_lbl.isHidden())
+                self.assertFalse(win.btn_reselect_window.isHidden())
+
+                win.region = (10, 10, 200, 100)
+                win._on_mode_selected('region', animate=False)
+                app.processEvents()
+                self.assertFalse(win.sentence_cb.isHidden())
+                self.assertFalse(win.btn_reselect_region.isHidden())
+            finally:
+                win.close()
+                app.processEvents()
+
+    def test_attach_smooth_scroll_replaces_both_vertical_and_horizontal_scrollbars(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QListWidget
+        from foxo.ui.motion import AnimatedScrollBar, attach_smooth_scroll
+
+        app = QApplication.instance() or QApplication([])
+        lw = QListWidget()
+        attach_smooth_scroll(lw)
+        self.assertIsInstance(lw.verticalScrollBar(), AnimatedScrollBar)
+        self.assertEqual(lw.verticalScrollBar().orientation(), Qt.Vertical)
+        self.assertIsInstance(lw.horizontalScrollBar(), AnimatedScrollBar)
+        self.assertEqual(lw.horizontalScrollBar().orientation(), Qt.Horizontal)
+        lw.close()
+        app.processEvents()
 
 
 if __name__ == '__main__':

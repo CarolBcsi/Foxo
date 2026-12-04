@@ -71,11 +71,11 @@ GITHUB_MIRRORS = (
 )
 
 CURRENT_RELEASE_NOTES = (
-    'Foxo v0.1.0\n'
-    '- Windows 零注入外部透明覆盖层（WS_EX_TRANSPARENT | WS_EX_NOACTIVATE + WDA_EXCLUDEFROMCAPTURE 防自捕获）。\n'
-    '- 支持 DXGI 增量脏矩形截图，并支持 DirectML GPU（日文 PP-OCRv4）/ WinRT 原生 OCR / CPU RapidOCR 智能路由。\n'
-    '- 支持 AI 高并发极速模式（快车道分片 + SSE 流式上屏 + Prompt Cache）、三级游戏词库包与原位底色采样融合。\n'
-    '- 全局热键：F6 开关翻译、F7 显隐覆盖层、F8 强制刷新当前画面。'
+    'Foxo v0.2.0\n'
+    '- 全新 Apple 极简扁平暖瓷单窗界面（900x636 顶部选项卡 + 扁平 FO/XO 图标 + 60fps 流体动效）。\n'
+    '- DirectML GPU FP16 6 桶定形推理 + rapidfuzz SIMD 加速 + 2048 条 L1/WAL 缓存，大幅降低切屏延迟。\n'
+    '- 新增「网络翻译 / 本地离线」一键切换，内置《蓝色星原：旅谣》v1.6.2 词库（528 核心术语 + 1,777 直替词条）。\n'
+    '- 支持 F6–F9 自定义全局热键（F9 单页按键翻译），以及 deepseek-flash 自动关闭思考与空正文自恢复。'
 )
 
 # ============================================================
@@ -100,14 +100,23 @@ AI_PRESETS = [
 # 默认配置（已针对《蓝色星原：旅谣》3D 动态场景与高密日文 UI 调优）
 # ============================================================
 
+DEFAULT_HOTKEYS = {
+    'toggle_translate': 'F6',
+    'toggle_overlay': 'F7',
+    'force_refresh': 'F8',
+    'manual_translate': 'F9',
+}
+
 DEFAULT_CONFIG = {
     # 界面语言与首次启动标记（默认直接进入主界面，不再弹繁琐引导）
     'language': 'zh',
     'first_run_completed': True,
     'settings_mode': 'simple',  # 设置页显示模式: 'simple'（简约） | 'pro'（专业）
 
-    # 翻译源
+    # 翻译源与翻译模式
     'translation_source': 'ai',
+    'translation_mode': 'online',       # 翻译模式: 'online'（网络翻译） | 'local'（本地翻译：仅词库与本地缓存）
+    'hotkeys': dict(DEFAULT_HOTKEYS),   # 自定义全局快捷键映射
     'baidu': {'appid': '', 'secret': ''},
     'youdao': {'appid': '', 'secret': ''},
     'deepl': {'api_key': ''},
@@ -120,8 +129,8 @@ DEFAULT_CONFIG = {
     'ai_disable_thinking': True,    # 翻译直出模式（关闭深度思考，大幅降低延迟）
     'ai_use_glossary': True,        # 将游戏术语词典注入 AI 固定前缀（吃满 Prompt Cache）
     'ai_turbo_concurrency': True,   # AI 高并发极速模式（细粒度并发分片 + 长句快车道）
-    'ai_max_concurrency': 16,       # AI 高并发最大在途请求数（2~32）
-    'ai_turbo_chunk_size': 2,       # 极速模式短词每批条数（1~6）
+    'ai_max_concurrency': 8,        # AI 高并发最大在途请求数（2~32）
+    'ai_turbo_chunk_size': 6,       # 极速模式短词每批条数（1~12）
     'active_game_pack': 'azur_promilia',  # 当前激活的游戏专属词库包（'none' 表示不启用）
     'pack_fuzzy_threshold': 86,     # 技能/装备描述容错模糊匹配阈值（86 = 0.86）
     'src_lang': 'ja',
@@ -138,6 +147,7 @@ DEFAULT_CONFIG = {
     'capture_engine': 'dxgi',           # 截图引擎: 'dxgi' | 'mss'
     'ocr_engine': 'auto',               # OCR 引擎: 'auto' | 'winrt' | 'rapidocr'
     'use_directml': True,               # 启用 DirectML 显卡加速 RapidOCR（需 onnxruntime-directml）
+    'ocr_directml_fp16': True,          # DirectML 优先加载 FP16 半精度 ONNX OCR 模型（不存在时回退 FP32）
     'ocr_rapid_jp_model': True,         # RapidOCR 优先使用日文 PP-OCRv4 轻量识别模型
     'winrt_scale': 1.0,                 # WinRT 输入图像缩放倍率
     'ai_batch_max_items': 12,           # 非极速模式 AI 并发分片每批最大条数
@@ -222,16 +232,26 @@ def load_config():
                 merged['dest_lang'] = 'zh-CN'
                 if merged.get('settings_mode') not in ('simple', 'pro'):
                     merged['settings_mode'] = 'simple'
+                if merged.get('translation_mode') not in ('online', 'local'):
+                    merged['translation_mode'] = 'online'
+                merged.pop('trigger_mode', None)
+                raw_hk = merged.get('hotkeys')
+                clean_hk = dict(DEFAULT_HOTKEYS)
+                if isinstance(raw_hk, dict):
+                    for hk_k, hk_def in DEFAULT_HOTKEYS.items():
+                        val = raw_hk.get(hk_k, hk_def)
+                        clean_hk[hk_k] = val.strip() if isinstance(val, str) else hk_def
+                merged['hotkeys'] = clean_hk
                 if merged.get('animation_level') not in ('performance', 'balanced', 'comfort'):
                     merged['animation_level'] = 'comfort'
                 try:
-                    merged['ai_max_concurrency'] = max(2, min(32, int(merged.get('ai_max_concurrency', 16))))
+                    merged['ai_max_concurrency'] = max(2, min(32, int(merged.get('ai_max_concurrency', 8))))
                 except (TypeError, ValueError):
-                    merged['ai_max_concurrency'] = 16
+                    merged['ai_max_concurrency'] = 8
                 try:
-                    merged['ai_turbo_chunk_size'] = max(1, min(6, int(merged.get('ai_turbo_chunk_size', 2))))
+                    merged['ai_turbo_chunk_size'] = max(1, min(12, int(merged.get('ai_turbo_chunk_size', 6))))
                 except (TypeError, ValueError):
-                    merged['ai_turbo_chunk_size'] = 2
+                    merged['ai_turbo_chunk_size'] = 6
                 return merged
         except Exception:
             pass

@@ -26,10 +26,10 @@ from foxo.ui.widgets import (
     NoWheelComboBox,
     AnimatedPrimaryButton,
     AnimatedSecondaryButton,
-    AnimatedSegmentedControl,
     AnimatedSettingCard,
     FoxoRoundedWindowFrame,
     RoundedTableFrame,
+    RinoTopTabBar,
     FOXO_INPUT_QSS,
     FOXO_TABLE_QSS,
     is_window_drag_target,
@@ -41,6 +41,7 @@ from foxo.ui.motion import (
     attach_smooth_scroll,
     animate_window_open,
     animate_widget_fade_in,
+    animate_stack_page_transition,
     CascadeEntranceController,
 )
 
@@ -140,20 +141,28 @@ class GameDictDialog(QWidget):
             return
         super().keyPressEvent(event)
 
+    def _cascade_tab_cards(self, idx: int):
+        w = self.tabs.widget(idx)
+        if w is None:
+            return
+        targets = [c for c in w.findChildren(AnimatedSettingCard) if c.isVisibleTo(w)]
+        if targets:
+            self._cascade.animate_targets(targets, start_opacity=0.35)
+
     def _on_tab_changed(self, idx: int):
         if 0 <= idx < len(self._tab_keys):
-            self._tab_seg.set_current(self._tab_keys[idx], animate=True)
+            self._tab_bar.set_current(self._tab_keys[idx], animate=True)
+        if getattr(self, '_syncing_tab_switch', False):
+            return
         w = self.tabs.widget(idx)
         if w is not None:
             animate_widget_fade_in(w, 160)
-            targets = [c for c in w.findChildren(AnimatedSettingCard) if c.isVisibleTo(w)]
-            if targets:
-                self._cascade.animate_targets(targets, start_opacity=0.35)
+            self._cascade_tab_cards(idx)
 
     def _init_ui(self):
         self.setStyleSheet(
-            'QWidget { background: transparent; color: #0F172A; }\n'
-            'QLabel { background: transparent; color: #0F172A; }\n'
+            'QWidget { background: transparent; color: #1D1D1F; }\n'
+            'QLabel { background: transparent; color: #1D1D1F; }\n'
             + FOXO_INPUT_QSS
             + '\n'
             + FOXO_TABLE_QSS
@@ -182,20 +191,20 @@ class GameDictDialog(QWidget):
 
         sep = QFrame()
         sep.setFixedHeight(1)
-        sep.setStyleSheet('background: #EAE6E1;')
+        sep.setStyleSheet('background: #EADAD3;')
         layout.addWidget(sep)
 
         # 顶部目标词库选择行
         top_row = QHBoxLayout()
         top_row.setSpacing(10)
         lbl_target = QLabel(tr('编辑目标：'))
-        lbl_target.setStyleSheet('color: #0F172A; font-weight: bold;')
+        lbl_target.setStyleSheet('color: #1D1D1F; font-weight: bold;')
         self.target_combo = NoWheelComboBox()
         self.target_combo.setMinimumWidth(300)
         style_combobox_popup(self.target_combo)
         self.target_combo.currentIndexChanged.connect(self._on_target_changed)
 
-        btn_import = AnimatedSecondaryButton(tr('导入词库 (CSV/TSV/JSON)'), variant='accent_soft', radius=9)
+        btn_import = AnimatedSecondaryButton(tr('导入词库 (CSV/TSV/JSON)'), variant='accent_ghost', radius=9)
         btn_import.setFixedHeight(34)
         btn_import.clicked.connect(self._import_csv)
 
@@ -204,39 +213,55 @@ class GameDictDialog(QWidget):
         top_row.addWidget(btn_import)
         layout.addLayout(top_row)
 
-        # 滑动胶囊分段切换 + 内容堆叠（保留 self.tabs 命名与标准索引接口）
-        self._tab_seg = AnimatedSegmentedControl(
+        # 统一 RinoTopTabBar 顶部标签 + 1px 底部分割线 + 滑动页堆叠
+        self._tab_bar = RinoTopTabBar(
             [
                 ('terms', tr('专有名词术语')),
                 ('entries', tr('技能 / 装备描述直替')),
                 ('refs', tr('中文参考库（配对直替）')),
             ],
             current_key='terms',
-            height=40,
+            height=38,
             font_size=10.0,
-            radius=11.0,
         )
-        layout.addWidget(self._tab_seg)
+        self._tab_seg = self._tab_bar
+        layout.addWidget(self._tab_bar)
+
+        tab_sep = QFrame()
+        tab_sep.setFixedHeight(1)
+        tab_sep.setStyleSheet('background: #EADAD3;')
+        layout.addWidget(tab_sep)
 
         self.tabs = QStackedWidget()
         self.tabs.addWidget(self._build_terms_tab())
         self.tabs.addWidget(self._build_entries_tab())
         self.tabs.addWidget(self._build_references_tab())
 
-        def _on_seg_changed(key):
+        def _on_tab_bar_changed(key):
             if key in self._tab_keys:
                 idx = self._tab_keys.index(key)
-                if self.tabs.currentIndex() != idx:
-                    self.tabs.setCurrentIndex(idx)
+                old_idx = self.tabs.currentIndex()
+                if old_idx != idx:
+                    self._syncing_tab_switch = True
+                    try:
+                        animate_stack_page_transition(
+                            self.tabs,
+                            idx,
+                            direction=(1 if idx > old_idx else -1),
+                            slide_px=24,
+                        )
+                    finally:
+                        self._syncing_tab_switch = False
+                    self._cascade_tab_cards(idx)
 
-        self._tab_seg.changed.connect(_on_seg_changed)
+        self._tab_bar.changed.connect(_on_tab_bar_changed)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self.tabs, 1)
 
         # 底部状态与关闭按钮
         bottom = QHBoxLayout()
         self.stats_lbl = QLabel('')
-        self.stats_lbl.setStyleSheet('color: #78716C; font-size: 9.5pt;')
+        self.stats_lbl.setStyleSheet('color: #57534E; font-size: 9.5pt;')
         btn_close = AnimatedSecondaryButton(tr('关闭'), variant='outline', radius=9)
         btn_close.setFixedHeight(34)
         btn_close.clicked.connect(self.close)
@@ -253,7 +278,7 @@ class GameDictDialog(QWidget):
         lay.setSpacing(8)
 
         hint = QLabel(tr('专有名词（角色名、奇波名、技能类别、UI 按钮）：精确命中时 0ms 直出，同时自动注入 AI 提示词前缀。'))
-        hint.setStyleSheet('color: #78716C; font-size: 9.5pt;')
+        hint.setStyleSheet('color: #57534E; font-size: 9.5pt;')
         hint.setWordWrap(True)
         lay.addWidget(hint)
 
@@ -266,14 +291,14 @@ class GameDictDialog(QWidget):
         self.terms_search.textChanged.connect(self._refresh_terms_table)
 
         self.terms_count_lbl = QLabel('')
-        self.terms_count_lbl.setStyleSheet('color: #78716C; font-size: 9.5pt;')
+        self.terms_count_lbl.setStyleSheet('color: #57534E; font-size: 9.5pt;')
 
         self.btn_edit_term = AnimatedSecondaryButton(tr('编辑选中'), variant='outline', radius=8)
-        self.btn_edit_term.setFixedHeight(30)
+        self.btn_edit_term.setFixedHeight(32)
         self.btn_edit_term.clicked.connect(self._edit_selected_term)
 
         self.btn_del_term = AnimatedSecondaryButton(tr('删除选中'), variant='outline', radius=8)
-        self.btn_del_term.setFixedHeight(30)
+        self.btn_del_term.setFixedHeight(32)
         self.btn_del_term.clicked.connect(self._delete_selected_term)
 
         bar.addWidget(self.terms_search, 1)
@@ -306,7 +331,7 @@ class GameDictDialog(QWidget):
         card_lay.setSpacing(8)
 
         self.term_form_title = QLabel(tr('添加新术语'))
-        self.term_form_title.setStyleSheet('color: #0F172A; font-weight: bold; font-size: 10pt;')
+        self.term_form_title.setStyleSheet('color: #1D1D1F; font-weight: bold; font-size: 10pt;')
         card_lay.addWidget(self.term_form_title)
 
         form = QFormLayout()
@@ -327,7 +352,7 @@ class GameDictDialog(QWidget):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
         self.btn_save_term = AnimatedPrimaryButton(tr('添加术语'), variant='primary', radius=9)
-        self.btn_save_term.setFixedHeight(34)
+        self.btn_save_term.setFixedHeight(38)
         self.btn_save_term.clicked.connect(self._add_term)
 
         self.btn_cancel_term = AnimatedSecondaryButton(tr('取消编辑'), variant='outline', radius=9)
@@ -352,7 +377,7 @@ class GameDictDialog(QWidget):
             '长文本直替（技能描述、装备/灵子特效、道具说明）：直接粘贴日文原文与 Wiki 中文即可。'
             '系统会自动提取数值模板（如 120% → {0}%），技能升级后仍可 0ms 精准替换并保留实时数值！'
         ))
-        hint.setStyleSheet('color: #78716C; font-size: 9.5pt;')
+        hint.setStyleSheet('color: #57534E; font-size: 9.5pt;')
         hint.setWordWrap(True)
         lay.addWidget(hint)
 
@@ -370,14 +395,14 @@ class GameDictDialog(QWidget):
         self.entries_search.textChanged.connect(self._refresh_entries_table)
 
         self.entries_count_lbl = QLabel('')
-        self.entries_count_lbl.setStyleSheet('color: #78716C; font-size: 9.5pt;')
+        self.entries_count_lbl.setStyleSheet('color: #57534E; font-size: 9.5pt;')
 
         self.btn_edit_entry = AnimatedSecondaryButton(tr('编辑选中'), variant='outline', radius=8)
-        self.btn_edit_entry.setFixedHeight(30)
+        self.btn_edit_entry.setFixedHeight(32)
         self.btn_edit_entry.clicked.connect(self._edit_selected_entry)
 
         self.btn_del_entry = AnimatedSecondaryButton(tr('删除选中'), variant='outline', radius=8)
-        self.btn_del_entry.setFixedHeight(30)
+        self.btn_del_entry.setFixedHeight(32)
         self.btn_del_entry.clicked.connect(self._delete_selected_entry)
 
         bar.addWidget(self.entry_cat_filter)
@@ -419,7 +444,7 @@ class GameDictDialog(QWidget):
         card_lay.setSpacing(8)
 
         self.entry_form_title = QLabel(tr('添加技能 / 装备直替词条（需选中具体游戏词库包）'))
-        self.entry_form_title.setStyleSheet('color: #0F172A; font-weight: bold; font-size: 10pt;')
+        self.entry_form_title.setStyleSheet('color: #1D1D1F; font-weight: bold; font-size: 10pt;')
         card_lay.addWidget(self.entry_form_title)
 
         form = QFormLayout()
@@ -453,7 +478,7 @@ class GameDictDialog(QWidget):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
         self.btn_save_entry = AnimatedPrimaryButton(tr('保存直替词条'), variant='primary', radius=9)
-        self.btn_save_entry.setFixedHeight(34)
+        self.btn_save_entry.setFixedHeight(38)
         self.btn_save_entry.clicked.connect(self._add_entry)
 
         self.btn_cancel_entry = AnimatedSecondaryButton(tr('取消编辑'), variant='outline', radius=9)
@@ -475,7 +500,7 @@ class GameDictDialog(QWidget):
         lay.setSpacing(8)
 
         hint = QLabel(tr('收录官方 Wiki 中文资料，可按名称或效果快速查找，并一键带入「术语」或「描述直替」表单与日文原文配对。'))
-        hint.setStyleSheet('color: #78716C; font-size: 9.5pt;')
+        hint.setStyleSheet('color: #57534E; font-size: 9.5pt;')
         hint.setWordWrap(True)
         lay.addWidget(hint)
 
@@ -492,10 +517,10 @@ class GameDictDialog(QWidget):
         self.ref_search.textChanged.connect(self._on_ref_filter_changed)
 
         self.ref_count_lbl = QLabel('')
-        self.ref_count_lbl.setStyleSheet('color: #78716C; font-size: 9.5pt;')
+        self.ref_count_lbl.setStyleSheet('color: #57534E; font-size: 9.5pt;')
 
         self.btn_ref_show_all = AnimatedSecondaryButton(tr('显示全部'), variant='outline', radius=8)
-        self.btn_ref_show_all.setFixedHeight(30)
+        self.btn_ref_show_all.setFixedHeight(32)
         self.btn_ref_show_all.setVisible(False)
         self.btn_ref_show_all.clicked.connect(self._on_ref_show_all)
 
@@ -547,7 +572,7 @@ class GameDictDialog(QWidget):
         self.btn_pair_term.clicked.connect(self._pair_ref_as_term)
 
         self.btn_pair_desc = AnimatedPrimaryButton(tr('配对为描述直替'), variant='primary', radius=9)
-        self.btn_pair_desc.setFixedHeight(34)
+        self.btn_pair_desc.setFixedHeight(38)
         self.btn_pair_desc.clicked.connect(lambda: self._pair_ref_as_entry(use_extra=False))
 
         self.btn_pair_extra = AnimatedSecondaryButton(tr('配对套装/特殊描述'), variant='accent_soft', radius=9)
@@ -840,8 +865,8 @@ class GameDictDialog(QWidget):
         self.entries_table.blockSignals(True)
         try:
             self.entries_table.setRowCount(len(rows_data))
-            enabled_fg = QBrush(QColor('#0F172A'))
-            disabled_fg = QBrush(QColor('#A8A29E'))
+            enabled_fg = QBrush(QColor('#1D1D1F'))
+            disabled_fg = QBrush(QColor('#A69D96'))
             for row, (orig_idx, e) in enumerate(rows_data):
                 enabled = is_entry_enabled(e)
                 cat = (e.get('category') or 'skill').strip()
@@ -899,7 +924,7 @@ class GameDictDialog(QWidget):
         enabled = (item.checkState() == Qt.Checked)
         if pack.set_entry_enabled(int(orig_idx), enabled):
             pack.save()
-            fg = QBrush(QColor('#0F172A' if enabled else '#A8A29E'))
+            fg = QBrush(QColor('#1D1D1F' if enabled else '#A69D96'))
             self.entries_table.blockSignals(True)
             try:
                 for col in range(1, 5):

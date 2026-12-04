@@ -153,8 +153,7 @@ def multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=640, recog_scale=2.
                     scales = [2.0]
 
                 best_text = text
-                best_conf = conf
-                best_scale = 1.0
+                best_conf = _to_float(conf)
 
                 for scale in scales:
                     rs_h = int(crop_h * scale)
@@ -165,18 +164,15 @@ def multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=640, recog_scale=2.
                                          interpolation=cv2.INTER_CUBIC)
                     if not resized.flags['C_CONTIGUOUS']:
                         resized = np.ascontiguousarray(resized)
-                    re_result, _ = ocr_model(resized, use_cls=False, **ocr_kwargs)
+                    re_result, _ = ocr_model(
+                        resized, use_det=False, use_cls=False, use_rec=True, **ocr_kwargs
+                    )
                     if re_result:
                         for r_item in re_result:
-                            if not r_item or len(r_item) < 2:
-                                continue
-                            r_text = r_item[1]
-                            r_conf = _to_float(r_item[2]) if len(r_item) >= 3 else 0
-                            # 只有更好的置信度才替换
-                            if r_text and r_text.strip() and r_conf > best_conf:
+                            r_text, r_conf = _extract_rec_item(r_item)
+                            if r_text and r_text.strip() and (not best_text.strip() or r_conf > best_conf):
                                 best_text = r_text
                                 best_conf = r_conf
-                                best_scale = scale
 
                 text = best_text
                 conf = best_conf
@@ -202,17 +198,32 @@ def multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=640, recog_scale=2.
                                      interpolation=cv2.INTER_CUBIC)
                 if not resized.flags['C_CONTIGUOUS']:
                     resized = np.ascontiguousarray(resized)
-                re_result, _ = ocr_model(resized, use_cls=False, **ocr_kwargs)
+                re_result, _ = ocr_model(
+                    resized, use_det=False, use_cls=False, use_rec=True, **ocr_kwargs
+                )
                 if re_result:
-                    best = max(re_result, key=lambda x: _to_float(x[2]) if len(x) >= 3 else 0)
-                    if best and len(best) >= 2 and best[1].strip():
-                        text = best[1]
-                        conf = best[2] if len(best) >= 3 else conf
+                    best_r_text, best_r_conf = '', -1.0
+                    for r_item in re_result:
+                        r_text, r_conf = _extract_rec_item(r_item)
+                        if r_text and r_text.strip() and r_conf > best_r_conf:
+                            best_r_text, best_r_conf = r_text, r_conf
+                    if best_r_text.strip() and (not text.strip() or best_r_conf > _to_float(conf)):
+                        text = best_r_text
+                        conf = best_r_conf
                     recheck_count += 1
 
         final_results.append((box, text, conf))
 
     return final_results
+
+
+def _extract_rec_item(r_item):
+    """兼容 RapidOCR rec-only 返回 ([text, conf]) 与完整返回 ([box, text, conf])"""
+    if not r_item or len(r_item) < 2:
+        return '', 0.0
+    if len(r_item) == 2 and isinstance(r_item[0], str):
+        return r_item[0], _to_float(r_item[1])
+    return str(r_item[1] or ''), _to_float(r_item[2]) if len(r_item) >= 3 else 0.0
 
 
 def _to_float(v, default=0.0):

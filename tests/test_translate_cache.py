@@ -132,6 +132,76 @@ class TranslateCacheTests(_IsolatedCacheMixin, unittest.TestCase):
 
         self.assertEqual(errors, [])
 
+    def test_lru_eviction_and_tier_isolation(self):
+        import time as _t
+
+        orig_max = tc._MAX_ENTRIES
+        try:
+            tc._MAX_ENTRIES = 3
+            tc.put('a', '甲', 'ja', 'zh-CN', tier='ai')
+            _t.sleep(0.01)
+            tc.put('b', '乙', 'ja', 'zh-CN', tier='ai')
+            _t.sleep(0.01)
+            tc.put('c', '丙', 'ja', 'zh-CN', tier='ai')
+            _t.sleep(0.01)
+            # 访问 'a' 刷新其 LRU 访问时间，使 'b' 成为最久未使用条目
+            self.assertEqual(tc.get('a', 'ja', 'zh-CN'), '甲')
+            _t.sleep(0.01)
+            tc.put('d', '丁', 'ja', 'zh-CN', tier='ai')
+
+            self.assertEqual(tc.get('a', 'ja', 'zh-CN'), '甲')
+            self.assertIsNone(tc.get('b', 'ja', 'zh-CN'))
+            self.assertEqual(tc.get('d', 'ja', 'zh-CN'), '丁')
+
+            # tier='mt' 在 prefer_tier='ai' 时应视为未命中，本地/默认模式仍可命中
+            tc.put('mt_src', '机翻旧值', 'ja', 'zh-CN', tier='mt')
+            self.assertEqual(tc.get_batch(['mt_src'], 'ja', 'zh-CN', 'ai'), ([None], [0]))
+            self.assertEqual(tc.get_batch(['mt_src'], 'ja', 'zh-CN'), (['机翻旧值'], []))
+            tc.put('mt_src', 'AI精翻', 'ja', 'zh-CN', tier='ai')
+            self.assertEqual(tc.get_batch(['mt_src'], 'ja', 'zh-CN', 'ai'), (['AI精翻'], []))
+        finally:
+            tc._MAX_ENTRIES = orig_max
+
+    def test_l1_hit_skips_sqlite_read_and_eviction_clears_l1(self):
+        import sqlite3 as _sqlite3
+        import time as _t
+
+        orig_max = tc._MAX_ENTRIES
+        try:
+            tc._MAX_ENTRIES = 3
+            tc.put('k1', 'v1', 'ja', 'zh-CN', tier='ai')
+            _t.sleep(0.01)
+            tc.put('k2', 'v2', 'ja', 'zh-CN', tier='ai')
+            _t.sleep(0.01)
+            tc.put('k3', 'v3', 'ja', 'zh-CN', tier='ai')
+
+            # L1 热命中时不得再触发 SQLite connect / execute，也不得回退磁盘写入
+            with patch.object(tc, '_get_conn', side_effect=AssertionError('L1 hit should skip SQLite')):
+                self.assertEqual(tc.get('k1', 'ja', 'zh-CN'), 'v1')
+                self.assertEqual(tc.get_batch(['k1', 'k2'], 'ja', 'zh-CN'), (['v1', 'v2'], []))
+
+            # L1 命中刷新了 _pending_touches，并在下一次写入前落盘；写入 k4 淘汰最旧的 k3，同时清理 L1
+            _t.sleep(0.02)
+            self.assertEqual(tc.get('k1', 'ja', 'zh-CN'), 'v1')
+            _t.sleep(0.02)
+            tc.put('k4', 'v4', 'ja', 'zh-CN', tier='ai')
+
+            # k3 应已从 SQLite 与 L1 中同步淘汰（k2 或 k3 被删后直接读不到），k1 保留
+            self.assertEqual(tc.get('k1', 'ja', 'zh-CN'), 'v1')
+            self.assertIsNone(tc.get('k3', 'ja', 'zh-CN'))
+            # 直接校验底层数据库已无 k3，且 L1 未返回陈旧数据
+            raw_conn = _sqlite3.connect(tc._CACHE_DB)
+            try:
+                cnt = raw_conn.execute(
+                    'SELECT COUNT(*) FROM cache WHERE text_hash=?',
+                    (tc._hash_text('k3'),),
+                ).fetchone()[0]
+                self.assertEqual(cnt, 0)
+            finally:
+                raw_conn.close()
+        finally:
+            tc._MAX_ENTRIES = orig_max
+
 
 class CacheSettingsUiAndI18nTests(_IsolatedCacheMixin, unittest.TestCase):
     def test_settings_panel_cache_ui_simple_and_pro_and_warning_dialog(self):

@@ -7,6 +7,8 @@ rapidocr-onnxruntime>=1.3.0
 Pillow>=9.0.0
 numpy>=1.20.0
 opencv-python>=4.8.0
+# 高速 C++ SIMD 字符串相似度匹配（词库模糊匹配与跨帧文字比对）
+rapidfuzz>=3.0.0
 
 # DXGI 高速截图与脏矩形增量 OCR（Windows 10 1903+，未安装时自动回退到 mss）
 dxcam>=0.0.5

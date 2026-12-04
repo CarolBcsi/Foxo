@@ -11,7 +11,7 @@ from foxo.config import PROJECT_ROOT
 
 
 def render_logo_pixmap(size=256):
-    """渲染 Foxo 透明底简约卡通线条狐狸耳朵图标"""
+    """渲染 Foxo 纯扁平单色圆角方框与 2x2 几何线条 FO/XO 字标图标"""
     target = max(1, int(size))
     render_size = max(target * 4, 512) if target <= 256 else target
     s = float(render_size)
@@ -26,49 +26,32 @@ def render_logo_pixmap(size=256):
     def pt(nx, ny):
         return QPointF(nx * s, ny * s)
 
-    # 暖狐橙线性渐变画笔，在暖瓷白界面与浅/深色任务栏下均保持清晰辨识度
-    stroke_grad = QLinearGradient(0.10 * s, 0.20 * s, 0.90 * s, 0.78 * s)
-    stroke_grad.setColorAt(0.00, QColor('#EE904E'))
-    stroke_grad.setColorAt(0.48, QColor('#DF773A'))
-    stroke_grad.setColorAt(1.00, QColor('#C65D28'))
-    stroke_brush = QBrush(stroke_grad)
+    # 构建外圆角方框与 2x2 全大写 FO / XO 几何矢量路径
+    logo_path = QPainterPath()
+    # 1. 外圆角方框（四角严格透明）
+    logo_path.addRoundedRect(QRectF(0.068 * s, 0.068 * s, 0.864 * s, 0.864 * s), 0.215 * s, 0.215 * s)
+    # 2. 左上 F（圆角左上转角）
+    logo_path.moveTo(pt(0.244, 0.436))
+    logo_path.lineTo(pt(0.244, 0.260))
+    logo_path.quadTo(pt(0.244, 0.224), pt(0.280, 0.224))
+    logo_path.lineTo(pt(0.424, 0.224))
+    logo_path.moveTo(pt(0.244, 0.332))
+    logo_path.lineTo(pt(0.394, 0.332))
+    # 3. 右上 O
+    logo_path.addRoundedRect(QRectF(0.568 * s, 0.224 * s, 0.200 * s, 0.212 * s), 0.100 * s, 0.100 * s)
+    # 4. 左下 X
+    logo_path.moveTo(pt(0.240, 0.568))
+    logo_path.lineTo(pt(0.424, 0.772))
+    logo_path.moveTo(pt(0.424, 0.568))
+    logo_path.lineTo(pt(0.240, 0.772))
+    # 5. 右下 O
+    logo_path.addRoundedRect(QRectF(0.568 * s, 0.564 * s, 0.200 * s, 0.212 * s), 0.100 * s, 0.100 * s)
 
-    # 1. 主连续狐耳轮廓线条（外展锐角狐耳 + 颊侧耳根轻翘 + 柔和额顶弧线）
-    outer_path = QPainterPath()
-    outer_path.moveTo(pt(0.158, 0.724))
-    # 左耳外侧：耳根轻收后顺势外展，流畅收束为利落尖狐耳
-    outer_path.cubicTo(pt(0.168, 0.692), pt(0.134, 0.618), pt(0.110, 0.498))
-    outer_path.cubicTo(pt(0.090, 0.386), pt(0.088, 0.272), pt(0.106, 0.212))
-    # 左耳内侧：利落斜切汇入柔和额顶弧线
-    outer_path.cubicTo(pt(0.212, 0.284), pt(0.312, 0.405), pt(0.380, 0.522))
-    # 柔和额顶连线
-    outer_path.cubicTo(pt(0.454, 0.488), pt(0.546, 0.488), pt(0.620, 0.522))
-    # 右耳内侧（精确水平镜像）
-    outer_path.cubicTo(pt(0.688, 0.405), pt(0.788, 0.284), pt(0.894, 0.212))
-    # 右耳外侧（精确水平镜像）
-    outer_path.cubicTo(pt(0.912, 0.272), pt(0.910, 0.386), pt(0.890, 0.498))
-    outer_path.cubicTo(pt(0.866, 0.618), pt(0.832, 0.692), pt(0.842, 0.724))
-
-    outer_pen = QPen(stroke_brush, s * 0.054, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    # 纯平单色等宽线条（Apple System Orange #FF9500，无渐变无高光）
+    flat_pen = QPen(QColor('#FF9500'), s * 0.056, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     painter.setBrush(Qt.NoBrush)
-    painter.setPen(outer_pen)
-    painter.drawPath(outer_path)
-
-    # 2. 低落位尖内耳轮廓：上方留足狐耳尖空间，小尺寸下仍清晰不糊
-    inner_left = QPainterPath()
-    inner_left.moveTo(pt(0.222, 0.616))
-    inner_left.cubicTo(pt(0.190, 0.528), pt(0.180, 0.446), pt(0.194, 0.394))
-    inner_left.cubicTo(pt(0.244, 0.434), pt(0.288, 0.492), pt(0.318, 0.558))
-
-    inner_right = QPainterPath()
-    inner_right.moveTo(pt(0.778, 0.616))
-    inner_right.cubicTo(pt(0.810, 0.528), pt(0.820, 0.446), pt(0.806, 0.394))
-    inner_right.cubicTo(pt(0.756, 0.434), pt(0.712, 0.492), pt(0.682, 0.558))
-
-    inner_pen = QPen(stroke_brush, s * 0.041, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-    painter.setPen(inner_pen)
-    painter.drawPath(inner_left)
-    painter.drawPath(inner_right)
+    painter.setPen(flat_pen)
+    painter.drawPath(logo_path)
 
     painter.end()
 
@@ -78,7 +61,7 @@ def render_logo_pixmap(size=256):
 
 
 def generate_logo(size=64):
-    """生成 Foxo 简约线条狐耳矢量图标（回退方案与默认矢量图标）"""
+    """生成 Foxo 纯扁平单色圆角方框线条 FO/XO 矢量图标（回退方案与默认矢量图标）"""
     icon = QIcon()
     sizes = [16, 24, 32, 48, 64, 128, 256]
     if size not in sizes:

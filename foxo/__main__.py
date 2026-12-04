@@ -26,6 +26,7 @@ def main():
     from foxo.ui.widgets import apply_light_theme
 
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
     app.setStyle('Fusion')
     apply_light_theme(app)
     app.setWindowIcon(load_logo_icon(256))

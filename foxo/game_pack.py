@@ -15,8 +15,23 @@ import os
 import re
 import json
 import csv
+import threading
 import unicodedata
+from collections import OrderedDict
 from difflib import SequenceMatcher
+
+try:
+    from rapidfuzz.distance import Indel as _rf_indel
+    _HAS_RAPIDFUZZ = True
+except ImportError:
+    _rf_indel = None
+    _HAS_RAPIDFUZZ = False
+
+
+def _sim_ratio(a: str, b: str, cutoff: float = 0.0) -> float:
+    if _HAS_RAPIDFUZZ and _rf_indel is not None:
+        return float(_rf_indel.normalized_similarity(a, b, score_cutoff=cutoff))
+    return SequenceMatcher(None, a, b).ratio()
 
 from foxo.config import DATA_DIR
 
@@ -29,13 +44,24 @@ _RE_NUM = re.compile(r'\d+(?:\.\d+)?')
 _RE_PLACEHOLDER = re.compile(r'\{(\d+)\}')
 # 归一化时去除的空白、常见易误识标点及游戏 UI 装饰符
 _RE_NOISE_PUNCT = re.compile(
-    r'[\s\u3000・•·,，.。、!！?？:：;；「」『』【】\[\]()（）~～\-ー―'
+    r'[\s\u3000・•·,，.。、!！?？:：;；「」『』【】\[\]\uFF3B\uFF3D()（）~～\-ー―'
     r'◆◇♦♢●○■□▲△▼▽★☆✦✧❖▶▷►▻▸◂◀◁]+'
 )
 # 假名判定（用于限制仅对包含假名的术语建立去浊音兜底映射）
 _RE_HAS_KANA = re.compile(r'[\u3040-\u309F\u30A0-\u30FF]')
 # 多行拆分时可直接原样透传的纯数字/等级/星级行
 _RE_PASSTHROUGH_LINE = re.compile(r'^[\d\s.,:%+\-/()（）\[\]Lv\.・•×xX★☆]+$')
+# 装备套装效果前缀（如 "• 2点セット：..." / "4セット効果：..."）
+_RE_SET_BONUS_PREFIX = re.compile(
+    r'^[・•·●○◆◇■□\-ー\s]*(\d+)\s*点?\s*セット(?:効果)?\s*[:：]\s*(.+)$',
+    re.DOTALL,
+)
+_RE_SET_BONUS_LINE = re.compile(
+    r'^\s*[・•·●○◆◇■□\-ー]?\s*\d+\s*点?\s*セット(?:効果)?\s*[:：]'
+)
+# 装备/属性后缀（如 "雲嘯風吟+10" / "風属性ダメージ増幅 +24.3%" / "EX強度 Lv.2"）
+_RE_ENHANCE_OR_STAT_SUFFIX = re.compile(r'^(.+?)\s*[+＋]\s*(\d+(?:\.\d+)?[%％]?)\s*$')
+_RE_LEVEL_SUFFIX = re.compile(r'^(.+?)\s+(Lv\.?\s*\d+)\s*$', re.IGNORECASE)
 
 
 def _strip_kana_diacritics(text):
@@ -55,10 +81,10 @@ def is_entry_enabled(entry):
 
 
 def normalize_for_match(text):
-    """归一化文本用于容错比对（去除空白与易抖动标点，统一小写）"""
+    """归一化文本用于容错比对（全半角 NFKC 归一化、去除空白与易抖动标点，统一小写）"""
     if not text:
         return ''
-    return _RE_NOISE_PUNCT.sub('', text.strip()).lower()
+    return _RE_NOISE_PUNCT.sub('', unicodedata.normalize('NFKC', text.strip())).lower()
 
 
 def _char_bigrams(text):
@@ -68,6 +94,11 @@ def _char_bigrams(text):
     return {text[i:i + 2] for i in range(len(text) - 1)}
 
 
+# 仅对全角数字/小数点/百分号转为半角，并修复 OCR 拆开的数值空格（不跨越换行或普通数字间距）
+_FULLWIDTH_NUM_TRANS = str.maketrans('０１２３４５６７８９％．', '0123456789%.')
+_RE_OCR_NUM_SPACE = re.compile(r'(?<=\d)[ \t]+(?=%|\.\d)')
+_RE_OCR_DOT_SPACE = re.compile(r'(?<=\d\.)[ \t]+(?=\d)')
+_RE_OCR_TEN_PCT_SPACE = re.compile(r'(?<=\d)[ \t](?=\d(?:[ \t]*%))')
 # 匹配已有占位符 {0} 或动态数值（一次扫描，绝不误改已有占位符内部的索引数字）
 _RE_PH_OR_NUM = re.compile(r'(\{\d+\})|(\d+(?:\.\d+)?)')
 
@@ -79,6 +110,11 @@ def extract_number_template(text):
     """
     if not text:
         return '', []
+    cleaned = text.translate(_FULLWIDTH_NUM_TRANS)
+    cleaned = _RE_OCR_DOT_SPACE.sub('', cleaned)
+    cleaned = _RE_OCR_NUM_SPACE.sub('', cleaned)
+    cleaned = _RE_OCR_TEN_PCT_SPACE.sub('', cleaned)
+    cleaned = _RE_OCR_NUM_SPACE.sub('', cleaned)
     nums = []
 
     def _repl(match):
@@ -88,7 +124,7 @@ def extract_number_template(text):
         nums.append(match.group(2))
         return f'{{{idx}}}'
 
-    templated = _RE_PH_OR_NUM.sub(_repl, text)
+    templated = _RE_PH_OR_NUM.sub(_repl, cleaned)
     return templated, nums
 
 
@@ -114,16 +150,30 @@ def _build_dst_template(src_raw, dst_raw):
         out = dst_raw
         used_idx = set()
         for idx, num_str in enumerate(src_nums):
-            pattern = re.compile(rf'(?<!\d){re.escape(num_str)}(?!\d)')
+            pattern = re.compile(rf'(?<!\d)(?<!\{{){re.escape(num_str)}(?!\d)(?!\}})')
             if pattern.search(out) and idx not in used_idx:
                 out = pattern.sub(f'{{{idx}}}', out, count=1)
                 used_idx.add(idx)
         return out
 
-    # 数量完全一致：检查值集合是否一致或按顺序一一对应
+    # 数量一致时优先按数值字面值一对一映射（处理日译中语序倒置，如「5秒 120% -> 提升120%，持续5秒」）
+    src_val_positions = {}
+    for idx, num_str in enumerate(src_nums):
+        src_val_positions.setdefault(num_str, []).append(idx)
+    mapped_indices = []
+    for m in dst_nums:
+        positions = src_val_positions.get(m.group(0))
+        if positions:
+            mapped_indices.append(positions.pop(0))
+        else:
+            mapped_indices = None
+            break
+    if mapped_indices is None:
+        mapped_indices = list(range(len(dst_nums)))
+
     pieces = []
     last = 0
-    for idx, m in enumerate(dst_nums):
+    for idx, m in zip(mapped_indices, dst_nums):
         pieces.append(dst_raw[last:m.start()])
         pieces.append(f'{{{idx}}}')
         last = m.end()
@@ -131,15 +181,17 @@ def _build_dst_template(src_raw, dst_raw):
     return ''.join(pieces)
 
 
-def _fill_template(dst_template, nums):
-    """将实时识别到的数值填回中文模板"""
-    if not nums:
+def _fill_template(dst_template, nums, missing_placeholder=None):
+    """将实时识别到的数值填回中文模板，截断场景下缺失占位符可替换为省略符"""
+    if not nums and missing_placeholder is None:
         return dst_template
 
     def _sub(m):
         idx = int(m.group(1))
-        if 0 <= idx < len(nums):
+        if nums and 0 <= idx < len(nums):
             return nums[idx]
+        if missing_placeholder is not None:
+            return missing_placeholder
         return m.group(0)
 
     return _RE_PLACEHOLDER.sub(_sub, dst_template)
@@ -156,9 +208,17 @@ class GamePack:
         self.name = self.meta.get('name', pack_id)
         self.terms = dict(self.raw_data.get('terms', {}))
         self.entries = list(self.raw_data.get('entries', []))
+        self._cache_lock = threading.Lock()
+        self._fuzzy_cache_max = 512
+        self._fuzzy_cache = OrderedDict()
         self._build_index()
 
     def _build_index(self):
+        if not hasattr(self, '_cache_lock'):
+            self._cache_lock = threading.Lock()
+        self._fuzzy_cache_max = 512
+        with self._cache_lock:
+            self._fuzzy_cache = OrderedDict()
         # 1. 短术语索引（精确 + ASCII 小写 + 归一化容错 + 无歧义假名去浊音兜底）
         self._terms_exact = {}
         self._terms_lower = {}
@@ -182,9 +242,10 @@ class GamePack:
                     # 存在不同译文碰撞时标记为 None，禁止去浊音兜底误配
                     self._terms_kana_base[base_k] = None
 
-        # 2. 长文本（技能/装备/灵子/道具描述）模板索引 + 2-gram 倒排模糊匹配索引
+        # 2. 长文本与配对直替描述（技能/装备/灵子/料理/道具描述）模板索引 + 无歧义去浊音 + 2-gram 倒排模糊匹配索引
         self._entry_exact = {}        # raw_src -> dst
         self._entry_skel = {}         # norm_skeleton -> (dst_template, expected_num_count)
+        self._entry_kana_base = {}    # strip_kana_diacritics(norm_skeleton) -> dst (static kana only)
         self._fuzzy_candidates = []   # list of (norm_skeleton, dst_template, expected_num_count)
         self._fuzzy_ngram_index = {}  # bigram -> list[cand_idx]
 
@@ -206,6 +267,12 @@ class GamePack:
 
             if norm_skel:
                 self._entry_skel[norm_skel] = (dst_tpl, num_count)
+                if num_count == 0 and len(norm_skel) >= 3 and _RE_HAS_KANA.search(norm_skel):
+                    base_k = _strip_kana_diacritics(norm_skel)
+                    if base_k not in self._entry_kana_base:
+                        self._entry_kana_base[base_k] = dst_tpl
+                    elif self._entry_kana_base[base_k] != dst_tpl:
+                        self._entry_kana_base[base_k] = None
                 if len(norm_skel) >= 6:
                     cand_idx = len(self._fuzzy_candidates)
                     self._fuzzy_candidates.append((norm_skel, dst_tpl, num_count))
@@ -231,8 +298,126 @@ class GamePack:
             return self._terms_kana_base.get(_strip_kana_diacritics(norm_k))
         return None
 
-    def match_entry(self, text, fuzzy_threshold=0.86):
-        """匹配技能/装备/道具长描述，支持数值模板与 2-gram 加速容错模糊匹配"""
+    def _recall_prefix_candidates(self, q_skel, q_bigrams=None, counts=None):
+        """按 2-gram 倒排召回截断前缀候选（大词库免线性全扫）"""
+        if len(self._fuzzy_candidates) <= 64:
+            return self._fuzzy_candidates
+        if q_bigrams is None:
+            q_bigrams = _char_bigrams(q_skel)
+        if not q_bigrams:
+            return []
+        if counts is None:
+            counts = {}
+            for bg in q_bigrams:
+                for idx in self._fuzzy_ngram_index.get(bg, ()):
+                    counts[idx] = counts.get(idx, 0) + 1
+        if not counts:
+            return []
+        min_hits = max(4, int(len(q_bigrams) * 0.45))
+        ranked = sorted(
+            ((c, idx) for idx, c in counts.items() if c >= min_hits),
+            reverse=True,
+        )[:48]
+        return [self._fuzzy_candidates[idx] for _, idx in ranked]
+
+    def _match_truncated_prefix(self, norm_skel, live_nums, fuzzy_threshold=0.86, q_bigrams=None, counts=None):
+        """在滚动框底部被截断的长文本场景下，按无歧义句首前缀匹配并输出完整译文"""
+        if len(norm_skel) < 12 or not self._fuzzy_candidates:
+            return None
+
+        min_ratio = max(0.86, float(fuzzy_threshold))
+
+        def _score_prefix(q_skel, q_nums, cands):
+            q_len = len(q_skel)
+            if q_len < 12 or not cands:
+                return None
+            num_live = len(q_nums)
+            head_len = min(q_len, max(6, q_len // 3))
+            q_head = q_skel[:head_len]
+            use_rf = _HAS_RAPIDFUZZ and _rf_indel is not None
+            sm_head = None if use_rf else SequenceMatcher(None, '', q_head)
+            sm_body = None if use_rf else SequenceMatcher(None, '', q_skel)
+            scored = []
+
+            for cand_skel, dst_tpl, expected_n in cands:
+                c_len = len(cand_skel)
+                if c_len <= q_len:
+                    continue
+                if expected_n > 0:
+                    if (q_len / float(c_len)) < 0.50:
+                        continue
+                    if num_live < 1 or num_live > expected_n:
+                        continue
+                else:
+                    if (q_len / float(c_len)) < 0.50 and q_len < 18:
+                        continue
+
+                head_cand = cand_skel[:min(c_len, head_len + 2)]
+                if use_rf:
+                    if float(_rf_indel.normalized_similarity(head_cand, q_head, score_cutoff=0.72)) < 0.72:
+                        continue
+                else:
+                    sm_head.set_seq1(head_cand)
+                    if sm_head.real_quick_ratio() < 0.72 or sm_head.quick_ratio() < 0.72 or sm_head.ratio() < 0.72:
+                        continue
+
+                best_cand_r = 0.0
+                for delta in (0, 1, 2, -1, -2):
+                    sl = max(1, min(c_len, q_len + delta))
+                    body_cand = cand_skel[:sl]
+                    if use_rf:
+                        r = float(_rf_indel.normalized_similarity(body_cand, q_skel, score_cutoff=min_ratio))
+                    else:
+                        sm_body.set_seq1(body_cand)
+                        if sm_body.real_quick_ratio() < min_ratio or sm_body.quick_ratio() < min_ratio:
+                            continue
+                        r = sm_body.ratio()
+                    if r > best_cand_r:
+                        best_cand_r = r
+                        if best_cand_r >= 0.99:
+                            break
+                if best_cand_r >= min_ratio:
+                    scored.append((best_cand_r, dst_tpl))
+
+            if not scored:
+                return None
+
+            scored.sort(key=lambda item: item[0], reverse=True)
+            best_r, best_dst = scored[0]
+            second_r = 0.0
+            for r, dst_tpl in scored[1:]:
+                if dst_tpl != best_dst:
+                    second_r = r
+                    break
+            if second_r >= min_ratio and (best_r - second_r) < 0.08:
+                return None
+
+            return _fill_template(best_dst, q_nums, missing_placeholder='…')
+
+        cands1 = self._recall_prefix_candidates(norm_skel, q_bigrams=q_bigrams, counts=counts)
+        hit = _score_prefix(norm_skel, live_nums, cands1)
+        if hit is not None:
+            return hit
+
+        # 滚动视口将底行文字拦腰截断成乱码时，尝试截去尾部 ~30%~35% 乱码区并用已出现的干净前序数值匹配
+        if len(norm_skel) >= 26:
+            for frac in (0.70, 0.65):
+                cut = int(len(norm_skel) * frac)
+                sub_q = norm_skel[:cut]
+                last_open = sub_q.rfind('{')
+                if last_open != -1 and '}' not in sub_q[last_open:]:
+                    sub_q = sub_q[:last_open]
+                if len(sub_q) >= 18:
+                    kept_ph = [int(x) for x in _RE_PLACEHOLDER.findall(sub_q)]
+                    sub_nums = live_nums[:max(kept_ph) + 1] if kept_ph else []
+                    cands2 = self._recall_prefix_candidates(sub_q)
+                    hit2 = _score_prefix(sub_q, sub_nums, cands2)
+                    if hit2 is not None:
+                        return hit2
+        return None
+
+    def match_entry(self, text, fuzzy_threshold=0.86, allow_fuzzy=True):
+        """匹配技能/装备/道具长描述，支持数值模板与 2-gram 加速容错模糊/截断前缀匹配"""
         if not text or not self.entries:
             return None
         s = text.strip()
@@ -254,10 +439,33 @@ class GamePack:
             if expected_n == 0 or len(live_nums) == expected_n:
                 return _fill_template(dst_tpl, live_nums)
 
-        # 2.3 容错模糊匹配（仅对 >= 8 字符的长文本，抗 OCR 错 1-2 个假名/标点）
-        if len(norm_skel) < 8 or not self._fuzzy_candidates:
+        if not live_nums and len(norm_skel) >= 3 and _RE_HAS_KANA.search(norm_skel):
+            kana_hit = self._entry_kana_base.get(_strip_kana_diacritics(norm_skel))
+            if kana_hit is not None:
+                return kana_hit
+
+        # 2.3 容错模糊匹配（仅对 >= 8 字符的长文本，抗 OCR 错 1-2 个假名/标点；命中与未命中均走有界 LRU 负缓存）
+        if not allow_fuzzy or len(norm_skel) < 8 or not self._fuzzy_candidates:
             return None
 
+        cache_key = (s, round(float(fuzzy_threshold), 3))
+        with self._cache_lock:
+            if cache_key in self._fuzzy_cache:
+                self._fuzzy_cache.move_to_end(cache_key)
+                return self._fuzzy_cache[cache_key]
+
+        res = self._match_fuzzy_and_prefix(norm_skel, live_nums, fuzzy_threshold=fuzzy_threshold)
+        with self._cache_lock:
+            self._fuzzy_cache[cache_key] = res
+            self._fuzzy_cache.move_to_end(cache_key)
+            while len(self._fuzzy_cache) > self._fuzzy_cache_max:
+                self._fuzzy_cache.popitem(last=False)
+        return res
+
+    def _match_fuzzy_and_prefix(self, norm_skel, live_nums, fuzzy_threshold=0.86):
+        q_bigrams = None
+        counts = None
+        q_len = len(norm_skel)
         if len(self._fuzzy_candidates) <= 64:
             candidates = self._fuzzy_candidates
         else:
@@ -271,17 +479,21 @@ class GamePack:
             if not counts:
                 return None
             min_hits = max(2, int(len(q_bigrams) * 0.35))
-            ranked = sorted(
-                ((c, idx) for idx, c in counts.items() if c >= min_hits),
-                reverse=True,
-            )
+            len_matched = [
+                (c, idx)
+                for idx, c in counts.items()
+                if abs(q_len - len(self._fuzzy_candidates[idx][0]))
+                <= max(q_len, len(self._fuzzy_candidates[idx][0])) * 0.25
+            ]
+            ranked = sorted(((c, idx) for c, idx in len_matched if c >= min_hits), reverse=True)
             if not ranked:
-                ranked = sorted(((c, idx) for idx, c in counts.items()), reverse=True)
+                ranked = sorted(len_matched, reverse=True)
             candidates = [self._fuzzy_candidates[idx] for _, idx in ranked[:32]]
 
         best_ratio = 0.0
         best_match = None
-        q_len = len(norm_skel)
+        use_rf = _HAS_RAPIDFUZZ and _rf_indel is not None
+        sm = None if use_rf else SequenceMatcher(None, '', norm_skel)
 
         for cand_skel, dst_tpl, expected_n in candidates:
             # 长度快速剪枝：长度差超过 25% 直接跳过
@@ -291,42 +503,123 @@ class GamePack:
             # 若存在动态数值，要求数值个数一致，避免把完全不同的技能配错数值
             if expected_n > 0 and len(live_nums) != expected_n:
                 continue
-            ratio = SequenceMatcher(None, norm_skel, cand_skel).ratio()
+            if use_rf:
+                ratio = float(_rf_indel.normalized_similarity(cand_skel, norm_skel, score_cutoff=fuzzy_threshold))
+            else:
+                sm.set_seq1(cand_skel)
+                if sm.real_quick_ratio() < fuzzy_threshold or sm.quick_ratio() < fuzzy_threshold:
+                    continue
+                ratio = sm.ratio()
             if ratio >= fuzzy_threshold and ratio > best_ratio:
                 best_ratio = ratio
                 best_match = (dst_tpl, live_nums)
 
         if best_match is not None:
             return _fill_template(best_match[0], best_match[1])
-        return None
 
-    def _match_single(self, text, fuzzy_threshold=0.86):
+        # 2.4 截断长文本前缀补全匹配
+        return self._match_truncated_prefix(
+            norm_skel,
+            live_nums,
+            fuzzy_threshold=fuzzy_threshold,
+            q_bigrams=q_bigrams,
+            counts=counts,
+        )
+
+    def _match_single(self, text, fuzzy_threshold=0.86, allow_fuzzy=True):
         hit = self.match_term(text)
         if hit is not None:
             return hit
-        return self.match_entry(text, fuzzy_threshold=fuzzy_threshold)
+        hit = self.match_entry(text, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy)
+        if hit is not None:
+            return hit
 
-    def match(self, text, fuzzy_threshold=0.86):
-        """统一直替入口：先整段查短术语与描述，未命中且为多行文本时尝试全行直替"""
+        stripped = text.strip()
+        m = _RE_SET_BONUS_PREFIX.match(stripped)
+        if m:
+            set_num, body = m.group(1), m.group(2).strip()
+            if body:
+                body_hit = self.match_entry(
+                    body, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy
+                )
+                if body_hit is None:
+                    body_hit = self.match_term(body)
+                if body_hit is not None:
+                    return f'{set_num}件套：{body_hit}'
+
+        for pattern, sep, transform in (
+            (_RE_ENHANCE_OR_STAT_SUFFIX, '+', lambda s: s.replace('％', '%')),
+            (_RE_LEVEL_SUFFIX, ' ', lambda s: re.sub(r'\s+', '', s)),
+        ):
+            m_sfx = pattern.match(stripped)
+            if not m_sfx:
+                continue
+            base = m_sfx.group(1).strip()
+            if len(base) >= 2 and base[-1] not in '。！？、，.:：':
+                base_hit = self.match_term(base)
+                if base_hit is None:
+                    base_hit = self.match_entry(
+                        base, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy
+                    )
+                if base_hit is not None:
+                    return f'{base_hit}{sep}{transform(m_sfx.group(2))}'
+        return None
+
+    @staticmethod
+    def _group_set_bonus_blocks(lines):
+        """将合并在一起的装备套装效果块按 N件套 前缀分组，保留非套装前导行独立"""
+        blocks = []
+        buf = None
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                if buf is not None:
+                    blocks.append('\n'.join(buf))
+                    buf = None
+                blocks.append('')
+            elif _RE_SET_BONUS_LINE.match(stripped):
+                if buf is not None:
+                    blocks.append('\n'.join(buf))
+                buf = [stripped]
+            elif buf is not None:
+                if _RE_PASSTHROUGH_LINE.match(stripped):
+                    blocks.append('\n'.join(buf))
+                    buf = None
+                    blocks.append(stripped)
+                else:
+                    buf.append(stripped)
+            else:
+                blocks.append(stripped)
+        if buf is not None:
+            blocks.append('\n'.join(buf))
+        return blocks
+
+    def match(self, text, fuzzy_threshold=0.86, allow_fuzzy=True):
+        """统一直替入口：先整段查短术语与描述，未命中且为多行文本时尝试全行或套装分组直替"""
         if not text:
             return None
-        hit = self._match_single(text, fuzzy_threshold=fuzzy_threshold)
+        hit = self._match_single(text, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy)
         if hit is not None:
             return hit
         if '\n' not in text:
             return None
 
+        raw_lines = text.splitlines()
+        if any(_RE_SET_BONUS_LINE.match(l) for l in raw_lines):
+            segments = self._group_set_bonus_blocks(raw_lines)
+        else:
+            segments = [l.strip() for l in raw_lines]
+
         out_lines = []
         matched_any = False
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped:
+        for seg in segments:
+            if not seg:
                 out_lines.append('')
                 continue
-            if _RE_PASSTHROUGH_LINE.match(stripped):
-                out_lines.append(stripped)
+            if _RE_PASSTHROUGH_LINE.match(seg):
+                out_lines.append(seg)
                 continue
-            line_hit = self._match_single(stripped, fuzzy_threshold=fuzzy_threshold)
+            line_hit = self._match_single(seg, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy)
             if line_hit is None:
                 return None
             matched_any = True
@@ -495,14 +788,14 @@ class GamePackManager:
         pack_id = config.get('active_game_pack', 'azur_promilia')
         return self.get_pack(pack_id)
 
-    def match_active(self, text, fuzzy_threshold=None):
+    def match_active(self, text, fuzzy_threshold=None, allow_fuzzy=True):
         pack = self.get_active_pack()
         if pack is None:
             return None
         if fuzzy_threshold is None:
             from foxo.config import config
             fuzzy_threshold = float(config.get('pack_fuzzy_threshold', 86)) / 100.0
-        return pack.match(text, fuzzy_threshold=fuzzy_threshold)
+        return pack.match(text, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy)
 
     def get_active_terms(self):
         pack = self.get_active_pack()

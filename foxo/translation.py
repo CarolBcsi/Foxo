@@ -6,6 +6,8 @@ import json
 import random
 import hashlib
 import threading
+from collections import OrderedDict
+from http.cookiejar import DefaultCookiePolicy
 import requests
 from requests.adapters import HTTPAdapter
 from concurrent.futures import ThreadPoolExecutor
@@ -13,16 +15,87 @@ from concurrent.futures import ThreadPoolExecutor
 from foxo.config import config, game_dict
 
 # ============================================================
-# HTTP Session 复用（连接池，避免每条都重新握手）
+# HTTP Session 复用（连接池 + 禁用 Cookie 状态，保证多线程安全）
 # ============================================================
 
+
+class _NoCookiesPolicy(DefaultCookiePolicy):
+    def set_ok(self, cookie, request):
+        return False
+
+    def return_ok(self, cookie, request):
+        return False
+
+
 _session = requests.Session()
+_session.cookies.set_policy(_NoCookiesPolicy())
 _adapter = HTTPAdapter(pool_connections=32, pool_maxsize=48, max_retries=0)
 _session.mount('http://', _adapter)
 _session.mount('https://', _adapter)
 _ai_batch_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix='ai-batch')
 _warmup_lock = threading.Lock()
 _warmed_origins = {}
+_active_responses_lock = threading.Lock()
+_active_responses = {}
+_json_mode_lock = threading.Lock()
+_json_mode_unsupported = set()
+
+
+def _register_active_response(cancel_event, resp):
+    if cancel_event is None or resp is None:
+        return
+    key = id(cancel_event)
+    with _active_responses_lock:
+        _active_responses.setdefault(key, set()).add(resp)
+
+
+def _unregister_active_response(cancel_event, resp):
+    if cancel_event is None or resp is None:
+        return
+    key = id(cancel_event)
+    with _active_responses_lock:
+        bucket = _active_responses.get(key)
+        if bucket is not None:
+            bucket.discard(resp)
+            if not bucket:
+                _active_responses.pop(key, None)
+
+
+def _force_close_response(resp):
+    if resp is None:
+        return
+    try:
+        raw = getattr(resp, 'raw', None)
+        if raw is not None:
+            fp = getattr(raw, '_fp', None)
+            sock = getattr(getattr(getattr(fp, 'fp', None), 'raw', None), '_sock', None)
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            try:
+                raw.close()
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        resp.close()
+    except Exception:
+        pass
+
+
+def abort_cancel_event(cancel_event):
+    """置位取消事件并立即强制关闭关联在途 HTTP Socket，缩短切页中断延迟"""
+    if cancel_event is None:
+        return
+    cancel_event.set()
+    key = id(cancel_event)
+    with _active_responses_lock:
+        resps = list(_active_responses.get(key, ()))
+    for resp in resps:
+        _force_close_response(resp)
 
 
 def warmup_ai_connection(base_url, api_key=''):
@@ -50,7 +123,7 @@ def warmup_ai_connection(base_url, api_key=''):
 
     def _do_warmup():
         try:
-            resp = _session.head(origin + '/', timeout=3)
+            resp = _session.head(origin + '/', timeout=6)
             try:
                 _ = getattr(resp, 'content', None)
             finally:
@@ -119,11 +192,8 @@ LANG_NAME_MAP = {
 # ============================================================
 
 
-def lookup_glossary_exact(text, glossary=None):
-    """查询游戏词库包（专有名词 + 技能/装备数值模板与模糊直替）及通用术语词典
-
-    命中即 0ms 返回官方译文，0 API 消耗。
-    """
+def _lookup_glossary(text, glossary=None, allow_fuzzy=True):
+    """查询游戏词库包（专有名词 + 技能/装备数值模板与可选模糊直替）及通用术语词典"""
     if not text:
         return None
 
@@ -131,7 +201,7 @@ def lookup_glossary_exact(text, glossary=None):
     if glossary is None:
         try:
             from foxo.game_pack import pack_manager
-            pack_hit = pack_manager.match_active(text)
+            pack_hit = pack_manager.match_active(text, allow_fuzzy=allow_fuzzy)
             if pack_hit is not None:
                 return pack_hit
         except Exception:
@@ -150,6 +220,19 @@ def lookup_glossary_exact(text, glossary=None):
             if k.isascii() and k.lower() == lower:
                 return v
     return None
+
+
+def lookup_glossary_exact(text, glossary=None):
+    """查询游戏词库包（专有名词 + 技能/装备数值模板与模糊直替）及通用术语词典
+
+    命中即 0ms 返回官方译文，0 API 消耗。
+    """
+    return _lookup_glossary(text, glossary=glossary, allow_fuzzy=True)
+
+
+def lookup_glossary_fast(text, glossary=None):
+    """仅查 O(1) 精确术语与数值模板，跳过 2-gram 模糊扫描（供前置清洗与过滤使用）"""
+    return _lookup_glossary(text, glossary=glossary, allow_fuzzy=False)
 
 
 def _get_merged_glossary(glossary=None, max_items=200):
@@ -173,38 +256,140 @@ def _get_merged_glossary(glossary=None, max_items=200):
     return sorted(selected.items(), key=lambda kv: kv[0])
 
 
-def build_ai_system_prompt(src='ja', dest='zh-CN', is_batch=False, glossary=None):
+_ASCII_GLOSSARY_RE_LOCK = threading.Lock()
+_ASCII_GLOSSARY_RE_CACHE = OrderedDict()
+_ASCII_GLOSSARY_RE_MAX = 16
+
+
+def _get_ascii_glossary_regex(ascii_keys_tuple):
+    """缓存按最长优先排序的 ASCII 词边界合集正则，避免逐词 re.search 开销"""
+    if not ascii_keys_tuple:
+        return None
+    with _ASCII_GLOSSARY_RE_LOCK:
+        compiled = _ASCII_GLOSSARY_RE_CACHE.get(ascii_keys_tuple)
+        if compiled is not None:
+            _ASCII_GLOSSARY_RE_CACHE.move_to_end(ascii_keys_tuple)
+            return compiled
+    pattern = (
+        r'(?<![a-z0-9_])(?:'
+        + '|'.join(re.escape(k) for k in ascii_keys_tuple)
+        + r')(?![a-z0-9_])'
+    )
+    compiled = re.compile(pattern)
+    with _ASCII_GLOSSARY_RE_LOCK:
+        _ASCII_GLOSSARY_RE_CACHE[ascii_keys_tuple] = compiled
+        _ASCII_GLOSSARY_RE_CACHE.move_to_end(ascii_keys_tuple)
+        while len(_ASCII_GLOSSARY_RE_CACHE) > _ASCII_GLOSSARY_RE_MAX:
+            _ASCII_GLOSSARY_RE_CACHE.popitem(last=False)
+    return compiled
+
+
+def _get_relevant_glossary(source_texts, glossary=None, max_items=40):
+    """仅筛选当前画面文本中实际命中到的术语条目，避免无关词表拖慢首字延迟"""
+    if not source_texts:
+        return []
+    if glossary is not None:
+        pool = dict(glossary)
+    else:
+        pool = {}
+        try:
+            from foxo.game_pack import pack_manager
+            pool.update(pack_manager.get_active_terms())
+        except Exception:
+            pass
+        for k, v in game_dict.items():
+            if k not in pool:
+                pool[k] = v
+
+    haystack = '\n'.join(str(t or '') for t in source_texts if t)
+    if not haystack:
+        return []
+    haystack_low = haystack.lower()
+
+    matched = []
+    ascii_map = {}
+    for k, v in pool.items():
+        if not k or not v:
+            continue
+        k_s = str(k)
+        if k_s.isascii():
+            k_low = k_s.lower()
+            if k_low and k_low not in ascii_map:
+                ascii_map[k_low] = (k_s, str(v))
+        elif k_s in haystack:
+            matched.append((k_s, str(v)))
+
+    if ascii_map:
+        keys_tuple = tuple(sorted(ascii_map.keys(), key=lambda s: (-len(s), s)))
+        ascii_re = _get_ascii_glossary_regex(keys_tuple)
+        if ascii_re is not None:
+            seen_ascii = set()
+            for m in ascii_re.finditer(haystack_low):
+                mk = m.group(0)
+                if mk not in seen_ascii:
+                    seen_ascii.add(mk)
+                    matched.append(ascii_map[mk])
+
+    if len(matched) > max_items:
+        # 命中过多时优先保留更长的精确词组，再统一按字典序排序保持确定性
+        matched.sort(key=lambda kv: (-len(kv[0]), kv[0]))
+        matched = matched[:max_items]
+    matched.sort(key=lambda kv: kv[0])
+    return matched
+
+
+def build_ai_static_system_prompt(src='ja', dest='zh-CN', is_batch=True):
+    """构造跨屏 100% 不变的纯静态 System Prompt（最大化服务端 Prompt Cache 跨屏前缀命中率）"""
+    src_name = LANG_NAME_MAP.get(src, src)
+    dest_name = LANG_NAME_MAP.get(dest, dest)
+    lines = [
+        f'You are a video game localizer translating {src_name} into natural {dest_name}.',
+        'Rules:',
+        '1. Keep UI labels/buttons/stats concise to fit UI slots; preserve tone and mechanics in dialogue/descriptions.',
+        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); ignore obvious OCR icon noise (isolated 0/9 prefix or 000000).',
+    ]
+    if is_batch:
+        lines.append(
+            '3. Input is a JSON object {id: text}. Return ONLY a valid JSON object '
+            'with identical keys and translated values, no markdown fences or notes.'
+        )
+    else:
+        lines.append('3. Output ONLY the translated text without quotes or notes.')
+    return '\n'.join(lines)
+
+
+def build_ai_system_prompt(src='ja', dest='zh-CN', is_batch=False, glossary=None, source_texts=None):
     """构造固定、确定性的 System Prompt 前缀（利于 DeepSeek / Qwen 触发上下文缓存）"""
     src_name = LANG_NAME_MAP.get(src, src)
     dest_name = LANG_NAME_MAP.get(dest, dest)
 
     lines = [
-        f'You are an expert video game localizer translating {src_name} into natural, idiomatic {dest_name}.',
+        f'You are a video game localizer translating {src_name} into natural {dest_name}.',
         'Rules:',
-        '1. For short UI labels/buttons/stats, keep translations concise so they fit the original UI slot.',
-        '2. For dialogue, quests, and item/skill descriptions, preserve character tone and exact game mechanics.',
-        (
-            '3. Keep real game numbers, percentages, symbols (+, -, %, /), and common abbreviations '
-            '(HP, MP, Lv, ATK) intact, while ignoring obvious OCR icon misreads (such as an isolated 0/9 '
-            'glued before a label or repeated 000000 noise).'
-        ),
+        '1. Keep UI labels/buttons/stats concise to fit UI slots; preserve tone and mechanics in dialogue/descriptions.',
+        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); ignore obvious OCR icon noise (isolated 0/9 prefix or 000000).',
     ]
     if is_batch:
         lines.append(
-            '4. Input is a JSON object mapping string IDs to source texts. '
-            'Return ONLY a valid JSON object with the exact same keys and translated values, '
-            'with no markdown fences or extra commentary.'
+            '3. Input is a JSON object {id: text}. Return ONLY a valid JSON object '
+            'with identical keys and translated values, no markdown fences or notes.'
         )
     else:
-        lines.append('4. Output ONLY the translated text without quotes, notes, or explanations.')
+        lines.append('3. Output ONLY the translated text without quotes or notes.')
 
     use_glossary = config.get('ai_use_glossary', True)
-    items = _get_merged_glossary(glossary, max_items=200) if use_glossary else []
+    if use_glossary:
+        if source_texts is not None:
+            items = _get_relevant_glossary(source_texts, glossary=glossary, max_items=40)
+        else:
+            items = _get_merged_glossary(glossary, max_items=200)
+    else:
+        items = []
     if items:
         glossary_lines = [f'- {k} => {v}' for k, v in items if k and v]
         if glossary_lines:
             lines.append('')
-            lines.append('Glossary (strictly follow these term mappings):')
+            lines.append('Glossary:')
             lines.extend(glossary_lines)
 
     return '\n'.join(lines)
@@ -226,6 +411,9 @@ def _apply_ai_speed_options(payload, base_url, model):
         if 'reasoning_effort' not in payload:
             payload['reasoning_effort'] = 'none'
     elif 'ark.cn-beijing.volces.com' in url_l:
+        if 'thinking' not in payload:
+            payload['thinking'] = {'type': 'disabled'}
+    elif 'api.deepseek.com' in url_l and 'reasoner' not in model_l:
         if 'thinking' not in payload:
             payload['thinking'] = {'type': 'disabled'}
     elif 'generativelanguage.googleapis.com' in url_l and 'gemini-2.5' in model_l:
@@ -584,7 +772,10 @@ def translate_ai(text, src='ja', dest='zh-CN', api_key='', base_url='', model=''
         resp = _session.post(endpoint, json=payload, headers=headers, timeout=15)
         result = resp.json()
         if 'choices' in result and result['choices']:
-            return result['choices'][0]['message']['content'].strip()
+            msg = result['choices'][0].get('message') or {}
+            content = (msg.get('content') or '').strip()
+            if content:
+                return content
         elif 'error' in result:
             print(f'[translate_ai] API错误: {result["error"]}')
     except Exception as e:
@@ -623,8 +814,9 @@ def plan_ai_chunks(texts, turbo_mode=True, max_items=12, turbo_chunk_size=2,
             eff_chars = max_chars
         return split_ai_batches(texts, max_items=eff_items, max_chars=eff_chars)
 
-    c_size = max(1, min(12, int(turbo_chunk_size)))
-    short_char_limit = min(int(max_chars), 420)
+    c_size = max(1, min(24, int(turbo_chunk_size)))
+    eff_char_limit = max(int(max_chars), 2400) if c_size >= 16 else int(max_chars)
+    short_char_limit = min(eff_char_limit, max(420, c_size * 120))
     long_chunks = []
     short_items = []
     for orig_idx, t in enumerate(texts):
@@ -651,6 +843,26 @@ def plan_ai_chunks(texts, turbo_mode=True, max_items=12, turbo_chunk_size=2,
         short_chunks.append(cur_batch)
 
     return long_chunks + short_chunks
+
+
+_HIGH_TTFT_PROXY_HOSTS = ('open-design.ai', 'openrouter.ai')
+
+
+def resolve_ai_chunk_strategy(base_url, model, turbo_mode=True, batch_limit=12,
+                              turbo_chunk_size=6, max_concurrency=8, last_ttft_ms=None):
+    """结合接口网关首字延迟特征与历史实测 TTFT，自适应决定并发分片策略"""
+    url_l = str(base_url or '').lower()
+    is_high_ttft = any(h in url_l for h in _HIGH_TTFT_PROXY_HOSTS) or (
+        last_ttft_ms is not None and int(last_ttft_ms) >= 1200
+    )
+    if not turbo_mode:
+        return False, int(batch_limit), 45, max(2, min(int(max_concurrency), 4))
+    if is_high_ttft:
+        # 高首字延迟网关在多路并发下会明显排队抬升尾延迟，合并短词为单批 SSE 流式整批可最快出字
+        eff_chunk_size = max(16, min(24, max(int(batch_limit), int(turbo_chunk_size), 24)))
+        eff_max_conc = max(2, min(int(max_concurrency), 2))
+        return True, eff_chunk_size, 90, eff_max_conc
+    return True, max(1, min(12, int(turbo_chunk_size))), 45, max(2, min(32, int(max_concurrency)))
 
 
 class _IncrementalJsonPairExtractor:
@@ -803,6 +1015,7 @@ def _parse_sse_stream(resp, t0, on_pair=None, cancel_event=None,
     chunk_count = 0
     usage_completion_tokens = None
     ttft_ms = None
+    finish_reason = None
     api_err = ''
     pair_extractor = _IncrementalJsonPairExtractor() if on_pair is not None else None
     for raw_line in resp.iter_lines(decode_unicode=False):
@@ -838,7 +1051,10 @@ def _parse_sse_stream(resp, t0, on_pair=None, cancel_event=None,
         choices = ev.get('choices') or []
         if not choices:
             continue
-        delta = (choices[0].get('delta') if isinstance(choices[0], dict) else None) or {}
+        choice0 = choices[0]
+        if isinstance(choice0, dict) and choice0.get('finish_reason'):
+            finish_reason = str(choice0['finish_reason'])
+        delta = (choice0.get('delta') if isinstance(choice0, dict) else None) or {}
         d_text = delta.get('content')
         d_reason = delta.get('reasoning_content')
         if ttft_ms is None and (d_text or d_reason):
@@ -873,6 +1089,8 @@ def _parse_sse_stream(resp, t0, on_pair=None, cancel_event=None,
         stream_stats['usage_completion_tokens'] = usage_completion_tokens
         stream_stats['chunk_count'] = chunk_count
         stream_stats['raw_output_text'] = ''.join(content_parts) + ''.join(reasoning_parts)
+        stream_stats['finish_reason'] = finish_reason
+        stream_stats['has_reasoning'] = bool(reasoning_parts)
     return ''.join(content_parts).strip(), ttft_ms, api_err
 
 
@@ -898,7 +1116,17 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
         headers['Authorization'] = f'Bearer {api_key}'
 
     payload_dict = {str(j): t for j, (_, t) in enumerate(batch)}
-    user_content = json.dumps(payload_dict, ensure_ascii=False)
+    json_payload = json.dumps(payload_dict, ensure_ascii=False)
+    user_content = json_payload
+    if (sys_prompt and '\nGlossary:' not in sys_prompt
+            and len(sys_prompt) >= 60
+            and config.get('ai_use_glossary', True)):
+        rel_terms = _get_relevant_glossary([t for _, t in batch], max_items=40)
+        if rel_terms:
+            glossary_block = '\n'.join(f'- {k} => {v}' for k, v in rel_terms)
+            user_content = f'Glossary:\n{glossary_block}\n\n{json_payload}'
+
+    max_tok_cap = 4096 if len(batch) >= 12 else 2048
     payload = {
         'model': model,
         'messages': [
@@ -906,11 +1134,16 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
             {'role': 'user', 'content': user_content},
         ],
         'temperature': 0.1,
-        'max_tokens': 2048,
+        'max_tokens': min(max_tok_cap, max(256, len(json_payload) * 3)),
         'stream': True,
     }
     if include_usage:
         payload['stream_options'] = {'include_usage': True}
+    if sys_prompt and 'json' in sys_prompt.lower():
+        with _json_mode_lock:
+            json_mode_ok = endpoint not in _json_mode_unsupported
+        if json_mode_ok:
+            payload['response_format'] = {'type': 'json_object'}
     _apply_ai_speed_options(payload, url_norm, model)
 
     streamed_out = {}
@@ -943,103 +1176,209 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
             except Exception:
                 pass
 
+    _speed_opt_keys = ('thinking', 'reasoning', 'reasoning_effort', 'enable_thinking')
     resp = None
-    try:
-        if cancel_event is not None and cancel_event.is_set():
-            return {}, ''
-        t0 = time.perf_counter()
-        resp = _session.post(endpoint, json=payload, headers=headers, timeout=(5, 20), stream=True)
-        if cancel_event is not None and cancel_event.is_set():
-            return {}, ''
-        if resp.status_code == 429:
+    empty_retry_done = False
+
+    def _close_active_resp():
+        nonlocal resp
+        _unregister_active_response(cancel_event, resp)
+        if resp is not None:
             try:
                 resp.close()
             except Exception:
                 pass
-            delay = random.uniform(0.35, 0.70)
-            if cancel_event is not None:
-                if cancel_event.wait(delay):
-                    return {}, ''
-            else:
-                time.sleep(delay)
+            resp = None
+
+    def _try_empty_retry(has_reasoning, finish_reason):
+        nonlocal payload, empty_retry_done
+        if not empty_retry_done and (cancel_event is None or not cancel_event.is_set()):
+            if has_reasoning and finish_reason == 'length':
+                empty_retry_done = True
+                payload = dict(payload)
+                payload['max_tokens'] = min(8192, max(int(payload.get('max_tokens', 256)) * 4, 2048))
+                _close_active_resp()
+                return True, ''
+            if 'response_format' in payload:
+                empty_retry_done = True
+                payload = dict(payload)
+                payload.pop('response_format', None)
+                _close_active_resp()
+                return True, ''
+        err_label = 'AI 思考耗时超限，未输出译文' if (has_reasoning and finish_reason == 'length') else 'AI 返回为空'
+        return False, err_label
+
+    try:
+        while True:
+            streamed_out.clear()
+            first_key_seen[0] = None
+            zero_based_confirmed[0] = (len(batch) == 1)
+
             if cancel_event is not None and cancel_event.is_set():
                 return {}, ''
             t0 = time.perf_counter()
-            resp = _session.post(endpoint, json=payload, headers=headers, timeout=(5, 20), stream=True)
+            resp = _session.post(endpoint, json=payload, headers=headers, timeout=(10, 25), stream=True)
+            _register_active_response(cancel_event, resp)
             if cancel_event is not None and cancel_event.is_set():
                 return {}, ''
-        if resp.status_code == 400 and 'stream_options' in payload:
-            err_msg_400 = _extract_http_error(resp)
-            err_low = err_msg_400.lower()
-            if any(tok in err_low for tok in ('stream_options', 'usage', 'unknown', 'extra', 'invalid', 'unsupported')):
-                try:
-                    resp.close()
-                except Exception:
-                    pass
+            if resp.status_code == 429:
+                _close_active_resp()
+                delay = random.uniform(0.35, 0.70)
+                if cancel_event is not None:
+                    if cancel_event.wait(delay):
+                        return {}, ''
+                else:
+                    time.sleep(delay)
                 if cancel_event is not None and cancel_event.is_set():
                     return {}, ''
-                payload = dict(payload)
-                payload.pop('stream_options', None)
                 t0 = time.perf_counter()
-                resp = _session.post(endpoint, json=payload, headers=headers, timeout=(5, 20), stream=True)
+                resp = _session.post(endpoint, json=payload, headers=headers, timeout=(10, 25), stream=True)
+                _register_active_response(cancel_event, resp)
                 if cancel_event is not None and cancel_event.is_set():
                     return {}, ''
-        if resp.status_code == 400 and payload.get('stream'):
-            err_msg_400 = _extract_http_error(resp)
-            if 'stream' in err_msg_400.lower():
-                try:
-                    resp.close()
-                except Exception:
-                    pass
-                if cancel_event is not None and cancel_event.is_set():
-                    return {}, ''
-                fallback_payload = dict(payload)
-                fallback_payload.pop('stream', None)
-                fallback_payload.pop('stream_options', None)
-                t0 = time.perf_counter()
-                resp = _session.post(endpoint, json=fallback_payload, headers=headers, timeout=(5, 20))
-                if cancel_event is not None and cancel_event.is_set():
-                    return {}, ''
+            if resp.status_code == 400 and (
+                'stream_options' in payload
+                or 'response_format' in payload
+                or any(k in payload for k in _speed_opt_keys)
+            ):
+                err_msg_400 = _extract_http_error(resp)
+                err_low = err_msg_400.lower()
+                drop_stream_opt = (
+                    'stream_options' in payload
+                    and any(tok in err_low for tok in ('stream_options', 'usage', 'unknown', 'extra', 'invalid', 'unsupported'))
+                )
+                drop_resp_fmt = (
+                    'response_format' in payload
+                    and any(tok in err_low for tok in ('response_format', 'json_object', 'json_schema'))
+                )
+                drop_speed_opts = (
+                    [k for k in _speed_opt_keys if k in payload]
+                    if any(tok in err_low for tok in ('thinking', 'reasoning', 'enable_thinking'))
+                    else []
+                )
+                if drop_stream_opt or drop_resp_fmt or drop_speed_opts:
+                    _close_active_resp()
+                    if cancel_event is not None and cancel_event.is_set():
+                        return {}, ''
+                    payload = dict(payload)
+                    if drop_stream_opt:
+                        payload.pop('stream_options', None)
+                    if drop_resp_fmt:
+                        payload.pop('response_format', None)
+                        with _json_mode_lock:
+                            _json_mode_unsupported.add(endpoint)
+                    for sk in drop_speed_opts:
+                        payload.pop(sk, None)
+                    t0 = time.perf_counter()
+                    resp = _session.post(endpoint, json=payload, headers=headers, timeout=(10, 25), stream=True)
+                    _register_active_response(cancel_event, resp)
+                    if cancel_event is not None and cancel_event.is_set():
+                        return {}, ''
+            if resp.status_code == 400 and payload.get('stream'):
+                err_msg_400 = _extract_http_error(resp)
+                if 'stream' in err_msg_400.lower():
+                    _close_active_resp()
+                    if cancel_event is not None and cancel_event.is_set():
+                        return {}, ''
+                    fallback_payload = dict(payload)
+                    fallback_payload.pop('stream', None)
+                    fallback_payload.pop('stream_options', None)
+                    t0 = time.perf_counter()
+                    resp = _session.post(endpoint, json=fallback_payload, headers=headers, timeout=(10, 25))
+                    _register_active_response(cancel_event, resp)
+                    if cancel_event is not None and cancel_event.is_set():
+                        return {}, ''
 
-        if resp.status_code >= 400:
-            err_msg = _extract_http_error(resp)
-            print(f'[translate_ai_chunk] {err_msg}')
-            return {}, err_msg
+            if resp.status_code >= 400:
+                err_msg = _extract_http_error(resp)
+                print(f'[translate_ai_chunk] {err_msg}')
+                return {}, err_msg
 
-        ctype = str((getattr(resp, 'headers', None) or {}).get('content-type') or '').lower()
-        if 'text/event-stream' in ctype:
-            stream_stats = {}
-            content, ttft_ms, api_err = _parse_sse_stream(
-                resp,
-                t0,
-                on_pair=_on_pair if on_item else None,
-                cancel_event=cancel_event,
-                on_first_token=on_first_token,
-                on_delta=on_delta,
-                stream_stats=stream_stats,
-            )
+            ctype = str((getattr(resp, 'headers', None) or {}).get('content-type') or '').lower()
+            if 'text/event-stream' in ctype:
+                stream_stats = {}
+                content, ttft_ms, api_err = _parse_sse_stream(
+                    resp,
+                    t0,
+                    on_pair=_on_pair if on_item else None,
+                    cancel_event=cancel_event,
+                    on_first_token=on_first_token,
+                    on_delta=on_delta,
+                    stream_stats=stream_stats,
+                )
+                if cancel_event is not None and cancel_event.is_set():
+                    return {}, ''
+                total_ms = int(round((time.perf_counter() - t0) * 1000))
+                if ttft_ms is None:
+                    ttft_ms = total_ms
+                if api_err:
+                    print(f'[translate_ai_chunk] {api_err}')
+                    return {}, api_err
+                if content:
+                    out = dict(streamed_out)
+                    parsed = _parse_batch_response(content, len(batch))
+                    for j, (orig_idx, _) in enumerate(batch):
+                        if j < len(parsed) and parsed[j] and orig_idx not in out:
+                            out[orig_idx] = parsed[j]
+                    usage_ct = stream_stats.get('usage_completion_tokens')
+                    if usage_ct is not None:
+                        output_tokens = int(usage_ct)
+                        tokens_estimated = False
+                    else:
+                        output_tokens = estimate_token_count(stream_stats.get('raw_output_text') or content)
+                        tokens_estimated = True
+                    tokens_per_sec = compute_token_speed(output_tokens, ttft_ms, total_ms, is_stream=True)
+                    _record_ai_latency(model, ttft_ms, total_ms, tokens_per_sec=tokens_per_sec)
+                    if isinstance(metrics_out, dict):
+                        metrics_out.update({
+                            'model': model,
+                            'ttft_ms': ttft_ms,
+                            'total_ms': total_ms,
+                            'output_tokens': output_tokens,
+                            'tokens_per_sec': tokens_per_sec,
+                            'tokens_estimated': tokens_estimated,
+                            'is_stream': True,
+                        })
+                    return out, ''
+                should_retry, empty_err = _try_empty_retry(
+                    bool(stream_stats.get('has_reasoning')),
+                    stream_stats.get('finish_reason'),
+                )
+                if should_retry:
+                    continue
+                return {}, empty_err
+
+            data = resp.json()
             if cancel_event is not None and cancel_event.is_set():
                 return {}, ''
             total_ms = int(round((time.perf_counter() - t0) * 1000))
-            if ttft_ms is None:
-                ttft_ms = total_ms
-            if api_err:
-                print(f'[translate_ai_chunk] {api_err}')
-                return {}, api_err
-            if content:
-                out = dict(streamed_out)
+            ttft_ms = total_ms
+            if 'choices' in data and data['choices']:
+                choice0 = data['choices'][0]
+                msg0 = (choice0.get('message') if isinstance(choice0, dict) else None) or {}
+                content = (msg0.get('content') or '').strip()
+                if not content:
+                    should_retry, empty_err = _try_empty_retry(
+                        bool(msg0.get('reasoning_content')),
+                        choice0.get('finish_reason') if isinstance(choice0, dict) else None,
+                    )
+                    if should_retry:
+                        continue
+                    return {}, empty_err
                 parsed = _parse_batch_response(content, len(batch))
+                out = {}
                 for j, (orig_idx, _) in enumerate(batch):
-                    if j < len(parsed) and parsed[j] and orig_idx not in out:
+                    if j < len(parsed) and parsed[j]:
                         out[orig_idx] = parsed[j]
-                usage_ct = stream_stats.get('usage_completion_tokens')
-                if usage_ct is not None:
-                    output_tokens = int(usage_ct)
+                usage = data.get('usage') if isinstance(data.get('usage'), dict) else {}
+                ct = usage.get('completion_tokens')
+                if isinstance(ct, int) and not isinstance(ct, bool) and ct > 0:
+                    output_tokens = int(ct)
                     tokens_estimated = False
                 else:
-                    output_tokens = estimate_token_count(stream_stats.get('raw_output_text') or content)
+                    output_tokens = estimate_token_count(content)
                     tokens_estimated = True
-                tokens_per_sec = compute_token_speed(output_tokens, ttft_ms, total_ms, is_stream=True)
+                tokens_per_sec = compute_token_speed(output_tokens, ttft_ms, total_ms, is_stream=False)
                 _record_ai_latency(model, ttft_ms, total_ms, tokens_per_sec=tokens_per_sec)
                 if isinstance(metrics_out, dict):
                     metrics_out.update({
@@ -1049,51 +1388,16 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
                         'output_tokens': output_tokens,
                         'tokens_per_sec': tokens_per_sec,
                         'tokens_estimated': tokens_estimated,
-                        'is_stream': True,
+                        'is_stream': False,
                     })
                 return out, ''
+            if 'error' in data:
+                err_obj = data['error']
+                detail = err_obj.get('message') if isinstance(err_obj, dict) else str(err_obj)
+                err_msg = f'API 错误: {str(detail)[:140]}'
+                print(f'[translate_ai_chunk] {err_msg}')
+                return {}, err_msg
             return {}, 'AI 返回为空'
-
-        data = resp.json()
-        if cancel_event is not None and cancel_event.is_set():
-            return {}, ''
-        total_ms = int(round((time.perf_counter() - t0) * 1000))
-        ttft_ms = total_ms
-        if 'choices' in data and data['choices']:
-            content = (data['choices'][0]['message'].get('content') or '').strip()
-            parsed = _parse_batch_response(content, len(batch))
-            out = {}
-            for j, (orig_idx, _) in enumerate(batch):
-                if j < len(parsed) and parsed[j]:
-                    out[orig_idx] = parsed[j]
-            usage = data.get('usage') if isinstance(data.get('usage'), dict) else {}
-            ct = usage.get('completion_tokens')
-            if isinstance(ct, int) and not isinstance(ct, bool) and ct > 0:
-                output_tokens = int(ct)
-                tokens_estimated = False
-            else:
-                output_tokens = estimate_token_count(content)
-                tokens_estimated = True
-            tokens_per_sec = compute_token_speed(output_tokens, ttft_ms, total_ms, is_stream=False)
-            _record_ai_latency(model, ttft_ms, total_ms, tokens_per_sec=tokens_per_sec)
-            if isinstance(metrics_out, dict):
-                metrics_out.update({
-                    'model': model,
-                    'ttft_ms': ttft_ms,
-                    'total_ms': total_ms,
-                    'output_tokens': output_tokens,
-                    'tokens_per_sec': tokens_per_sec,
-                    'tokens_estimated': tokens_estimated,
-                    'is_stream': False,
-                })
-            return out, ''
-        if 'error' in data:
-            err_obj = data['error']
-            detail = err_obj.get('message') if isinstance(err_obj, dict) else str(err_obj)
-            err_msg = f'API 错误: {str(detail)[:140]}'
-            print(f'[translate_ai_chunk] {err_msg}')
-            return {}, err_msg
-        return {}, 'AI 返回为空'
     except Exception as e:
         if cancel_event is not None and cancel_event.is_set():
             return {}, ''
@@ -1101,11 +1405,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
         print(f'[translate_ai_chunk] 分片失败: {err_msg}')
         return {}, err_msg
     finally:
-        if resp is not None:
-            try:
-                resp.close()
-            except Exception:
-                pass
+        _close_active_resp()
 
 
 def translate_ai_batch(texts, src='ja', dest='zh-CN', api_key='', base_url='', model=''):
@@ -1212,7 +1512,8 @@ PROVIDERS = {
 # 翻译核心
 # ============================================================
 
-_translate_cache = {}
+_translate_cache = OrderedDict()
+_mem_cache_lock = threading.Lock()
 translate_pool = ThreadPoolExecutor(max_workers=32)
 _MAX_CACHE_SIZE = 2000
 
@@ -1301,8 +1602,10 @@ def translate_one(text, src='ja', dest='zh-CN', provider=None):
         return exact
 
     key = _cache_key(text, src, dest)
-    if key in _translate_cache:
-        return _translate_cache[key]
+    with _mem_cache_lock:
+        if key in _translate_cache:
+            _translate_cache.move_to_end(key)
+            return _translate_cache[key]
 
     sentences = split_sentences(text, max_len=480)
     if not sentences:
@@ -1349,12 +1652,113 @@ def translate_one(text, src='ja', dest='zh-CN', provider=None):
     sep = '' if dest == 'zh-CN' else ' '
     final = sep.join(translated_parts) if len(translated_parts) > 1 else translated_parts[0]
 
-    if len(_translate_cache) > _MAX_CACHE_SIZE:
-        keys = list(_translate_cache.keys())
-        for k in keys[:len(keys) // 2]:
-            del _translate_cache[k]
-    _translate_cache[key] = final
+    with _mem_cache_lock:
+        _translate_cache[key] = final
+        _translate_cache.move_to_end(key)
+        while len(_translate_cache) > _MAX_CACHE_SIZE:
+            _translate_cache.popitem(last=False)
     return final
+
+
+def _translate_deepl_batch(texts, src='ja', dest='zh-CN', api_key=''):
+    """调用 DeepL 原生多文本数组接口批量翻译"""
+    if not api_key or not texts:
+        return None
+    url = 'https://api-free.deepl.com/v2/translate'
+    data = [
+        ('auth_key', api_key),
+        ('target_lang', DEEPL_LANG_MAP.get(dest, 'ZH')),
+    ]
+    if src != 'auto' and src in DEEPL_LANG_MAP:
+        data.append(('source_lang', DEEPL_LANG_MAP[src]))
+    for t in texts:
+        data.append(('text', t))
+    try:
+        resp = _session.post(url, data=data, timeout=15)
+        result = resp.json()
+        items = result.get('translations')
+        if isinstance(items, list) and len(items) == len(texts):
+            return [str(it.get('text') or '') for it in items]
+    except Exception as e:
+        print(f'[translate_deepl_batch] 失败: {e}')
+    return None
+
+
+def translate_batch_non_ai(texts, src='ja', dest='zh-CN', provider='mymemory'):
+    """非 AI 翻译源批量合并请求（降低 HTTP 往返次数），按行数校验失败自动回退逐条翻译"""
+    if not texts:
+        return []
+    provider_key = provider or config.get('translation_source', 'mymemory')
+    out = [None] * len(texts)
+
+    # 先命中精确词典与线程安全 LRU 内存缓存
+    batch_candidates = []
+    for idx, t in enumerate(texts):
+        if not t or not str(t).strip():
+            out[idx] = t
+            continue
+        exact = lookup_glossary_exact(t)
+        if exact is not None:
+            out[idx] = exact
+            continue
+        ckey = _cache_key(t, src, dest)
+        with _mem_cache_lock:
+            if ckey in _translate_cache:
+                _translate_cache.move_to_end(ckey)
+                out[idx] = _translate_cache[ckey]
+                continue
+        if provider_key in ('baidu', 'youdao', 'deepl', 'google_free') and '\n' not in t and len(t) <= 400:
+            batch_candidates.append((idx, t))
+        else:
+            out[idx] = translate_one(t, src, dest, provider=provider_key)
+
+    if not batch_candidates:
+        return out
+
+    # 切分为每批 <= 20 条、<= 1200 字符的合批请求
+    chunks = []
+    cur = []
+    cur_chars = 0
+    for idx, t in batch_candidates:
+        if cur and (len(cur) >= 20 or cur_chars + len(t) + 1 > 1200):
+            chunks.append(cur)
+            cur = []
+            cur_chars = 0
+        cur.append((idx, t))
+        cur_chars += len(t) + 1
+    if cur:
+        chunks.append(cur)
+
+    for chunk in chunks:
+        c_texts = [t for _, t in chunk]
+        translated_chunk = None
+        if len(c_texts) >= 2:
+            if provider_key == 'deepl':
+                api_key = config.get('deepl', {}).get('api_key', '')
+                translated_chunk = _translate_deepl_batch(c_texts, src=src, dest=dest, api_key=api_key)
+            else:
+                joined = '\n'.join(c_texts)
+                joined_res = _translate_single_sentence(joined, src, dest, provider_key)
+                if joined_res and joined_res != joined:
+                    lines = joined_res.split('\n')
+                    if len(lines) == len(c_texts) and all(ln.strip() for ln in lines):
+                        translated_chunk = [ln.strip() for ln in lines]
+
+        if translated_chunk is not None:
+            for (orig_idx, orig_t), tr_val in zip(chunk, translated_chunk):
+                val = tr_val or orig_t
+                out[orig_idx] = val
+                ckey = _cache_key(orig_t, src, dest)
+                with _mem_cache_lock:
+                    _translate_cache[ckey] = val
+                    _translate_cache.move_to_end(ckey)
+                    while len(_translate_cache) > _MAX_CACHE_SIZE:
+                        _translate_cache.popitem(last=False)
+        else:
+            for orig_idx, orig_t in chunk:
+                out[orig_idx] = translate_one(orig_t, src, dest, provider=provider_key)
+
+    return out
 
 
 def _translate_single_sentence(sentence, src, dest, provider_key):

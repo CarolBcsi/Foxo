@@ -9,11 +9,11 @@ from PySide6.QtCore import (
     QSequentialAnimationGroup, QPauseAnimation,
 )
 from PySide6.QtGui import (
-    QColor, QPainter, QPen, QBrush, QLinearGradient, QPainterPath,
+    QColor, QPainter, QPen, QBrush, QLinearGradient, QPainterPath, QPixmap,
 )
 from PySide6.QtWidgets import (
     QWidget, QAbstractScrollArea, QAbstractItemView, QScrollBar, QTabWidget,
-    QGraphicsOpacityEffect, QApplication, QComboBox, QMenu,
+    QStackedWidget, QGraphicsOpacityEffect, QApplication, QComboBox, QMenu,
 )
 
 try:
@@ -368,10 +368,10 @@ class AnimatedScrollBar(QScrollBar):
         hover_or_drag = 1.0 if self.isSliderDown() else self._hover_p
         thick = t_base + (hover_thick - t_base) * hover_or_drag
 
-        c_idle = QColor(168, 162, 158, 105)
-        c_active = QColor(140, 134, 128, 165)
-        c_hover = QColor(220, 123, 69, 200)
-        c_drag = QColor(181, 94, 49, 235)
+        c_idle = QColor(29, 29, 31, 56)
+        c_active = QColor(29, 29, 31, 108)
+        c_hover = QColor(29, 29, 31, 142)
+        c_drag = QColor(255, 149, 0, 215)
         col = _lerp_color(c_idle, c_active, self._active_p)
         col = _lerp_color(col, c_hover, self._hover_p)
         if self.isSliderDown():
@@ -583,6 +583,15 @@ def attach_smooth_scroll(scroll_area: QAbstractScrollArea) -> SmoothScrollContro
         if existing is not None and _qt_is_valid(existing):
             existing.deleteLater()
         scroll_area._smooth_scroll_ctrl = None
+    old_hbar = scroll_area.horizontalScrollBar()
+    if not isinstance(old_hbar, AnimatedScrollBar):
+        new_hbar = AnimatedScrollBar(Qt.Horizontal, scroll_area)
+        if old_hbar is not None and _qt_is_valid(old_hbar):
+            new_hbar.setRange(old_hbar.minimum(), old_hbar.maximum())
+            new_hbar.setPageStep(old_hbar.pageStep())
+            new_hbar.setSingleStep(old_hbar.singleStep())
+            new_hbar.setValue(old_hbar.value())
+        scroll_area.setHorizontalScrollBar(new_hbar)
     existing = getattr(scroll_area, '_smooth_scroll_ctrl', None)
     if existing is not None and _qt_is_valid(existing):
         return existing
@@ -696,18 +705,15 @@ class FloatingNavIndicator(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
 
-        rect = QRectF(0.0, 1.0, w, h - 2.0)
-        lg = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        lg.setColorAt(0.0, QColor('#FFFAF5'))
-        lg.setColorAt(1.0, QColor('#FDF5EE'))
-        p.setBrush(QBrush(lg))
-        p.setPen(QPen(QColor(245, 216, 192, 130), 1.0))
-        p.drawRoundedRect(rect, 10.0, 10.0)
+        rect = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
+        p.setBrush(QBrush(QColor('#FDF8F5')))
+        p.setPen(QPen(QColor('#EADAD3'), 1.0))
+        p.drawRoundedRect(rect, 9.0, 9.0)
 
-        bar_h = min(h - 8.0, 18.0 + 7.0 * self._stretch)
+        bar_h = min(h - 10.0, 18.0 + 7.0 * self._stretch)
         p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor('#DC7B45')))
-        p.drawRoundedRect(QRectF(3.0, (h - bar_h) / 2.0, 3.2, bar_h), 1.6, 1.6)
+        p.setBrush(QBrush(QColor('#FF9500')))
+        p.drawRoundedRect(QRectF(5.0, (h - bar_h) / 2.0, 3.0, bar_h), 1.5, 1.5)
         p.end()
 
 
@@ -818,11 +824,8 @@ class FloatingTabBarIndicator(QWidget):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        lg = QLinearGradient(0.0, 0.0, w, 0.0)
-        lg.setColorAt(0.0, QColor('#E8925E'))
-        lg.setColorAt(1.0, QColor('#DC7B45'))
         p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(lg))
+        p.setBrush(QBrush(QColor('#FF9500')))
         p.drawRoundedRect(QRectF(0.0, 0.0, w, h), h / 2.0, h / 2.0)
         p.end()
 
@@ -1091,3 +1094,194 @@ def animate_widget_fade_in(widget: QWidget, duration_ms: int = 170, force: bool 
     anim.finished.connect(_done)
     widget._widget_fade_anim = anim
     anim.start()
+
+
+class _PageTransitionOverlay(QWidget):
+    """QStackedWidget 方向感知滑动交叉淡入覆盖层（自动防重复叠压并自释放）"""
+
+    def __init__(
+        self,
+        parent: QWidget,
+        old_pix: QPixmap,
+        new_pix: QPixmap,
+        direction: int = 1,
+        slide_px: float = 24.0,
+        use_scale: bool = True,
+        bg_color: str = '#FFF4F0',
+    ):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self._old_pix = old_pix
+        self._new_pix = new_pix
+        self._dir = 1.0 if int(direction) >= 0 else -1.0
+        self._slide_px = max(0.0, float(slide_px))
+        self._use_scale = bool(use_scale)
+        self._bg_color = QColor(bg_color)
+        self._progress = 0.0
+        self._anim = None
+
+    def start(self, duration_ms: int, on_finished=None):
+        self.setGeometry(self.parentWidget().rect())
+        self.show()
+        self.raise_()
+
+        anim = QVariantAnimation(self)
+        anim.setDuration(max(90, int(duration_ms)))
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(make_ease_out())
+
+        def _on_val(val):
+            self._progress = max(0.0, min(1.0, float(val)))
+            self.update()
+
+        def _on_done():
+            if callable(on_finished):
+                on_finished()
+
+        anim.valueChanged.connect(_on_val)
+        anim.finished.connect(_on_done)
+        self._anim = anim
+        anim.start()
+
+    def stop_and_cleanup(self):
+        if self._anim is not None:
+            try:
+                self._anim.stop()
+            except Exception:
+                pass
+            self._anim = None
+        if _qt_is_valid(self):
+            self.hide()
+            self.deleteLater()
+
+    def paintEvent(self, event):
+        w, h = float(self.width()), float(self.height())
+        if w <= 1.0 or h <= 1.0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+
+        # 用纯平画布底色遮挡底层已切换的目标页，防止未完成动画期间透底
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(self._bg_color))
+        p.drawRect(self.rect())
+
+        t = self._progress
+        old_alpha = max(0.0, 1.0 - min(1.0, t / 0.65))
+        if not self._old_pix.isNull() and old_alpha > 0.01:
+            p.save()
+            p.setOpacity(old_alpha)
+            old_dx = -self._dir * self._slide_px * 0.42 * t
+            p.translate(old_dx, 0.0)
+            p.drawPixmap(0, 0, self._old_pix)
+            p.restore()
+
+        if not self._new_pix.isNull() and t > 0.01:
+            p.save()
+            p.setOpacity(min(1.0, t))
+            new_dx = self._dir * self._slide_px * (1.0 - t)
+            p.translate(new_dx, 0.0)
+            if self._use_scale:
+                s = 0.988 + 0.012 * t
+                p.translate(w / 2.0, h / 2.0)
+                p.scale(s, s)
+                p.translate(-w / 2.0, -h / 2.0)
+            p.drawPixmap(0, 0, self._new_pix)
+            p.restore()
+
+        p.end()
+
+
+def animate_stack_page_transition(
+    stack: QStackedWidget,
+    target,
+    direction: int = 1,
+    slide_px: int = 24,
+    duration_ms: int = None,
+    bg_color: str = '#FFF4F0',
+):
+    """QStackedWidget 方向感知滑动 + 淡入切换（兼容索引或页控件，自动跳过无头态）"""
+    if stack is None or not _qt_is_valid(stack):
+        return None
+
+    if isinstance(target, int):
+        target_idx = target
+    elif isinstance(target, QWidget):
+        target_idx = stack.indexOf(target)
+    else:
+        return None
+
+    if target_idx < 0 or target_idx >= stack.count():
+        return None
+
+    prev_overlay = getattr(stack, '_page_transition_overlay', None)
+    if prev_overlay is not None:
+        stack._page_transition_overlay = None
+        try:
+            prev_overlay.stop_and_cleanup()
+        except Exception:
+            pass
+
+    cur_idx = stack.currentIndex()
+    if cur_idx == target_idx:
+        stack.setCurrentIndex(target_idx)
+        return None
+
+    top = stack.window()
+    if (
+        is_headless_or_hidden(stack)
+        or top is None
+        or not _qt_is_valid(top)
+        or not top.isVisible()
+        or not stack.isVisible()
+        or stack.width() <= 4
+        or stack.height() <= 4
+    ):
+        stack.setCurrentIndex(target_idx)
+        return None
+
+    old_widget = stack.widget(cur_idx) if 0 <= cur_idx < stack.count() else None
+    new_widget = stack.widget(target_idx)
+    if new_widget is None:
+        stack.setCurrentIndex(target_idx)
+        return None
+
+    old_pix = QPixmap()
+    if old_widget is not None and _qt_is_valid(old_widget):
+        old_widget.resize(stack.size())
+        if old_widget.layout() is not None:
+            old_widget.layout().activate()
+        old_pix = old_widget.grab()
+
+    stack.setCurrentIndex(target_idx)
+    new_widget.resize(stack.size())
+    if new_widget.layout() is not None:
+        new_widget.layout().activate()
+    new_pix = new_widget.grab()
+
+    profile = current_motion_profile()
+    dur = profile.tab_ms if duration_ms is None else max(90, int(duration_ms))
+    overlay = _PageTransitionOverlay(
+        stack,
+        old_pix=old_pix,
+        new_pix=new_pix,
+        direction=direction,
+        slide_px=float(slide_px),
+        use_scale=(get_motion_level() == 'comfort'),
+        bg_color=bg_color,
+    )
+    stack._page_transition_overlay = overlay
+
+    def _finish():
+        if getattr(stack, '_page_transition_overlay', None) is overlay:
+            stack._page_transition_overlay = None
+        if _qt_is_valid(overlay):
+            overlay.hide()
+            overlay.deleteLater()
+
+    overlay.start(dur, on_finished=_finish)
+    return overlay

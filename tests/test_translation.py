@@ -17,6 +17,7 @@ from foxo.translation import (
     fetch_ai_models,
     split_ai_batches,
     plan_ai_chunks,
+    resolve_ai_chunk_strategy,
     warmup_ai_connection,
     translate_ai_chunk,
     translate_pool,
@@ -636,6 +637,285 @@ class TestAiTurboConcurrencyAndWarmup(unittest.TestCase):
             warmup_ai_connection('https://api.deepseek.com/v1')
             _t.sleep(0.03)
             self.assertEqual(mock_head.call_count, 1)
+
+    def test_relevant_glossary_filtering_and_deterministic_order(self):
+        g1 = {'キボ': '奇波', '无关词条': '不应出现', '星響スキル': '星鸣技'}
+        g2 = {'无关词条': '不应出现', '星響スキル': '星鸣技', 'キボ': '奇波'}
+        p1 = build_ai_system_prompt(
+            'ja', 'zh-CN', is_batch=True, glossary=g1, source_texts=['キボの鞍を製作する']
+        )
+        p2 = build_ai_system_prompt(
+            'ja', 'zh-CN', is_batch=True, glossary=g2, source_texts=['キボの鞍を製作する']
+        )
+        self.assertEqual(p1, p2)
+        self.assertIn('- キボ => 奇波', p1)
+        self.assertNotIn('无关词条', p1)
+        self.assertNotIn('星響スキル', p1)
+
+        p_empty = build_ai_system_prompt(
+            'ja', 'zh-CN', is_batch=True, glossary=g1, source_texts=[]
+        )
+        self.assertNotIn('Glossary:', p_empty)
+
+    def test_resolve_ai_chunk_strategy_and_coalesced_char_limit(self):
+        eff_turbo, eff_cs, eff_long, eff_conc = resolve_ai_chunk_strategy(
+            'https://amr-link.open-design.ai/v1', 'deepseek-v4.1-flash',
+            turbo_mode=True, batch_limit=12, turbo_chunk_size=6, max_concurrency=8,
+        )
+        self.assertTrue(eff_turbo)
+        self.assertGreaterEqual(eff_cs, 16)
+        self.assertEqual(eff_long, 90)
+        self.assertLessEqual(eff_conc, 2)
+
+        eff_t2, eff_cs2, eff_long2, eff_conc2 = resolve_ai_chunk_strategy(
+            'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-flash',
+            turbo_mode=True, batch_limit=12, turbo_chunk_size=4, max_concurrency=10, last_ttft_ms=2200,
+        )
+        self.assertGreaterEqual(eff_cs2, 16)
+        self.assertLessEqual(eff_conc2, 2)
+
+        eff_t3, eff_cs3, eff_long3, eff_conc3 = resolve_ai_chunk_strategy(
+            'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-flash',
+            turbo_mode=True, batch_limit=12, turbo_chunk_size=4, max_concurrency=10, last_ttft_ms=350,
+        )
+        self.assertEqual((eff_t3, eff_cs3, eff_long3, eff_conc3), (True, 4, 45, 10))
+
+        # 12 条中等长度短词与 17 条任务屏在合并批模式下均应保留在同一个分片内
+        med_texts = ['あ' * 50 for _ in range(12)]
+        merged_chunks = plan_ai_chunks(
+            med_texts, turbo_mode=True, turbo_chunk_size=eff_cs, long_text_len=eff_long
+        )
+        self.assertEqual(len(merged_chunks), 1)
+        self.assertEqual(len(merged_chunks[0]), 12)
+
+        med17 = ['あ' * 25 for _ in range(17)]
+        chunks_17 = plan_ai_chunks(
+            med17, turbo_mode=True, turbo_chunk_size=eff_cs, long_text_len=eff_long
+        )
+        self.assertEqual(len(chunks_17), 1)
+        self.assertEqual(len(chunks_17[0]), 17)
+
+    def test_translate_ai_chunk_bounds_max_tokens(self):
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.headers = {'content-type': 'application/json'}
+        ok_resp.json.return_value = {'choices': [{'message': {'content': '{"0": "确定"}'}}]}
+        with patch('foxo.translation._session.post', return_value=ok_resp) as mock_post:
+            translate_ai_chunk(
+                [(0, '決定')], 'sys', api_key='sk-ok',
+                base_url='https://api.openai.com/v1', model='gpt-4o-mini',
+            )
+        max_tok = mock_post.call_args.kwargs['json'].get('max_tokens')
+        self.assertGreaterEqual(max_tok, 256)
+        self.assertLessEqual(max_tok, 2048)
+
+
+class TestTranslationLayerOptimizations(unittest.TestCase):
+    def test_relevant_glossary_ascii_word_boundary(self):
+        from foxo.translation import _get_relevant_glossary
+
+        g = {'at': '在', 'atk': '攻击力'}
+        matched = _get_relevant_glossary(['attack button ATK +15%'], glossary=g)
+        self.assertEqual(matched, [('atk', '攻击力')])
+
+    def test_static_system_prompt_and_per_chunk_user_glossary(self):
+        from foxo.translation import build_ai_static_system_prompt
+
+        sys_p = build_ai_static_system_prompt('ja', 'zh-CN', is_batch=True)
+        self.assertNotIn('Glossary:', sys_p)
+        self.assertIn('JSON', sys_p)
+
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.headers = {'content-type': 'application/json'}
+        ok_resp.json.return_value = {'choices': [{'message': {'content': '{"0": "攻击力提升"}'}}]}
+
+        with patch('foxo.translation._get_relevant_glossary', return_value=[('攻撃力', '攻击力')]), \
+             patch('foxo.translation._session.post', return_value=ok_resp) as mock_post:
+            out, err = translate_ai_chunk(
+                [(0, '攻撃力アップ')], sys_p, api_key='sk-ok',
+                base_url='https://api.openai.com/v1', model='gpt-4o-mini',
+            )
+        self.assertEqual(err, '')
+        self.assertEqual(out, {0: '攻击力提升'})
+        sent_payload = mock_post.call_args.kwargs['json']
+        self.assertEqual(sent_payload['messages'][0]['content'], sys_p)
+        self.assertIn('Glossary:\n- 攻撃力 => 攻击力', sent_payload['messages'][1]['content'])
+        self.assertEqual(sent_payload.get('response_format'), {'type': 'json_object'})
+
+    def test_abort_cancel_event_force_closes_active_response(self):
+        import threading
+        from foxo.translation import (
+            _register_active_response, _unregister_active_response, abort_cancel_event,
+        )
+
+        ev = threading.Event()
+        mock_resp = MagicMock()
+        _register_active_response(ev, mock_resp)
+        try:
+            abort_cancel_event(ev)
+            self.assertTrue(ev.is_set())
+            mock_resp.close.assert_called_once()
+        finally:
+            _unregister_active_response(ev, mock_resp)
+
+    def test_translate_batch_non_ai_batches_and_falls_back(self):
+        from foxo.translation import translate_batch_non_ai, _translate_cache, _mem_cache_lock
+
+        with _mem_cache_lock:
+            _translate_cache.clear()
+
+        with patch('foxo.translation.lookup_glossary_exact', return_value=None), \
+             patch('foxo.translation._translate_single_sentence', return_value='攻击力\n防御力\n体力') as mock_single:
+            res = translate_batch_non_ai(['攻撃力', '防御力', '体力'], 'ja', 'zh-CN', provider='baidu')
+        self.assertEqual(res, ['攻击力', '防御力', '体力'])
+        self.assertEqual(mock_single.call_count, 1)
+
+        with _mem_cache_lock:
+            _translate_cache.clear()
+
+        with patch('foxo.translation.lookup_glossary_exact', return_value=None), \
+             patch('foxo.translation._translate_single_sentence', side_effect=['行数不匹配', '单条1', '单条2']) as mock_fb:
+            res2 = translate_batch_non_ai(['未命中一', '未命中二'], 'ja', 'zh-CN', provider='baidu')
+        self.assertEqual(res2, ['单条1', '单条2'])
+        self.assertEqual(mock_fb.call_count, 3)
+
+    def test_relevant_glossary_compiled_ascii_regex_cache_and_updates(self):
+        import foxo.translation as trans_mod
+        from foxo.translation import _get_relevant_glossary
+
+        with trans_mod._ASCII_GLOSSARY_RE_LOCK:
+            trans_mod._ASCII_GLOSSARY_RE_CACHE.clear()
+
+        g1 = {'at': '在', 'atk': '攻击力', 'hp regen': '生命恢复'}
+        with patch('foxo.translation.re.compile', wraps=trans_mod.re.compile) as mock_comp:
+            m1 = _get_relevant_glossary(['atk +10% and hp regen'], glossary=g1)
+            m2 = _get_relevant_glossary(['ATK only'], glossary=g1)
+            self.assertEqual(m1, [('atk', '攻击力'), ('hp regen', '生命恢复')])
+            self.assertEqual(m2, [('atk', '攻击力')])
+            # 相同术语集合复用编译正则
+            self.assertEqual(mock_comp.call_count, 1)
+
+            # 词典增补新词后立即命中，不得返回陈旧正则结果
+            g2 = dict(g1)
+            g2['crit'] = '暴击'
+            m3 = _get_relevant_glossary(['crit damage up'], glossary=g2)
+            self.assertEqual(m3, [('crit', '暴击')])
+            self.assertEqual(mock_comp.call_count, 2)
+
+    def test_deepseek_disable_thinking_option(self):
+        with patch.dict(config, {'ai_disable_thinking': True}):
+            p_flash = {'model': 'deepseek-flash'}
+            _apply_ai_speed_options(p_flash, 'https://api.deepseek.com/v1', 'deepseek-flash')
+            self.assertEqual(p_flash.get('thinking'), {'type': 'disabled'})
+
+            p_chat = {'model': 'deepseek-chat'}
+            _apply_ai_speed_options(p_chat, 'https://api.deepseek.com/v1', 'deepseek-chat')
+            self.assertEqual(p_chat.get('thinking'), {'type': 'disabled'})
+
+            p_reasoner = {'model': 'deepseek-reasoner'}
+            _apply_ai_speed_options(p_reasoner, 'https://api.deepseek.com/v1', 'deepseek-reasoner')
+            self.assertNotIn('thinking', p_reasoner)
+
+    def test_chunk_empty_content_due_to_reasoning_length_retries_with_higher_max_tokens(self):
+        resp_len = MagicMock()
+        resp_len.status_code = 200
+        resp_len.headers = {'content-type': 'text/event-stream; charset=utf-8'}
+        resp_len.iter_lines.return_value = [
+            b'data: {"choices":[{"delta":{"reasoning_content":"step 1"},"finish_reason":null}]}',
+            b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+            b'data: [DONE]',
+        ]
+
+        resp_ok = MagicMock()
+        resp_ok.status_code = 200
+        resp_ok.headers = {'content-type': 'text/event-stream; charset=utf-8'}
+        resp_ok.iter_lines.return_value = [
+            b'data: {"choices":[{"delta":{"content":"{\\"0\\": \\"\xe6\x94\xbb\xe5\x87\xbb\xe5\x8a\x9b\xe6\x8f\x90\xe5\x8d\x87\\"}"},"finish_reason":"stop"}]}',
+            b'data: [DONE]',
+        ]
+
+        with patch('foxo.translation._session.post', side_effect=[resp_len, resp_ok]) as mock_post:
+            out, err = translate_ai_chunk(
+                [(0, '攻撃力アップ')],
+                'Translate to JSON',
+                api_key='sk-ok',
+                base_url='https://mock-reason-len.example.com/v1',
+                model='mock-reasoner',
+            )
+        self.assertEqual(err, '')
+        self.assertEqual(out, {0: '攻击力提升'})
+        self.assertEqual(mock_post.call_count, 2)
+        retry_payload = mock_post.call_args_list[1].kwargs['json']
+        self.assertGreaterEqual(retry_payload['max_tokens'], 2048)
+
+    def test_chunk_empty_content_under_json_mode_retries_without_response_format(self):
+        import foxo.translation as trans_mod
+
+        endpoint = 'https://mock-json-empty.example.com/v1/chat/completions'
+        with trans_mod._json_mode_lock:
+            trans_mod._json_mode_unsupported.discard(endpoint)
+
+        resp_empty = MagicMock()
+        resp_empty.status_code = 200
+        resp_empty.headers = {'content-type': 'text/event-stream; charset=utf-8'}
+        resp_empty.iter_lines.return_value = [
+            b'data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}]}',
+            b'data: [DONE]',
+        ]
+
+        resp_ok = MagicMock()
+        resp_ok.status_code = 200
+        resp_ok.headers = {'content-type': 'text/event-stream; charset=utf-8'}
+        resp_ok.iter_lines.return_value = [
+            b'data: {"choices":[{"delta":{"content":"{\\"0\\": \\"\xe7\xa1\xae\xe8\xae\xa4\xe7\x9b\xae\xe6\xa0\x87\\"}"},"finish_reason":"stop"}]}',
+            b'data: [DONE]',
+        ]
+
+        with patch('foxo.translation._session.post', side_effect=[resp_empty, resp_ok]) as mock_post:
+            out, err = translate_ai_chunk(
+                [(0, 'ターゲット確認')],
+                'Translate to JSON',
+                api_key='sk-ok',
+                base_url='https://mock-json-empty.example.com/v1',
+                model='mock-chat',
+            )
+        self.assertEqual(err, '')
+        self.assertEqual(out, {0: '确认目标'})
+        self.assertEqual(mock_post.call_count, 2)
+        first_payload = mock_post.call_args_list[0].kwargs['json']
+        retry_payload = mock_post.call_args_list[1].kwargs['json']
+        self.assertEqual(first_payload.get('response_format'), {'type': 'json_object'})
+        self.assertNotIn('response_format', retry_payload)
+
+    def test_chunk_400_unsupported_thinking_param_strips_and_retries(self):
+        bad_resp = MagicMock()
+        bad_resp.status_code = 400
+        bad_resp.json.return_value = {'error': {'message': 'Unknown parameter: thinking'}}
+
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.headers = {'content-type': 'application/json'}
+        ok_resp.json.return_value = {
+            'choices': [{'message': {'content': '{"0": "完成"}'}}]
+        }
+
+        with patch.dict(config, {'ai_disable_thinking': True}), \
+             patch('foxo.translation._session.post', side_effect=[bad_resp, ok_resp]) as mock_post:
+            out, err = translate_ai_chunk(
+                [(0, '完了')],
+                'Translate to JSON',
+                api_key='sk-ok',
+                base_url='https://api.deepseek.com/v1',
+                model='deepseek-flash',
+            )
+        self.assertEqual(err, '')
+        self.assertEqual(out, {0: '完成'})
+        self.assertEqual(mock_post.call_count, 2)
+        first_payload = mock_post.call_args_list[0].kwargs['json']
+        retry_payload = mock_post.call_args_list[1].kwargs['json']
+        self.assertEqual(first_payload.get('thinking'), {'type': 'disabled'})
+        self.assertNotIn('thinking', retry_payload)
 
 
 if __name__ == '__main__':

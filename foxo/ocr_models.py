@@ -6,8 +6,16 @@ import requests
 from foxo import config as _config_mod
 
 JAPAN_REC_ONNX_NAME = 'japan_PP-OCRv4_rec_mobile.onnx'
+JAPAN_REC_FP16_ONNX_NAME = 'japan_PP-OCRv4_rec_mobile_fp16.onnx'
+DET_FP16_ONNX_NAME = 'ch_PP-OCRv4_det_infer_fp16.onnx'
 JAPAN_REC_DICT_NAME = 'japan_dict.txt'
 JAPAN_REC_MIN_BYTES = 1_000_000
+FP16_MIN_BYTES = 500_000
+FP16_DEFAULT_OP_BLOCK_LIST = (
+    'Softmax', 'LayerNormalization', 'BatchNormalization',
+    'ReduceMean', 'ReduceSum', 'Pow', 'Sqrt', 'Div',
+    'Resize', 'TopK', 'NonMaxSuppression',
+)
 
 JAPAN_REC_ONNX_URLS = (
     'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv4/rec/japan_PP-OCRv4_rec_mobile.onnx',
@@ -59,6 +67,78 @@ def get_japan_rec_model_paths():
 def is_japan_rec_model_ready() -> bool:
     """判断本地日文 PP-OCRv4 识别模型是否已就绪"""
     return get_japan_rec_model_paths()[0] is not None
+
+
+def get_fp16_sibling_path(onnx_path: str) -> str:
+    """若同目录下存在对应的 *_fp16.onnx 模型文件且体积有效则返回之，否则原样返回原路径"""
+    if not onnx_path:
+        return onnx_path
+    root, ext = os.path.splitext(onnx_path)
+    if not root or ext.lower() != '.onnx':
+        return onnx_path
+    if root.endswith('_fp16'):
+        return onnx_path
+    fp16_path = f'{root}_fp16{ext}'
+    try:
+        if os.path.isfile(fp16_path) and os.path.getsize(fp16_path) >= FP16_MIN_BYTES:
+            return fp16_path
+    except OSError:
+        pass
+    return onnx_path
+
+
+def get_det_fp16_model_path():
+    """查找本地或内置打包目录中的 DirectML FP16 检测模型，不存在返回 None"""
+    candidates = [get_ocr_models_dir()]
+    bundle_dir = getattr(_config_mod, 'BUNDLE_DIR', '')
+    if bundle_dir:
+        bundle_ocr_dir = os.path.join(bundle_dir, 'models', 'ocr')
+        if bundle_ocr_dir not in candidates:
+            candidates.append(bundle_ocr_dir)
+    for folder in candidates:
+        if not folder or not os.path.isdir(folder):
+            continue
+        p = os.path.join(folder, DET_FP16_ONNX_NAME)
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) >= FP16_MIN_BYTES:
+                return p
+        except OSError:
+            continue
+    return None
+
+
+def convert_onnx_to_fp16(src_path: str, dst_path: str, op_block_list=None) -> str:
+    """离线将 FP32 ONNX 模型转为 FP16（保留输入输出 FP32 接口与自定义 metadata，原子写盘）"""
+    import onnx
+    from onnxconverter_common.float16 import convert_float_to_float16
+
+    model = onnx.load(src_path)
+    orig_props = {p.key: p.value for p in model.metadata_props}
+    block = list(FP16_DEFAULT_OP_BLOCK_LIST if op_block_list is None else op_block_list)
+    fp16_model = convert_float_to_float16(
+        model,
+        keep_io_types=True,
+        op_block_list=block,
+    )
+    existing_keys = {p.key for p in fp16_model.metadata_props}
+    for k, v in orig_props.items():
+        if k not in existing_keys:
+            entry = fp16_model.metadata_props.add()
+            entry.key = k
+            entry.value = v
+
+    os.makedirs(os.path.dirname(os.path.abspath(dst_path)), exist_ok=True)
+    tmp_path = dst_path + '.tmp'
+    try:
+        onnx.save(fp16_model, tmp_path)
+        os.replace(tmp_path, dst_path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+    return dst_path
 
 
 def _onnx_has_character_meta(onnx_path: str) -> bool:

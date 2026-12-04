@@ -34,8 +34,10 @@ except Exception:
     _WINRT_AVAILABLE = False
 
 _engine_cache = {}
+_avail_langs_cache = None
 _engine_lock = threading.Lock()
 _winrt_executor = None
+_winrt_loop = None
 _re_cjk = re.compile(
     r'[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF'
     r'\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]'
@@ -59,13 +61,27 @@ def is_available():
     return _WINRT_AVAILABLE
 
 
+def clear_language_cache():
+    """清除已缓存的 WinRT 可用语言列表（测试或系统语言包热更新时调用）"""
+    global _avail_langs_cache
+    with _engine_lock:
+        _avail_langs_cache = None
+
+
 def get_available_languages():
     """返回系统已安装的 Windows OCR 语言标签列表，如 ['en-US', 'ja', 'zh-Hans-CN']"""
+    global _avail_langs_cache
     if not _WINRT_AVAILABLE:
         return []
+    with _engine_lock:
+        if _avail_langs_cache is not None:
+            return list(_avail_langs_cache)
     try:
         langs = _OcrEngine.available_recognizer_languages
-        return [str(lang.language_tag) for lang in langs]
+        tags = [str(lang.language_tag) for lang in langs]
+        with _engine_lock:
+            _avail_langs_cache = list(tags)
+        return tags
     except Exception:
         return []
 
@@ -119,20 +135,33 @@ def _get_engine(lang_code):
 
 
 def _join_ocr_words(words):
-    """智能拼接 WinRT OCR 词元：CJK 字符相邻时不插空格，英文单词之间保留空格"""
+    """智能拼接 WinRT OCR 词元：CJK 字符与紧邻数值/小数点/百分号不插空格，英文单词间保留空格"""
     parts = []
+    prev_rect = None
     for w in words:
         t = (w.text or '').strip()
         if not t:
             continue
+        cur_rect = getattr(w, 'bounding_rect', None)
         if not parts:
             parts.append(t)
+            prev_rect = cur_rect
             continue
         prev = parts[-1]
-        if _re_cjk.search(prev[-1]) or _re_cjk.search(t[0]):
-            parts.append(t)
-        else:
-            parts.append(' ' + t)
+        p_ch = prev[-1]
+        c_ch = t[0]
+        join_tight = False
+        if _re_cjk.search(p_ch) or _re_cjk.search(c_ch):
+            join_tight = True
+        elif (p_ch.isdigit() and c_ch in '%％.') or (p_ch == '.' and c_ch.isdigit()):
+            join_tight = True
+        elif p_ch.isdigit() and c_ch.isdigit() and prev_rect is not None and cur_rect is not None:
+            gap_x = float(cur_rect.x) - float(prev_rect.x + prev_rect.width)
+            h_min = min(float(prev_rect.height or 0.0), float(cur_rect.height or 0.0))
+            if gap_x <= max(3.0, h_min * 0.45):
+                join_tight = True
+        parts.append(t if join_tight else (' ' + t))
+        prev_rect = cur_rect
     return ''.join(parts)
 
 
@@ -175,9 +204,12 @@ def _trim_leading_icon_words(words):
     return cur
 
 
-async def _recognize_async(engine, rgba_bytes, width, height):
+async def _recognize_async(engine, rgba_buf, width, height):
     writer = _DataWriter()
-    writer.write_bytes(rgba_bytes)
+    try:
+        writer.write_bytes(rgba_buf)
+    except TypeError:
+        writer.write_bytes(bytes(rgba_buf))
     ibuffer = writer.detach_buffer()
     bitmap = _SoftwareBitmap.create_copy_from_buffer(
         ibuffer,
@@ -220,18 +252,31 @@ def _get_winrt_executor():
         return _winrt_executor
 
 
-def _recognize_on_dedicated_thread(rgba_bytes, width, height, lang):
+def _get_winrt_loop():
+    """在专用 WinRT OCR 线程上复用常驻事件循环，避免每次识别重复创建/销毁 EventLoop"""
+    global _winrt_loop
+    if _winrt_loop is None or _winrt_loop.is_closed():
+        _winrt_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(_winrt_loop)
+    return _winrt_loop
+
+
+def _recognize_on_dedicated_thread(rgba_buf, width, height, lang):
+    global _winrt_loop
     engine = _get_engine(lang)
     if engine is None:
         return None
+    loop = _get_winrt_loop()
     try:
-        return asyncio.run(_recognize_async(engine, rgba_bytes, width, height))
+        return loop.run_until_complete(_recognize_async(engine, rgba_buf, width, height))
     except RuntimeError:
-        loop = asyncio.new_event_loop()
         try:
-            return loop.run_until_complete(_recognize_async(engine, rgba_bytes, width, height))
-        finally:
             loop.close()
+        except Exception:
+            pass
+        _winrt_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(_winrt_loop)
+        return _winrt_loop.run_until_complete(_recognize_async(engine, rgba_buf, width, height))
 
 
 def recognize(img_rgb, lang='ja'):
@@ -250,19 +295,32 @@ def recognize(img_rgb, lang='ja'):
     if h < 4 or w < 4:
         return []
 
-    # 转为 RGBA8（alpha=255）
-    if img_rgb.ndim == 2:
-        rgba = np.stack([img_rgb, img_rgb, img_rgb, np.full((h, w), 255, dtype=np.uint8)], axis=-1)
-    elif img_rgb.shape[2] == 3:
-        alpha = np.full((h, w, 1), 255, dtype=np.uint8)
-        rgba = np.concatenate([img_rgb, alpha], axis=-1)
-    else:
-        rgba = img_rgb[:, :, :4]
-    rgba_bytes = np.ascontiguousarray(rgba, dtype=np.uint8).tobytes()
+    # 转为 RGBA8（优先 OpenCV SIMD 一次转换，避免逐次拼接与 .tobytes() 额外全帧拷贝）
+    rgba = None
+    if img_rgb.dtype == np.uint8 and (img_rgb.ndim == 2 or img_rgb.shape[2] == 3):
+        try:
+            import cv2
+            if img_rgb.ndim == 2:
+                rgba = cv2.cvtColor(img_rgb, cv2.COLOR_GRAY2RGBA)
+            else:
+                rgba = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2RGBA)
+        except Exception:
+            rgba = None
+    if rgba is None:
+        if img_rgb.ndim == 2:
+            rgba = np.stack([img_rgb, img_rgb, img_rgb, np.full((h, w), 255, dtype=np.uint8)], axis=-1)
+        elif img_rgb.shape[2] == 3:
+            alpha = np.full((h, w, 1), 255, dtype=np.uint8)
+            rgba = np.concatenate([img_rgb, alpha], axis=-1)
+        else:
+            rgba = img_rgb[:, :, :4]
+
+    rgba_contig = np.ascontiguousarray(rgba, dtype=np.uint8)
+    rgba_buf = memoryview(rgba_contig).cast('B')
 
     try:
         executor = _get_winrt_executor()
-        fut = executor.submit(_recognize_on_dedicated_thread, rgba_bytes, w, h, lang)
+        fut = executor.submit(_recognize_on_dedicated_thread, rgba_buf, w, h, lang)
         return fut.result(timeout=15)
     except Exception as e:
         print(f'[WinRT OCR] 识别异常: {e}')

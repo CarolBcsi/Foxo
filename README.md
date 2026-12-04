@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src=".github/assets/hero-zh.svg" alt="Foxo — 零注入、反作弊安全的实时游戏 UI 原地覆盖翻译工具" width="100%">
+<img src=".github/assets/hero-zh.svg" alt="Foxo — 零注入、更安全的实时游戏 UI 原地覆盖翻译工具" width="100%">
 
 <br/>
 
@@ -8,18 +8,18 @@
 
 <br/>
 
-<img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-DC7B45?style=flat-square&labelColor=292524" alt="Windows 10 / 11">
-<img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=292524" alt="Python 3.9+">
-<img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%20Warm%20Porcelain-DC7B45?style=flat-square&labelColor=292524" alt="PySide6 Warm Porcelain UI">
-<img src="https://img.shields.io/badge/OCR-DirectML%20GPU%20%C2%B7%20PP--OCRv4%20%2F%20WinRT-57534E?style=flat-square&labelColor=292524" alt="DirectML GPU PP-OCRv4 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.1.0-B55E31?style=flat-square&labelColor=292524" alt="Version v0.1.0">
-<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-059669?style=flat-square&labelColor=292524" alt="MIT License"></a>
+<img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-FF9500?style=flat-square&labelColor=1D1D1F" alt="Windows 10 / 11">
+<img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
+<img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
+<img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
+<img src="https://img.shields.io/badge/Version-v0.2.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.2.0">
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-21833B?style=flat-square&labelColor=1D1D1F" alt="MIT License"></a>
 
 </div>
 
-> **零注入、反作弊安全的 Windows PC 游戏实时原地覆盖翻译工具**
+> **零注入、更安全的 Windows PC 游戏实时原地覆盖翻译工具**
 >
-> 基于 [时译 (shiyi-overlay-trans)](https://github.com/Tangruwo/shiyi-overlay-trans)（MIT）深度重构与演进，专注日服与外服游戏 UI 场景：固定界面稳如原生，点击详情局部刷新，词库直替毫秒出字。
+> 面向日服与外服 PC 游戏 UI 场景深度打造：支持 **网络翻译 / 本地离线** 一键切换、DirectML FP16 显卡加速与 `rapidfuzz` 毫秒级词库直替，固定界面稳如原生，点击详情局部刷新。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -29,7 +29,6 @@
 
 <div align="center">
   <img src=".github/assets/ui-showcase.png" alt="Foxo 主控窗口与设置面板预览" width="100%">
-  <p><sub><b>Warm Porcelain &amp; Soft Fox Ginger</b> 视觉语言：暖瓷白多层表面与淡柔狐毛橙强调，全 <code>QPainter</code> 自绘 60fps 动效，全局免版权 <code>Noto Sans SC</code> 字体，支持「简约 / 专业」设置模式实时切换。</sub></p>
 </div>
 
 <div align="center">
@@ -44,27 +43,31 @@
 
 ### 《蓝色星原：旅谣》开箱即用调优默认参数
 
-软件已按 3D 动态背景与高密度描边日文 UI 预设好最优默认配置，无需再在多档场景预设之间反复切换（专业模式下仍支持按需微调）：
+软件已按 3D 动态背景与高密度描边日文 UI 预设好最优默认配置，无需在多档场景预设之间反复切换（专业模式下仍支持按需微调）：
 
 | 模块 | 默认参数 | 说明 |
 | :--- | :--- | :--- |
-| **OCR 识别分辨率** | 全屏 `1280 px` / 字幕 `896 px` | 保留小字描边细节；RapidOCR `unclip_ratio=1.5/1.4` 配合边框收紧，贴合原字尺寸 |
-| **显卡加速与日文模型** | `DirectML GPU` + `japan_PP-OCRv4` | 自动优先走 GPU 日文轻量模型与脏矩形增量裁剪，未就绪时自动回退 WinRT |
-| **轮询与帧差节奏** | 全屏 `150 ms` / 字幕 `100 ms` / 稳定 `500 ms` | `1 帧` 快速触发，切页实时响应，3D 动画背景不反复跳动 |
-| **AI 高并发极速** | `16` 最大在途并发 · 短词 `2` 条/片 | 长句独立 1 条快车道优先，同前缀共享服务端 Prompt Cache |
-| **专属词库包** | 默认启用 `azur_promilia`（`86%` 模糊阈值） | 354 条专有名词 + 247 条技能/灵子/装备描述优先 0ms 直替 |
+| **OCR 识别分辨率** | 全屏 `1280 px` / 字幕 `896 px` | 保留小字描边细节；RapidOCR `unclip_ratio=15/14` 配合边框收紧，贴合原字尺寸 |
+| **显卡加速与 FP16 模型** | `DirectML GPU FP16` + `japan_PP-OCRv4` | 自动优先走半精度 GPU 6 桶定形推理与框级脏区跳过，未就绪时无缝回退 WinRT |
+| **轮询与前景门控** | 全屏 `150 ms` / 字幕 `100 ms` / 稳定 `500 ms` | DXGI 静止帧免回退 + OpenCV SIMD 脏矩形，应用窗口失焦自动清屏暂停、切回恢复 |
+| **AI 自适应流式并发** | `8` 最大并发 · 短词 `6` 条/片 | 长句快车道 + 静态系统提示词前缀共享 **Prompt Cache**，高首字延迟自动合并单批 |
+| **专属词库包** | 默认启用 `azur_promilia`（`v1.6.2`，`86%` 阈值） | `528` 条 AI 核心术语 + `1,777` 条技能/灵子/装备/料理/奇波/家园天赋 0ms 本地直替 |
 
-### DirectML 显卡加速与日文 PP-OCRv4 智能路由
+### DirectML FP16 显卡加速与混合 OCR 引擎
 
-- **智能路由 (`ocr_engine='auto'`)**：在检测到 `DirectML` GPU（`onnxruntime-directml`，兼容 NVIDIA / AMD / Intel 独显与核显）与本地日文轻量识别模型（`models/ocr/japan_PP-OCRv4_rec_mobile.onnx`）均已就绪时，自动优先走 RapidOCR GPU（`enable_mem_pattern=False` + 线程安全推理），兼顾低延迟与游戏描边字体识别率；未就绪或异常时无缝自动回退至零显存占用的 Windows 原生 WinRT OCR 或 CPU RapidOCR。
-- **一键镜像按需下载**：无需随包内置大体积权重，可在 **设置 -> 性能** 一键从 ModelScope / HuggingFace 双镜像拉取日文 PP-OCRv4 模型与词典至运行时 `models/ocr/` 目录。
+- **半精度 GPU 6 桶定形推理 (`ocr_directml_fp16=True`)**：随包预置 `japan_PP-OCRv4_rec_mobile_fp16.onnx`（体积缩减约 `49%`，异常时自动回退 FP32；检测模型保持 FP32 确保小字检出率）。识别阶段按行宽分组进入 `6` 个预热定长桶（窄行 `8x` `320/512/640`、宽行 `4x` `896/1152/1536`）并复用预分配张量，同时结合固定形状检测与脏矩形跳过未变化的旧文本框，大幅降低切屏延迟。
+- **智能路由与开箱内置 (`ocr_engine='auto'`)**：检测到 `DirectML` GPU（兼容 NVIDIA / AMD / Intel 独显与核显）与本地日文模型就绪时自动优先启用 RapidOCR GPU（`enable_mem_pattern=False` + 线程安全推理）；未就绪时自动回退零显存占用的 Windows 原生 WinRT OCR（支持大图条带防漏检）或 CPU RapidOCR。单文件 `Foxo.exe` 已完整内置模型与词典，无需额外下载即可直接运行；源码用户也可在 **设置 -> 性能** 一键拉取至 `models/ocr/`。
 
-### AI 高并发极速模式、测试面板与 OCR 噪点净化
+### 网络 / 本地双模式、高速缓存与词库引擎
 
-- **AI 高并发极速模式（`ai_turbo_concurrency`，默认开启）**：`plan_ai_chunks` 将长句（`>= 45` 字）优先拆入 1 条/批独立快车道，短词按细粒度小分片（`ai_turbo_chunk_size` 默认 `2`，可调 `1~6`）通过有界滑动窗口（`ai_max_concurrency` 默认 `16`，可调 `2~32`；底层 `32` 线程与 `32/48` HTTP 连接池）并发请求并共享同一排序 **Prompt Cache** 前缀，配合 `warmup_ai_connection` 提前建立 TLS/Keep-Alive 连接与 `429` 限流抖动重试，大幅压缩整屏等待时间。
-- **SSE 逐条流式上屏与实时评测弹窗**：`translate_ai_chunk` 边解析增量 JSON 键值对边通知覆盖层渲染；主控台底部状态条实时展示当前模型与首字延迟（TTFT）；点击设置页 **测试日译中效果** 即开实时测速窗，显示首字延迟（TTFT）、吞吐速度（`tok/s`）与总耗时。
-- **OCR 图标噪点净化与零残留切页**：`ocr_winrt.py` 的 `_trim_leading_icon_words` 在词元级按间距与高度比剥离行首 UI 图标误识；`worker.py` 的 `_clean_ocr_text` 与 `_is_ocr_noise_garbage` 结合词库优先策略过滤前导杂符、孤立数字、`0000000` 与 HUD 长 UID 噪点；`overlay.py` 切页时清理全部游离旧标签并配合 `_score_winrt_retention` 杜绝残留与同页闪烁。
-- **SQLite WAL 持久缓存**：翻译结果保存在 `data/translate_cache.db`（WAL 模式），重复菜单零延迟零费用；在 **设置 -> 性能** 中可查看实际磁盘占用并安全执行 `VACUUM` 清理。
+- **网络 / 本地双模式 (`translation_mode`)**：主页右上角支持一键切换 **网络翻译** 与 **本地翻译**。本地模式不校验、不调用任何在线 API，完全离线利用游戏词库包、通用词典与本地持久化缓存进行匹配，未命中条目保持原文不遮挡。
+- **2048 条 L1 内存 LRU + SQLite WAL 持久缓存**：热点读取直接命中内存 `OrderedDict`（零 SQLite 事务开销），配合 `last_used_at` 延迟批量写回、AI/MT `tier` 隔离与真 LRU 淘汰；可在 **设置 -> 性能** 查看实际磁盘占用并执行 `VACUUM` 空间回收。
+- **`rapidfuzz` C++ SIMD 加速与抗锯齿文本净化**：词库模糊/前缀匹配及跨帧文本留存校验均优先启用 `rapidfuzz.distance.Indel`（相对纯 Python 提速约 `53x`，并保留 `SequenceMatcher` 兜底）；`ocr_winrt.py` 剥离行首 UI 图标误识，`worker.py` 隔离 `所持数：0` / `キボの満腹度+30` 等独立属性行、续行合并短尾描述并拦截 `0000000` / 长 HUD UID 噪点。
+
+### AI 自适应并发、极简扁平界面与覆盖层体验
+
+- **AI 高并发与实时测速弹窗**：跨屏固定确定性 System Prompt（稳定命中服务端 **Prompt Cache**），每片动态注入经单遍词边界正则筛选的相关术语并支持 `response_format=json_object` 自动回退；切页或失焦时强关在途 HTTP Socket 立即让位。主控台底部实时显示当前模型与首字延迟（`TTFT`），点击 **测试日译中效果** 即开实时测速窗展示 `TTFT`、`tok/s` 与总耗时。
+- **900x636 极简扁平单窗与托盘常驻**：采用暖瓷白画布（`#FFF4F0`）+ 分层柔底（`#F9ECE6`）+ System Orange（`#FF9500`）单色线条 Logo，顶部选项卡在「主页双栏工作台」与「设置面板」间带方向感滑切；自带搜索与行级动效的「选择应用窗口」弹窗；点击右上角关闭按钮自动最小化至 Windows 系统托盘继续驻留。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -73,14 +76,14 @@
 ## 工作原理与安全边界
 
 <div align="center">
-  <img src=".github/assets/pipeline-zh.svg" alt="Foxo 四阶段实时翻译管线" width="100%">
+  <img src=".github/assets/pipeline-zh.svg" alt="Foxo 零注入实时翻译管线" width="100%">
 </div>
 
 | 底层机制 | 实现模块 | 工程保障 |
 | :--- | :--- | :--- |
-| **`WS_EX_TRANSPARENT \| WS_EX_NOACTIVATE`** | `foxo/capture.py` / `foxo/ui/overlay.py` | 透明覆盖层对鼠标点击完全穿透且永不抢占游戏焦点；绝不注入 DLL、不读写内存、不挂钩渲染管线，对 ACE / NGS 等内核级反作弊零侵入。 |
-| **`WDA_EXCLUDEFROMCAPTURE`** | `foxo/capture.py` / `foxo/dxgi_capture.py` | Windows 10 (2004+) / 11 原生截屏隔离：玩家屏幕可见清晰中文译文，DXGI / mss 每次采到的仍是纯净原版游戏画面，彻底避免自捕获循环闪烁。 |
-| **物理像素坐标系 + 后台全异步** | `foxo/worker.py` / `foxo/ui/overlay.py` | 截图、脏矩形合并、WinRT 单线程 COM OCR / RapidOCR 与网络请求全部留在后台线程；125% / 150% / 200% 高 DPI 多屏环境统一按屏幕 DPR 双向换算，杜绝覆盖偏移。 |
+| **零注入与无焦点穿透 (`WS_EX_TRANSPARENT \| WS_EX_NOACTIVATE`)** | `foxo/capture.py` / `foxo/ui/overlay.py` | 全程作为独立外部窗口运行，绝不注入 DLL、绝不读写目标进程内存、绝不修改游戏文件或挂钩渲染管线；覆盖层完全鼠标穿透且永不抢占游戏焦点，零注入更安全。 |
+| **原生截屏隔离 (`WDA_EXCLUDEFROMCAPTURE`)** | `foxo/capture.py` / `foxo/dxgi_capture.py` | Windows 10 (2004+) / 11 原生显示亲和性隔离：玩家屏幕可见清晰中文译文，DXGI / mss 每次采集到的仍是纯净原版游戏画面，彻底避免译文遮挡原文导致的闪烁循环。 |
+| **前台门控与后台全异步** | `foxo/capture.py` / `foxo/worker.py` / `foxo/ui/overlay.py` | 截图、SIMD 脏矩形合并、OCR 与网络 IO 全部留在后台线程；应用窗口模式通过 `GetForegroundWindow` 与 DWM 可见边界裁剪实现切出自动清屏暂停、切回自动恢复，高 DPI 多屏按物理像素 DPR 双向换算并使用 WCAG 对比度字色与批绘合并刷新。 |
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -93,8 +96,8 @@
 - **操作系统**：Windows 10 (2004+) / Windows 11
 - **Python**：3.9 及以上版本（源码运行）
 - **OCR 后端与显卡加速（可选）**：
-  - 安装 `onnxruntime-directml>=1.19.0` 并在 **设置 -> 性能** 一键下载日文 PP-OCRv4 模型（存放于运行期 `models/ocr/`，已纳入 `.gitignore`），即可启用 DirectML GPU 加速与抗描边日文识别；
-  - 或在 Windows「设置 -> 时间和语言 -> 语言和区域」确认已安装 **日语** 语言包，以启用零显存占用的原生 WinRT OCR；未就绪时会自动回退至 CPU RapidOCR。
+  - 安装 `onnxruntime-directml>=1.19.0` 并启用默认内置或按需下载的日文 PP-OCRv4 模型（FP16 + FP32 存放于 `models/ocr/`），即可启用 DirectML GPU 加速与抗描边日文识别；
+  - 或在 Windows「设置 -> 时间和语言 -> 语言和区域」确认已安装 **日语** 语言包，以启用零显存占用的原生 WinRT OCR；未就绪时自动回退至 CPU RapidOCR。
 
 ### 方式一：从源码运行
 
@@ -103,7 +106,7 @@
 python -m venv .venv
 .venv\Scripts\activate
 
-# 2. 安装基础依赖
+# 2. 安装核心依赖（已包含 PySide6、dxcam、rapidfuzz、rapidocr 等）
 pip install -r requirements.txt
 
 # （可选）启用 DirectML GPU 显卡加速 RapidOCR（支持 NVIDIA / AMD / Intel）
@@ -116,16 +119,16 @@ python -m foxo
 
 ### 方式二：单文件便携版（`Foxo.exe`）
 
-- 通过 `pyinstaller foxo.spec --clean --noconfirm` 构建的 `dist/Foxo.exe` 为单文件绿色程序。
-- 首次启动会自动将内置的 `data/*.json` 与词库包初始化到 `Foxo.exe` 同级 `data/` 目录（绝不覆盖用户已有修改），`config.json` 与 `translate_cache.db` 均保存在程序同级目录。
+- 通过 `pyinstaller foxo.spec --clean --noconfirm` 构建的 `dist/Foxo.exe` 为单文件绿色程序，已随包内置 DirectML 运行库与日文 PP-OCRv4（FP16 / FP32）模型及词典，普通用户双击即可直接运行，无需安装 Python 或再联网下载 `models/ocr/`。
+- 首次启动会自动将内置的 `data/**/*.json` 种子词典与游戏词库包复制到 `Foxo.exe` 同级 `data/` 目录（绝不覆盖用户已有修改），`config.json` 与 `translate_cache.db` 保存在程序同级目录。
 - 设置页 **关于** 分页支持 GitHub 官方源与国内镜像源自动回退检查更新与一键替换升级。
 
 ### 游戏内推荐配置流程
 
 1. 将目标游戏设为 **无边框窗口化（Borderless Windowed）**（独占全屏下系统级悬浮窗无法置顶显示）。
-2. 打开右上角设置图标 -> **翻译源**，选择 **AI 智能翻译** 并在 **快捷预设** 中点选常用服务（如 **百炼 Qwen-Flash** 或 **DeepSeek Flash**），填入 API Key；也可切换 **免配置免费体验** 或连接本地 **Ollama**。
-3. 回到主控窗口，确认翻译方向（默认 `日语 JA -> 简体中文 ZH`），点选 **全屏翻译**、**应用窗口翻译**（绑定游戏窗口）或 **选取翻译**（可开启 **一句话模式** 合并整框字幕）。
-4. 点击 **开始翻译** 或在游戏内直接通过 `F6` / `F7` / `F8` 控制。
+2. 打开顶部 **设置 -> 翻译源**，选择 **AI 智能翻译** 并在 **快捷预设** 中点选常用服务（如 **百炼 Qwen-Flash** 或 **DeepSeek Flash**），填入 API Key；也可切换 **免配置免费体验**、连接本地 **Ollama**，或直接在主页切换为 **本地翻译** 纯离线运行。
+3. 在 **主页** 确认翻译方向（`日语 JA -> 简体中文 ZH`），选择 **全屏翻译**、**应用窗口翻译**（自带搜索弹窗一键绑定窗口）或 **选取翻译**（可开启 **一句话模式** 合并整框字幕）。
+4. 点击 **开始翻译** 或通过 `F6` / `F7` / `F8` / `F9` 控制；关闭窗口时默认缩小至系统托盘继续运行，可通过托盘菜单完全退出。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -133,13 +136,14 @@ python -m foxo
 
 ## 全局热键
 
-在游戏窗口前台运行时随时可用（无需切出游戏）：
+在 **设置 -> 快捷键** 中支持录入自定义组合键并自动检测冲突与系统占用，默认配置如下（无需切出游戏即可随时响应）：
 
-| 热键 | 功能 | 说明 |
+| 默认热键 | 功能 | 说明 |
 | :--- | :--- | :--- |
-| <kbd>F6</kbd> | **开关翻译** | 全局启动或停止后台截屏与翻译流水线 |
+| <kbd>F6</kbd> | **开始 / 停止自动翻译** | 全局启动或停止后台截屏与持续翻译流水线；开启自动翻译期间 `F9` 自动禁用防冲突 |
 | <kbd>F7</kbd> | **隐身 / 恢复覆盖层** | 仅隐藏或恢复译文覆盖层，不中断后台状态（跑图战斗时一键隐身） |
-| <kbd>F8</kbd> | **立即抢占重扫** | 强制丢弃进行中的旧帧并立刻对当前画面执行一次完整识别与翻译 |
+| <kbd>F8</kbd> | **强制刷新画面** | 强制丢弃进行中的旧帧并立刻对当前画面执行一次完整识别与翻译 |
+| <kbd>F9</kbd> | **单页按键翻译** | 关闭自动翻译时激活：按一次仅识别并翻译当前页面，再按一次收起译文 |
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -149,7 +153,7 @@ python -m foxo
 
 ### 内置 AI 快捷预设（OpenAI 兼容接口）
 
-Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列表并保留自定义模型名），固定排序 System Prompt 与术语词典前缀以吃满服务端 **Prompt Cache**，并为支持深度思考的模型自动注入直出参数降低延迟：
+Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列表并保留自定义模型名），固定排序 System Prompt 与动态筛选术语前缀以兼顾 **Prompt Cache** 命中与首字速度，并为支持深度思考的模型自动注入直出参数降低延迟：
 
 | 预设名称 | 默认模型 | 接口 Base URL | 备注 |
 | :--- | :--- | :--- | :--- |
@@ -169,31 +173,31 @@ Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列�
 
 ### 三级游戏专属词库包引擎（`foxo/game_pack.py`）
 
-针对游戏技能升级、装备属性变化和 OCR 偶发错字，Foxo 设计了独立于大模型之外的三级本地直替引擎：
+针对游戏技能升级、装备属性变化、滚动框长文截断和 OCR 偶发错字，Foxo 设计了基于 `rapidfuzz` 加速的三级本地直替引擎：
 
-1. **专有名词精确直替（0 ms）**：先查当前激活词库包再查通用游戏词典（`data/game_dict.json`），支持 UI 装饰符归一化与无歧义片假名去浊音兜底。
-2. **数值参数化模板 `{0}`**：自动将日文技能/装备描述中的数字与百分比提取为占位符模板，升级后数值改变也能精准匹配并回填实时数值。
-3. **2-gram 倒排模糊直替**：对长文本描述建立 2-gram 倒排索引，容忍 OCR 识别错 1~2 个字符直接命中官方译文。
+1. **专有名词与静态词条精确直替（0 ms）**：先查当前激活词库包再查通用游戏词典（`data/game_dict.json`），支持 `NFKC` / 全角数字整理、`+N` / `+N%` / `Lv.N` 强化后缀剥离回拼、`2/4点セット` 套装前缀分段，以及无歧义片假名去浊音兜底。
+2. **数值参数化模板 `{0}`**：自动将日文技能/装备/因子描述中的数字与百分比提取为占位符模板（支持跨语序一对一映射），数值升级也能精准匹配并回填实时数值。
+3. **2-gram 倒排模糊与截断前缀补全**：借助 `rapidfuzz` SIMD 与 512 条有界模糊 LRU 缓存加速长文本容错匹配，并可在滚动详情框只露出前半段原文时自动补全完整中文效果。
 
-已内置 **《蓝色星原：旅谣》(Azur Promilia JP)** 词库包（`data/packs/azur_promilia.json`，含 `354` 条日汉专有名词 + `247` 条技能/灵子/装备描述直替）与 BWIKI 官方中文参考库（`data/references/azur_promilia.json`，收录 `1,758` 条装备、牵绊礼物、道具、料理、奇波与鞍具资料）。点击设置页 **编辑词库 / 技能直替** 即可在三标签交互表格中搜索、单独启停词条、对照参考库配对或批量导入 CSV / TSV / JSON。
+已内置 **《蓝色星原：旅谣》(Azur Promilia JP)** 词库包（`data/packs/azur_promilia.json`，`v1.6.2`，含 `528` 条 AI 核心术语与 `1,777` 条技能/灵子/职业横幅/全星级装备与词条/料理/奇波特性与因子/家园天赋直替）及 `1,758` 条 BWIKI 官方中文参考库（`data/references/azur_promilia.json`）。点击顶部 **词库管理** 即可在三标签交互表格中搜索、单独启停词条、对照参考库配对或批量导入 CSV / TSV / JSON。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
 </div>
 
 <details>
-<summary><b>设计语言与动效系统（Warm Porcelain &amp; Soft Fox Ginger）</b></summary>
+<summary><b>界面设计规范与动效系统</b></summary>
 
 <br/>
 
 | 视觉维度 | 规范取值 | 实现位置 |
 | :--- | :--- | :--- |
-| **表面梯度** | `#FFFFFF` -> `#FDFCFB` -> `#FAF8F5` -> `#F6F3EF` | `foxo/ui/widgets.py` (`THEME`) |
-| **描边与分层** | `#EAE6E1`（浅分隔） / `#DDD7D0`（控件边框） / `#F8F6F3`（柔底卡片） | `foxo/ui/widgets.py` |
-| **品牌强调色** | 淡柔狐毛橙 `#DC7B45` / `#E8925E` / `#B55E31`，浅狐腹暖杏 `#FDF5EE` | `foxo/ui/widgets.py` & `foxo/logo.py` |
+| **表面体系** | 纯平暖白画布 `#FFF4F0` · 分组卡片/输入底 `#F9ECE6` · 选中浮层 `#FDF8F5` · 悬停洗色 `#F3E3DC` | `foxo/ui/widgets.py` (`THEME`) |
+| **描边与文字** | 细描边 `#EADAD3` / `#DECBC2` · 主字墨黑 `#1D1D1F` · 次字 `#57534E` · 辅助 `#8A827C` | `foxo/ui/widgets.py` |
+| **品牌强调色** | System Orange `#FF9500` / `#C46A00`，浅胶囊底 `#FAEBDD`，纯扁平圆角 `FO / XO` 矢量字标 | `foxo/ui/widgets.py` & `foxo/logo.py` |
 | **字体排印** | 免版权开源字体 `Noto Sans SC`（`SIL OFL 1.1`），Medium 500 / Bold 700，`PreferNoHinting` + 灰度平滑抗锯齿 | `foxo/ui/widgets.py` (`ui_font`) |
-| **动效档位** | 三档可调：轻快 (`performance`) / 均衡 (`balanced`) / 丰富 (`comfort`)，覆盖滑行指示器、阻尼滚轮、级联入场与按压物理曲线 | `foxo/ui/motion.py` |
-| **覆盖层默认样式** | 原位边缘底色采样融合、无边框、默认 `92%` 不透明度、字号按原文 `0.96x` 自绘抗锯齿 | `foxo/ui/overlay.py` & `foxo/color_sampler.py` |
+| **动效与布局** | `900x636` 顶部选项卡单窗 + 三档 60fps 动效（轻快 / 均衡 / 丰富），覆盖方向感知页面滑切、弹性开关与自绘胶囊滚动条 | `foxo/ui/motion.py` & `foxo/ui/settings_window.py` |
+| **覆盖层默认样式** | 原位边缘底色采样融合 + WCAG 对比度字色、无边框、默认 `92%` 不透明度、`0.80x` 基准字号与批绘合并 | `foxo/ui/overlay.py` & `foxo/color_sampler.py` |
 
 </details>
 
@@ -205,40 +209,41 @@ Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列�
 ```text
 Foxo/
 ├── foxo/
-│   ├── __main__.py              # 程序入口 (python -m foxo)
-│   ├── config.py                # 路径双态、蓝色星原默认配置与 11 项 AI 快捷预设
-│   ├── capture.py               # 窗口枚举、mss 截图、局部块帧差与 Win32 穿透/防自捕获
-│   ├── dxgi_capture.py          # DXGI 单实例高速截图与脏矩形合并/外扩
-│   ├── hotkey.py                # Windows 全局热键 (F6 / F7 / F8)
-│   ├── ocr_winrt.py             # Windows 原生 WinRT OCR 单线程后端与行首图标剥离
+│   ├── __main__.py              # 程序入口与托盘常驻生命周期管理 (python -m foxo)
+│   ├── config.py                # 路径双态、蓝色星原默认配置、默认热键 F6-F9 与 11 项 AI 预设
+│   ├── capture.py               # 窗口枚举、DWM 边界裁剪、前台门控、mss 截图与 Win32 穿透/防自捕获
+│   ├── dxgi_capture.py          # DXGI 单实例截图、静止帧零回退与 OpenCV SIMD 脏矩形合并
+│   ├── hotkey.py                # 可自定义全局热键 (F6-F9) 解析、冲突检测与录制挂起恢复
+│   ├── ocr_winrt.py             # Windows 原生 WinRT OCR 常驻事件循环与行首图标剥离
 │   ├── ocr_advanced.py          # RapidOCR 多尺度识别、DirectML 线程安全与时空滤波
-│   ├── ocr_models.py            # DirectML 检测与日文 PP-OCRv4 轻量模型镜像按需下载
-│   ├── color_sampler.py         # 原位 UI 边缘底色中位数采样与高对比字色计算
-│   ├── game_pack.py             # 游戏词库包三级直替引擎与中文参考库加载
-│   ├── translation.py           # 多源翻译、AI 高并发快车道分片与 Prompt Cache 固定前缀
-│   ├── translate_cache.py       # SQLite WAL 持久缓存与磁盘空间回收
-│   ├── worker.py                # 后台异步流水线（噪点净化 / 滑动窗口并发 / 抢占取消）
+│   ├── ocr_models.py            # DirectML FP16/FP32 检测与日文 PP-OCRv4 模型解析与镜像下载
+│   ├── color_sampler.py         # 原位边缘底色中位数采样、内角补采与 WCAG 高对比字色计算
+│   ├── game_pack.py             # rapidfuzz 加速三级词库直替引擎、截断补全与参考库加载
+│   ├── translation.py           # 多源翻译、静态+动态词表、TTFT 自适应并发与 Socket 强关取消
+│   ├── translate_cache.py       # 2048 条 L1 内存 LRU + SQLite WAL 持久化缓存与 VACUUM 回收
+│   ├── worker.py                # 后台流水线（FP16 6 桶推理 / 框级脏区跳过 / 噪点净化 / 单页模式）
 │   ├── state.py                 # 跨帧稳定态与锚定记录容器
 │   ├── updater.py               # GitHub 官方源与镜像源检测更新与自替换重启
 │   ├── i18n.py                  # 中英双语界面键值表
-│   ├── logo.py                  # 尖耳狐狸矢量图标生成与透明裁边处理
+│   ├── logo.py                  # 纯扁平圆角方框 FO/XO 矢量图标生成
 │   └── ui/
-│       ├── motion.py            # 60fps 动效引擎、平滑滚动、浮动指示器与级联入场
-│       ├── widgets.py           # 纯 QPainter 自绘组件库与暖瓷白浅色主题
-│       ├── settings_window.py   # 主控窗口、设置面板与托盘状态联动
-│       ├── overlay.py           # 原位底色融合透明置顶覆盖层（DPR 物理换算）
+│       ├── motion.py            # 60fps 动效引擎、双向平滑滚动条、浮动指示器与页面方向滑切
+│       ├── widgets.py           # 纯 QPainter 自绘组件库与暖白扁平主题
+│       ├── settings_window.py   # 900x636 单窗工作台、内嵌设置页、窗口搜索选择器与托盘联动
+│       ├── overlay.py           # 原位底色融合透明置顶覆盖层（DPR 换算与批绘合并）
 │       ├── game_dict_dialog.py  # 术语表 / 直替表 / 中文参考库三标签交互编辑器
 │       ├── region_selector.py   # 高 DPI 选区框选器
 │       └── welcome_wizard.py    # 引导向导窗口
 ├── data/
 │   ├── game_dict.json           # 通用游戏 UI 术语种子词典
 │   ├── packs/
-│   │   └── azur_promilia.json   # 《蓝色星原：旅谣》日服专有名词与直替词库包
+│   │   └── azur_promilia.json   # 《蓝色星原：旅谣》日服专有名词与直替词库包 (v1.6.2)
 │   └── references/
-│       └── azur_promilia.json   # 《蓝色星原：旅谣》BWIKI 官方中文参考库
-├── assets/                      # 程序运行期图标与翻译源标识资源
+│       └── azur_promilia.json   # 《蓝色星原：旅谣》BWIKI 官方中文参考库 (1,758 条)
+├── models/                      # 预置及按需下载的日文 PP-OCRv4 FP16/FP32 模型目录
+├── assets/                      # 程序运行期图标、字体与翻译源标识资源
 ├── tests/                       # pytest 单元测试与 OCR 基准调优脚本
-├── foxo.spec                    # PyInstaller 单文件打包配置
+├── foxo.spec                    # PyInstaller 单文件打包配置（含预置模型与 JSON 词库）
 ├── requirements.txt
 ├── pyproject.toml
 ├── run_foxo.bat
@@ -261,10 +266,9 @@ pyinstaller foxo.spec --clean --noconfirm
   <img src=".github/assets/divider.svg" alt="" width="100%">
 </div>
 
-## 致谢、作者与许可证
+## 致谢与许可证
 
-- **上游致谢**：基于开源项目 [Tangruwo/shiyi-overlay-trans (时译 v3.0)](https://github.com/Tangruwo/shiyi-overlay-trans) 二次开发与深度重构，感谢原作者的架构基础。
-- **作者**：[今天也困得想睡觉](https://space.bilibili.com/284856636)（Bilibili 主页）
+- **上游致谢**：感谢开源项目 [Tangruwo/shiyi-overlay-trans (时译 v3.0)](https://github.com/Tangruwo/shiyi-overlay-trans) 提供的架构基础与开源启发。
 - **开源协议**：本项目采用 [MIT License](LICENSE) 开源。
 
 <div align="center">

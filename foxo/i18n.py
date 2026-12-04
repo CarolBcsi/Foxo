@@ -136,6 +136,19 @@ _TRANSLATIONS = {
     # ===== 主窗口 =====
     '选择翻译模式': {'en': 'Select Translation Mode'},
     '· 支持全屏 / 窗口 / 选区': {'en': '· Fullscreen / Window / Region'},
+    '网络翻译': {'en': 'Online'},
+    '本地翻译': {'en': 'Local'},
+    '翻译模式说明': {'en': 'Translation Mode'},
+    '当前使用': {'en': 'Active'},
+    '当前：{mode}': {'en': 'Active: {mode}'},
+    '优先命中游戏词库包、通用术语词典与本地缓存；未命中条目自动调用已配置的在线翻译 API，并将新译文写入本地缓存。': {
+        'en': 'Matches game packs, glossary, and local cache first; falls back to the configured online API for unmatched text and saves results to local cache.'
+    },
+    '不调用任何网络 API，完全离线且零费用；仅使用游戏词库包、通用术语词典与本地缓存进行即时匹配，未命中条目保持原文不覆盖。': {
+        'en': 'Never calls any network API (fully offline, zero cost); matches only against game packs, glossary, and local cache, leaving unmatched text uncovered.'
+    },
+    '本地翻译 · 词库与缓存': {'en': 'Local Mode · Packs & Cache'},
+    '离线模式 · 0 API': {'en': 'Offline · 0 API'},
     '全屏翻译': {'en': 'Fullscreen'},
     '翻译整个屏幕内容': {'en': 'Translate entire screen'},
     '应用窗口翻译': {'en': 'App Window'},
@@ -163,8 +176,14 @@ _TRANSLATIONS = {
     '选择应用窗口': {'en': 'Select App Window'},
     '双击或选中要翻译的游戏窗口': {'en': 'Double-click or select a game window to translate'},
     '输入关键词筛选窗口...': {'en': 'Filter windows by keyword...'},
+    '刷新窗口列表': {'en': 'Refresh window list'},
+    '未找到匹配的窗口': {'en': 'No matching windows found'},
+    '共 {n} 个可用窗口': {'en': '{n} available windows'},
+    '匹配 {shown} / {total} 个窗口': {'en': 'Matching {shown} / {total} windows'},
     '确定绑定': {'en': 'Bind Window'},
     '已绑定: {title}': {'en': 'Bound: {title}'},
+    '目标窗口未在前台，已暂停翻译': {'en': 'Target window inactive, translation paused'},
+    '目标窗口已最小化或关闭，等待恢复...': {'en': 'Target window minimized or closed, waiting...'},
 
 
     # ===== 翻译模式预设 =====
@@ -286,6 +305,8 @@ _TRANSLATIONS = {
 
     # ===== 托盘菜单 =====
     '显示主窗口': {'en': 'Show Main Window'},
+    '隐藏主窗口': {'en': 'Hide Main Window'},
+    '打开设置': {'en': 'Open Settings'},
     '退出': {'en': 'Quit'},
 
 
@@ -893,10 +914,261 @@ _TRANSLATIONS = {
     '同时在途的最大 AI 请求数；DeepSeek 等高并发接口建议 12 到 24': {
         'en': 'Max in-flight AI requests; 12 to 24 recommended for high-concurrency APIs like DeepSeek'
     },
+    '同时在途的最大 AI 请求数；直连低延迟接口建议 8 到 16，高延迟代理会自动合并分片': {
+        'en': 'Max in-flight AI requests; 8 to 16 for direct low-latency APIs, while high-TTFT proxies coalesce chunks automatically'
+    },
     '极速模式每批条数': {'en': 'Turbo Chunk Size'},
     '{v}条/片': {'en': '{v}/chunk'},
     '1=单条全并发最快，2=推荐兼顾速度与 Prompt Cache 成本': {
         'en': '1 = fastest full concurrency; 2 = recommended balance of speed and Prompt Cache cost'
+    },
+    '短词每批条数；默认 6 兼顾速度与流式上屏，高首字延迟接口会自动合并为大流式批': {
+        'en': 'Short items per chunk; default 6 balances speed and streaming, while high-TTFT APIs auto-coalesce into larger streaming batches'
+    },
+
+    # ===== 自动 / 按键翻译切换与自定义快捷键 =====
+    '请按下按键...': {'en': 'Press a key...'},
+    '未设置': {'en': 'Unset'},
+    '调整原位覆盖层外观、边距与位置容差': {
+        'en': 'Customize overlay appearance, padding, and reuse tolerance'
+    },
+    '调整原位覆盖层外观、字号与界面动效': {
+        'en': 'Customize overlay appearance, font scale, and animations'
+    },
+    '自定义全局快捷键与自动/按键翻译触发方式，游戏前台直接生效': {
+        'en': 'Customize global hotkeys and Auto/Hotkey trigger mode (works in-game)'
+    },
+    '按键翻译（单页）': {'en': 'Hotkey Page Translate'},
+    '按一次仅翻译当前画面，再按一次关闭本页译文': {
+        'en': 'Press once to translate current screen only; press again to close overlay'
+    },
+    '切换自动 / 按键模式': {'en': 'Toggle Auto / Hotkey Mode'},
+    '在自动持续翻译与按键单页翻译之间快速切换': {
+        'en': 'Quickly switch between Auto continuous mode and Hotkey single-page mode'
+    },
+    '开始 / 停止翻译': {'en': 'Start / Stop Translation'},
+    '开启或停止翻译后台监听与覆盖层': {
+        'en': 'Start or stop background translation monitoring and overlay'
+    },
+    '显示 / 隐藏覆盖层': {'en': 'Show / Hide Overlay'},
+    '临时隐藏或恢复当前译文覆盖层（不中断后台状态）': {
+        'en': 'Temporarily hide or restore overlay without stopping background state'
+    },
+    '强制刷新当前画面': {'en': 'Force Refresh Screen'},
+    '立即忽略缓存帧差并重新识别翻译当前屏幕': {
+        'en': 'Ignore frame diff cache and re-translate the current screen immediately'
+    },
+    '翻译触发方式': {'en': 'Translation Trigger Mode'},
+    '自动翻译': {'en': 'Auto'},
+    '按键翻译': {'en': 'Hotkey'},
+    '自动翻译：开启后持续检测画面变化并自动更新译文。按键翻译：仅在按下「按键翻译（单页）」快捷键时翻译当前页面，再按一次立即关闭本页译文。': {
+        'en': 'Auto: continuously detects screen changes and updates translations. Hotkey: stays idle until you press the single-page hotkey, then press again to close.'
+    },
+    '全局快捷键': {'en': 'Global Hotkeys'},
+    '恢复默认快捷键': {'en': 'Reset Defaults'},
+    '点击右侧按键框后按下目标键（支持单键或 Ctrl / Alt / Shift 组合键，Esc 取消），游戏前台无边框窗口化下直接生效；建议避开游戏常用移动或技能键。': {
+        'en': 'Click a key box and press a key or Ctrl/Alt/Shift combo (Esc to cancel). Active in borderless games; avoid game movement or skill keys.'
+    },
+    '清除': {'en': 'Clear'},
+    '与「{name}」快捷键冲突，请换一个按键': {
+        'en': 'Conflicts with "{name}". Please choose another key.'
+    },
+    '注册失败：可能已被其他程序占用': {
+        'en': 'Registration failed: key may already be used by another app'
+    },
+    '与其他快捷键冲突': {'en': 'Conflicts with another shortcut'},
+    '无效按键组合': {'en': 'Invalid key combination'},
+    '触发方式说明': {'en': 'Trigger Mode Guide'},
+    '开启后持续检测画面变化并自动更新译文（按 {switch_key} 可随时切至按键模式）。': {
+        'en': 'Continuously detects screen changes and updates translations (press {switch_key} to switch to Hotkey mode).'
+    },
+    '平时保持静默不自动扫描；按 {key} 仅翻译当前页面，再按一次关闭本页译文（按 {switch_key} 切回自动）。': {
+        'en': 'Stays idle with no auto scan; press {key} to translate this page once, press again to close (press {switch_key} for Auto).'
+    },
+    '{manual} 单页 · {switch} 切模式': {'en': '{manual} Page · {switch} Mode'},
+    '{toggle} 开关 · {overlay} 隐身 · {manual} 单页': {
+        'en': '{toggle} Toggle · {overlay} Hide · {manual} Page'
+    },
+    '开始/停止：{toggle}\n显示/隐藏覆盖层：{overlay}\n强制刷新：{refresh}\n按键翻译（单页）：{manual}\n切换自动/按键：{switch}': {
+        'en': 'Start/Stop: {toggle}\nShow/Hide Overlay: {overlay}\nForce Refresh: {refresh}\nSingle-Page Hotkey: {manual}\nSwitch Auto/Hotkey: {switch}'
+    },
+    '按键待命中 · 按 {key} 翻译本页': {'en': 'Hotkey standby · Press {key} to translate'},
+    'Foxo · 按键翻译模式': {'en': 'Foxo · Hotkey Mode'},
+    '已切至按键翻译：按 {key} 翻译当前页，再按一次关闭': {
+        'en': 'Switched to Hotkey mode: press {key} to translate current page, press again to close'
+    },
+    'Foxo · 自动翻译模式': {'en': 'Foxo · Auto Mode'},
+    '已切至自动翻译模式': {'en': 'Switched to Auto mode'},
+    '单页翻译': {'en': 'Single Page'},
+    '关闭本页译文': {'en': 'Close Page Translation'},
+    '按键翻译本页': {'en': 'Translate Current Page'},
+    '请先选择要翻译的游戏窗口': {'en': 'Please select a target game window first'},
+    '请先框选要翻译的区域': {'en': 'Please select a translation region first'},
+    '已关闭本页译文': {'en': 'Closed current page translation'},
+    '按键翻译本页中...': {'en': 'Translating current page...'},
+    '已进入按键翻译待命，按 {key} 翻译当前页，再按一次关闭': {
+        'en': 'Hotkey standby active. Press {key} to translate this page, press again to close'
+    },
+    '本页已翻译 · 再按 {key} 关闭': {'en': 'Page translated · Press {key} again to close'},
+    '自定义全局快捷键；开启自动翻译时按键翻译失效，关闭后按键翻译激活': {
+        'en': 'Customize global hotkeys. Hotkey translation is disabled while Auto Translation is running, and active when stopped.'
+    },
+    '开始 / 停止自动翻译': {'en': 'Start / Stop Auto Translation'},
+    '开启或关闭自动持续翻译；自动翻译运行期间按键翻译失效': {
+        'en': 'Start or stop continuous auto translation; hotkey translation is disabled while running'
+    },
+    '关闭自动翻译时激活：按一次仅翻译当前页，再按一次关闭本页译文': {
+        'en': 'Active when Auto Translation is stopped: press once to translate current page, press again to close'
+    },
+    '点击「开始翻译」或按开始快捷键时进入自动持续翻译，此时按键翻译失效；关闭自动翻译后按键翻译自动激活，按一次仅翻译当前页，再按一次关闭。': {
+        'en': 'Starting translation runs continuous Auto mode (hotkey translation disabled). Stopping Auto mode activates Hotkey mode: press once to translate the current page, press again to close.'
+    },
+    '{toggle} 自动 · {overlay} 隐身 · {manual} 单页': {
+        'en': '{toggle} Auto · {overlay} Hide · {manual} Page'
+    },
+    '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n显示/隐藏覆盖层：{overlay}\n强制刷新：{refresh}': {
+        'en': 'Start/Stop Auto: {toggle}\nHotkey Page (when Auto stopped): {manual}\nShow/Hide Overlay: {overlay}\nForce Refresh: {refresh}'
+    },
+    '主页': {
+        'en': 'Home'
+    },
+    '日语游戏实时原地翻译': {
+        'en': 'Real-Time In-Place Japanese Game Translator'
+    },
+    '日语 JA': {
+        'en': 'Japanese  JA'
+    },
+    '简体中文 ZH': {
+        'en': 'Chinese  ZH'
+    },
+    '词库管理': {
+        'en': 'Glossary'
+    },
+    '支持全屏 / 窗口 / 选区': {
+        'en': 'Fullscreen / Window / Region'
+    },
+    '自动全屏捕获当前主屏幕，适合全屏或无边框游戏': {
+        'en': 'Captures the primary display automatically for fullscreen or borderless games'
+    },
+    '未绑定目标窗口，请点击右侧按钮选择': {
+        'en': 'No target window bound. Click the button on the right to select.'
+    },
+    '已绑定目标窗口': {
+        'en': 'Target window bound'
+    },
+    '已绑定：{title}': {
+        'en': 'Bound: {title}'
+    },
+    '收起译文': {
+        'en': 'Clear Page'
+    },
+    '翻译模式': {
+        'en': 'Translation Mode'
+    },
+    '优先命中本地词库与缓存；未命中条目自动调用已配置的在线翻译源。': {
+        'en': 'Prioritizes local glossaries and cache; falls back to the configured online provider for misses.'
+    },
+    '完全离线且零费用：仅匹配游戏词库包、通用术语与本地缓存，未命中条目保持原文。': {
+        'en': 'Fully offline and zero-cost: matches glossaries and local cache only, leaving misses untouched.'
+    },
+    '自定义': {
+        'en': 'Customize'
+    },
+    '单页翻译 / 收起译文': {
+        'en': 'Single Page Translate / Clear'
+    },
+    '基础优化': {
+        'en': 'General Optimization'
+    },
+    '加速与词库': {
+        'en': 'Acceleration & Glossary'
+    },
+    '软件信息': {
+        'en': 'About Software'
+    },
+    '免配置免费体验': {
+        'en': 'Zero-Config Free Providers'
+    },
+    '免费接口配置': {
+        'en': 'Free API Configuration'
+    },
+    '自动推荐：优先 DirectML GPU 日文模型，未就绪时自动回退 WinRT': {
+        'en': 'Auto Recommended: prefers DirectML GPU Japanese model and falls back to WinRT if unavailable'
+    },
+    '低延迟桌面采集；若特定全屏游戏黑屏可切换 mss 兼容': {
+        'en': 'Low-latency desktop capture; switch to mss if a fullscreen game turns black'
+    },
+    '通用兼容截屏方式，支持窗口与多屏兼容': {
+        'en': 'Universal compatible capture supporting windows and multi-monitor setups'
+    },
+    'AI 智能翻译（推荐）': {
+        'en': 'AI Smart Translation (Recommended)'
+    },
+    '无（仅通用日语词典）': {
+        'en': 'None (General Japanese Dictionary Only)'
+    },
+    '最小化到托盘': {
+        'en': 'Minimize to Tray'
+    },
+    '关闭窗口到托盘': {
+        'en': 'Close Window to Tray'
+    },
+    '开始翻译': {
+        'en': 'Start'
+    },
+    '停止翻译': {
+        'en': 'Stop'
+    },
+    'Foxo 翻译失败': {
+        'en': 'Foxo Translation Error'
+    },
+    '专有名词（角色名、奇波名、技能类别、UI 按钮）：精确命中时 0ms 直出，同时自动注入 AI 提示词前缀。': {
+        'en': 'Proper nouns (characters, creatures, skills, UI buttons): 0ms exact match and injected into AI prompt prefix.'
+    },
+    '中文名称': {
+        'en': 'Chinese Name'
+    },
+    '中文直替': {
+        'en': 'Chinese Replacement'
+    },
+    '中文译名，如 星鸣技 / 阿比 / 奇波': {
+        'en': 'Chinese name, e.g. Star Skill / Abby / Kibo'
+    },
+    '原文描述': {
+        'en': 'Original Description'
+    },
+    '原文术语，如 星響スキル / アビィ / キボ': {
+        'en': 'Original term, e.g. 星響スキル / アビィ'
+    },
+    '备注名称（可选，如：阿比-星鸣技）': {
+        'en': 'Label (optional, e.g. Abby - Star Skill)'
+    },
+    '添加技能 / 装备直替词条（需选中具体游戏词库包）': {
+        'en': 'Add Skill / Equipment Entry (select a game pack first)'
+    },
+    '添加新术语': {
+        'en': 'Add New Term'
+    },
+    '游戏词库包': {
+        'en': 'Game Packs'
+    },
+    '粘贴官方/Wiki 中文描述，如：对前方敌人造成攻击力120%的火属性伤害。': {
+        'en': 'Paste official/Wiki Chinese text, e.g. Deals 120% ATK Fire DMG to enemies ahead.'
+    },
+    '粘贴日文描述，如：前方の敵に攻撃力の120%の炎属性ダメージを与える。': {
+        'en': 'Paste Japanese description, e.g. 前方の敵に攻撃力の120%の炎属性ダメージを与える。'
+    },
+    '请先在顶部下拉框选择一个游戏词库包（如 蓝色星原：旅谣）': {
+        'en': 'Please select a game pack from the top dropdown first'
+    },
+    '请填写原文描述与中文直替内容': {
+        'en': 'Please fill in both the original and Chinese replacement fields'
+    },
+    '通用词典：{n} 条术语': {
+        'en': 'General Dict: {n} terms'
+    },
+    '长文本直替（技能描述、装备/灵子特效、道具说明）：直接粘贴日文原文与 Wiki 中文即可。系统会自动提取数值模板（如 120% → {0}%），技能升级后仍可 0ms 精准替换并保留实时数值！': {
+        'en': 'Long-text replacement (skills, equipment, item descriptions): paste Japanese and Wiki Chinese text. Numeric placeholders (e.g. 120% -> {0}%) are extracted automatically for 0ms match across upgrades.'
     },
 }
 

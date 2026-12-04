@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for Foxo v0.1.0 (单文件 Foxo.exe)"""
+"""PyInstaller spec for Foxo v0.2.0 (单文件 Foxo.exe)"""
 
 import os
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
@@ -9,6 +9,7 @@ PROJ = os.path.abspath('.')
 rapidocr_datas = collect_data_files('rapidocr_onnxruntime')
 onnxrt_datas = collect_data_files('onnxruntime')
 onnxrt_bins = collect_dynamic_libs('onnxruntime')
+rapidfuzz_bins = collect_dynamic_libs('rapidfuzz')
 
 # 仅收集 data/ 下的种子 JSON（词典与词库包），严禁把本地 translate_cache.db* 打包进发行版 exe
 data_jsons = []
@@ -20,9 +21,38 @@ if os.path.isdir(_data_root):
             if _fname.endswith('.json'):
                 data_jsons.append((os.path.join(_root, _fname), _rel_dir))
 
+# 收集预置 OCR 模型与词典（models/ocr/*.onnx, *.txt），使单文件 Foxo.exe 开箱即用无需二次下载
+ocr_model_files = []
+_ocr_model_root = os.path.join(PROJ, 'models', 'ocr')
+_required_jp_onnx = os.path.join(_ocr_model_root, 'japan_PP-OCRv4_rec_mobile.onnx')
+_required_jp_dict = os.path.join(_ocr_model_root, 'japan_dict.txt')
+if os.environ.get('FOXO_ALLOW_MISSING_OCR_MODEL') != '1':
+    if not (os.path.isfile(_required_jp_onnx) and os.path.getsize(_required_jp_onnx) >= 1_000_000):
+        raise FileNotFoundError(
+            f'缺少预置日文识别模型或文件不完整: {_required_jp_onnx}。'
+            '请先在「设置 -> 性能」下载模型或放入 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+        )
+    if not (os.path.isfile(_required_jp_dict) and os.path.getsize(_required_jp_dict) > 0):
+        raise FileNotFoundError(
+            f'缺少预置日文识别词典: {_required_jp_dict}。'
+            '请确保 japan_dict.txt 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+        )
+
+if os.path.isdir(_ocr_model_root):
+    _ocr_rel_dir = os.path.join('models', 'ocr')
+    for _fname in sorted(os.listdir(_ocr_model_root)):
+        _fpath = os.path.join(_ocr_model_root, _fname)
+        if not os.path.isfile(_fpath):
+            continue
+        _lower = _fname.lower()
+        if _lower.endswith('.tmp'):
+            continue
+        if _lower.endswith(('.onnx', '.txt')):
+            ocr_model_files.append((_fpath, _ocr_rel_dir))
+
 datas = [
     (os.path.join(PROJ, 'assets'), 'assets'),
-] + data_jsons + rapidocr_datas + onnxrt_datas
+] + data_jsons + ocr_model_files + rapidocr_datas + onnxrt_datas
 
 hiddenimports = [
     'rapidocr_onnxruntime',
@@ -45,14 +75,15 @@ hiddenimports = [
     'winrt.windows.globalization',
     'winrt.windows.foundation',
     'winrt.windows.foundation.collections',
-] + collect_submodules('rapidocr_onnxruntime') + collect_submodules('winrt')
+    'rapidfuzz',
+] + collect_submodules('rapidocr_onnxruntime') + collect_submodules('winrt') + collect_submodules('rapidfuzz')
 
 icon_path = os.path.join(PROJ, 'assets', 'logo.png')
 
 a = Analysis(
     [os.path.join(PROJ, 'foxo', '__main__.py')],
     pathex=[PROJ],
-    binaries=onnxrt_bins,
+    binaries=onnxrt_bins + rapidfuzz_bins,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

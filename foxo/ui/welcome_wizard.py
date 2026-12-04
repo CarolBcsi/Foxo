@@ -9,7 +9,7 @@
 """
 
 from PySide6.QtCore import Qt, Signal, Property, QPropertyAnimation, QRectF, QPointF, QEasingCurve
-from PySide6.QtGui import QFont, QColor, QPixmap, QIcon, QLinearGradient, QBrush, QPainter, QPen
+from PySide6.QtGui import QFont, QColor, QPixmap, QIcon, QBrush, QPainter, QPen
 from PySide6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QStackedWidget, QFrame, QSizePolicy, QLayout
@@ -32,6 +32,7 @@ from foxo.ui.motion import (
     make_press_ease,
     draw_animated_checkmark,
     animate_window_open,
+    animate_stack_page_transition,
     CascadeEntranceController,
 )
 
@@ -109,14 +110,11 @@ class _AnimatedStepProgressBar(QWidget):
         w, h = float(self.width()), float(self.height())
         r = h / 2.0
         p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor('#EAE6E1')))
+        p.setBrush(QBrush(QColor('#EDE0D9')))
         p.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
         if self._fill_p > 0.01:
             fw = max(h, w * min(1.0, self._fill_p))
-            lg = QLinearGradient(0.0, 0.0, fw, 0.0)
-            lg.setColorAt(0.0, QColor('#E8925E'))
-            lg.setColorAt(1.0, QColor('#DC7B45'))
-            p.setBrush(QBrush(lg))
+            p.setBrush(QBrush(QColor('#FF9500')))
             p.drawRoundedRect(QRectF(0.0, 0.0, fw, h), r, r)
         p.end()
 
@@ -164,12 +162,12 @@ class _OptionCard(QFrame):
         txt.setSpacing(2)
         self.title_lbl = QLabel(title)
         self.title_lbl.setFont(ui_font(11.5, QFont.Bold))
-        self.title_lbl.setStyleSheet('color: #0F172A; background: transparent;')
+        self.title_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
         txt.addWidget(self.title_lbl)
 
         self.desc_lbl = QLabel(desc)
         self.desc_lbl.setFont(ui_font(9.5, QFont.Medium))
-        self.desc_lbl.setStyleSheet('color: #78716C; background: transparent;')
+        self.desc_lbl.setStyleSheet('color: #8A827C; background: transparent;')
         self.desc_lbl.setWordWrap(True)
         txt.addWidget(self.desc_lbl)
         lay.addLayout(txt, 1)
@@ -279,46 +277,44 @@ class _OptionCard(QFrame):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
-        profile = current_motion_profile()
         press_p = max(0.0, self._press_p)
-        scale = min(1.0, 1.0 + (profile.pressed_scale - 1.0) * press_p)
-        lift = profile.hover_lift * 0.6 * self._hover_p + profile.press_offset * press_p
+        scale = min(1.0, 1.0 - 0.012 * press_p)
 
         p.save()
         p.translate(w / 2.0, h / 2.0)
         p.scale(scale, scale)
         p.translate(-w / 2.0, -h / 2.0)
 
-        rect = QRectF(4.0, 4.0 + lift, w - 8.0, h - 8.0)
-        bg_l = self._lerp(self._lerp(QColor('#FFFFFF'), QColor('#FDFCFB'), self._hover_p), QColor('#FFFAF5'), self._select_p)
-        bg_r = self._lerp(self._lerp(QColor('#FFFFFF'), QColor('#F9F7F4'), self._hover_p), QColor('#FDF5EE'), self._select_p)
-        lg = QLinearGradient(rect.topLeft(), rect.topRight())
-        lg.setColorAt(0.0, bg_l)
-        lg.setColorAt(1.0, bg_r)
+        rect = QRectF(3.0, 3.5, w - 6.0, h - 7.0)
+        rest_or_hover = self._lerp(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
+        bg = self._lerp(rest_or_hover, QColor('#FDF8F5'), self._select_p)
+        if press_p > 0.01:
+            bg = self._lerp(bg, QColor('#EDE0D9'), press_p * 0.45)
 
-        bdr = self._lerp(self._lerp(QColor('#EAE6E1'), QColor('#F1C6A5'), self._hover_p), QColor('#DC7B45'), self._select_p)
-        p.setBrush(QBrush(lg))
-        p.setPen(QPen(bdr, 1.1 + 0.7 * self._select_p))
+        bdr = self._lerp(self._lerp(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p), QColor('#FF9500'), self._select_p)
+        p.setBrush(QBrush(bg))
+        p.setPen(QPen(bdr, 1.0 + 0.25 * self._select_p))
         p.drawRoundedRect(rect, 12.0, 12.0)
 
-        if self._select_p > 0.03:
-            bar_h = min(22.0, (h - 16.0) * self._select_p)
+        ind_p = max(self._hover_p * 0.55, self._select_p)
+        if ind_p > 0.02:
+            bar_h = min(24.0, (h - 16.0) * ind_p)
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(QColor(220, 123, 69, int(235 * self._select_p))))
-            p.drawRoundedRect(QRectF(rect.left() + 4.5, rect.center().y() - bar_h / 2.0, 3.0, bar_h), 1.5, 1.5)
+            p.setBrush(QBrush(QColor(255, 149, 0, int(245 * ind_p))))
+            p.drawRoundedRect(QRectF(rect.left() + 5.5, rect.center().y() - bar_h / 2.0, 3.0, bar_h), 1.5, 1.5)
 
         chk_cx, chk_cy = rect.right() - 22.0, rect.center().y()
         chk_r = 9.0
         if self._select_p > 0.05:
-            p.setPen(QPen(self._lerp(QColor('#DDD7D0'), QColor('#DC7B45'), self._select_p), 1.5))
-            p.setBrush(QBrush(self._lerp(QColor('#FFFFFF'), QColor('#DC7B45'), self._select_p)))
+            p.setPen(QPen(self._lerp(QColor('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
+            p.setBrush(QBrush(self._lerp(QColor('#FDF8F5'), QColor('#FF9500'), self._select_p)))
             p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
             tick_p = (self._select_p - 0.25) / 0.75
             if tick_p > 0.02:
                 draw_animated_checkmark(p, chk_cx, chk_cy, 0.95, tick_p, QColor(255, 255, 255, 255), 1.8)
         else:
-            p.setPen(QPen(self._lerp(QColor('#DDD7D0'), QColor('#F1C6A5'), self._hover_p), 1.5))
-            p.setBrush(QBrush(QColor('#FFFFFF')))
+            p.setPen(QPen(self._lerp(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p), 1.5))
+            p.setBrush(Qt.NoBrush)
             p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
         p.restore()
         p.end()
@@ -379,6 +375,8 @@ class WelcomeWizard(QDialog):
         if not self._first_show_animated:
             self._first_show_animated = True
             animate_window_open(self, rise_px=12)
+            if hasattr(self, '_cascade') and hasattr(self, '_lang_cards'):
+                self._cascade.animate_targets(list(self._lang_cards.values()), start_opacity=0.2)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and is_window_drag_target(
@@ -440,7 +438,7 @@ class WelcomeWizard(QDialog):
     def _init_ui(self):
         self.setStyleSheet('''
             QDialog { background: transparent; }
-            QLabel { background: transparent; color: #0F172A; }
+            QLabel { background: transparent; color: #1D1D1F; }
         ''')
 
         outer = QVBoxLayout(self)
@@ -458,18 +456,17 @@ class WelcomeWizard(QDialog):
         inner.setContentsMargins(sm + 1, sm + 1, sm + 1, sm + 1)
         inner.setSpacing(0)
 
-        # ===== 标题区（温润暖白圆角顶栏 + 底部细线 + 右上角关闭按钮） =====
+        # ===== 标题区（Apple 纯平暖白顶栏 + 1px 底部分隔线 + 右上角关闭按钮） =====
         header = QFrame()
         header.setObjectName('wizardHeader')
         header.setFixedHeight(92)
         header.setStyleSheet('''
             QFrame#wizardHeader {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #FFFFFF, stop:1 #FFFAF5);
+                background: #FFF4F0;
                 border: none;
                 border-top-left-radius: 19px;
                 border-top-right-radius: 19px;
-                border-bottom: 1px solid #EAE6E1;
+                border-bottom: 1px solid #EADAD3;
             }
         ''')
         h_lay = QHBoxLayout(header)
@@ -485,12 +482,12 @@ class WelcomeWizard(QDialog):
         title_col.setSpacing(3)
         self.title_main = QLabel()
         self.title_main.setFont(ui_font(17.5, QFont.Bold))
-        self.title_main.setStyleSheet('color: #0F172A; background: transparent;')
+        self.title_main.setStyleSheet('color: #1D1D1F; background: transparent;')
         title_col.addWidget(self.title_main)
 
         self.title_sub = QLabel()
         self.title_sub.setFont(ui_font(10.0, QFont.Medium))
-        self.title_sub.setStyleSheet('color: #78716C; background: transparent;')
+        self.title_sub.setStyleSheet('color: #57534E; background: transparent;')
         title_col.addWidget(self.title_sub)
         h_lay.addLayout(title_col, 1)
 
@@ -570,12 +567,12 @@ class WelcomeWizard(QDialog):
 
         self._lang_step_title = QLabel()
         self._lang_step_title.setFont(ui_font(14.0, QFont.Bold))
-        self._lang_step_title.setStyleSheet('color: #0F172A;')
+        self._lang_step_title.setStyleSheet('color: #1D1D1F;')
         lay.addWidget(self._lang_step_title)
 
         self._lang_step_desc = QLabel()
         self._lang_step_desc.setFont(ui_font(10.0, QFont.Medium))
-        self._lang_step_desc.setStyleSheet('color: #78716C;')
+        self._lang_step_desc.setStyleSheet('color: #57534E;')
         lay.addWidget(self._lang_step_desc)
         lay.addSpacing(6)
 
@@ -604,12 +601,12 @@ class WelcomeWizard(QDialog):
 
         self._prov_step_title = QLabel()
         self._prov_step_title.setFont(ui_font(14.0, QFont.Bold))
-        self._prov_step_title.setStyleSheet('color: #0F172A;')
+        self._prov_step_title.setStyleSheet('color: #1D1D1F;')
         lay.addWidget(self._prov_step_title)
 
         self._prov_step_desc = QLabel()
         self._prov_step_desc.setFont(ui_font(10.0, QFont.Medium))
-        self._prov_step_desc.setStyleSheet('color: #78716C;')
+        self._prov_step_desc.setStyleSheet('color: #57534E;')
         self._prov_step_desc.setWordWrap(True)
         lay.addWidget(self._prov_step_desc)
         lay.addSpacing(2)
@@ -689,9 +686,17 @@ class WelcomeWizard(QDialog):
         for i, seg in enumerate(self._step_indicators):
             seg.set_filled(i <= self._current_step, animate=animate)
 
-        # 切换页面
+        # 切换页面（方向感知滑动淡入）
         prev_idx = self._stack.currentIndex()
-        self._stack.setCurrentIndex(self._current_step)
+        if animate and prev_idx != self._current_step:
+            animate_stack_page_transition(
+                self._stack,
+                self._current_step,
+                direction=(1 if self._current_step > prev_idx else -1),
+                slide_px=24,
+            )
+        else:
+            self._stack.setCurrentIndex(self._current_step)
 
         # 按钮状态
         self._btn_back.setEnabled(self._current_step > 0)

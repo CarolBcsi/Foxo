@@ -14,6 +14,16 @@ def compute_luminance(rgb):
     return 0.299 * r + 0.587 * g + 0.114 * b
 
 
+def compute_wcag_luminance(rgb):
+    """计算 sRGB(0-255) 的 WCAG 2.x 线性相对亮度 (0.0 ~ 1.0)"""
+    def _lin(ch):
+        c = max(0.0, min(1.0, float(ch) / 255.0))
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = rgb
+    return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+
 def sample_box_style(img_rgb, box):
     """采样文本框四周边缘底色并计算最佳文字/边框配色
 
@@ -66,17 +76,32 @@ def sample_box_style(img_rgb, box):
     if strips:
         pixels = np.concatenate(strips, axis=0)
     else:
-        # 紧贴图像边缘时，回退采样框内四条边像素
+        # 紧贴图像边缘时，回退采样框内像素
         pixels = img_rgb[y1:y2, x1:x2, :3].reshape(-1, 3)
 
     if pixels.size == 0:
         return default_style
 
+    # 若外环方差过大（如紧窄胶囊按钮溢出到反差背景），补采四角内边距像素并取更一致簇的中位数
+    if pixels.shape[0] >= 4 and float(np.std(pixels)) > 48.0:
+        cw = max(1, min(6, (x2 - x1) // 6))
+        ch = max(1, min(4, (y2 - y1) // 4))
+        corners = [
+            img_rgb[y1:y1 + ch, x1:x1 + cw, :3].reshape(-1, 3),
+            img_rgb[y1:y1 + ch, max(x1, x2 - cw):x2, :3].reshape(-1, 3),
+            img_rgb[max(y1, y2 - ch):y2, x1:x1 + cw, :3].reshape(-1, 3),
+            img_rgb[max(y1, y2 - ch):y2, max(x1, x2 - cw):x2, :3].reshape(-1, 3),
+        ]
+        inner_px = np.concatenate([c for c in corners if c.size > 0], axis=0)
+        if inner_px.size > 0 and float(np.std(inner_px)) < float(np.std(pixels)):
+            pixels = inner_px
+
     med = np.median(pixels, axis=0)
     r, g, b = int(med[0]), int(med[1]), int(med[2])
     lum = compute_luminance((r, g, b))
+    wcag_lum = compute_wcag_luminance((r, g, b))
 
-    if lum >= 145.0:
+    if wcag_lum >= 0.28:
         # 浅色 UI 面板/按钮 → 深炭色文字 + 微深边框
         fg = '#1a1f29'
         border = (max(0, r - 35), max(0, g - 35), max(0, b - 35))

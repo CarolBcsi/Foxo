@@ -3,10 +3,11 @@
 import os
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import (
-    Qt, QTimer, QSize, QRect, QUrl, QPropertyAnimation, QParallelAnimationGroup,
-    QVariantAnimation, QEasingCurve, Signal, QThread,
+    Qt, QTimer, QSize, QRect, QRectF, QPointF, QUrl, QPropertyAnimation, QParallelAnimationGroup,
+    QVariantAnimation, QEasingCurve, Signal, QThread, QEvent,
 )
 from PySide6.QtGui import (
     QFont, QColor, QPainter, QPen, QBrush, QPixmap, QIcon, QLinearGradient,
@@ -19,11 +20,13 @@ from PySide6.QtWidgets import (
     QGridLayout, QCheckBox, QSlider, QScrollArea, QSizePolicy,
     QGraphicsOpacityEffect, QCompleter, QLayout, QProgressBar,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
+    QListWidget, QListWidgetItem, QStyledItemDelegate, QStyle,
+    QStackedWidget,
 )
 
 from foxo import __version__
 from foxo.config import (
-    config, save_config, DEFAULT_CONFIG, AI_PRESETS, PROJECT_ROOT,
+    config, save_config, DEFAULT_CONFIG, DEFAULT_HOTKEYS, AI_PRESETS, PROJECT_ROOT,
     AUTHOR_NAME, AUTHOR_BILIBILI_URL, IS_FROZEN, APP_DIR,
 )
 from foxo.i18n import tr
@@ -43,22 +46,28 @@ from foxo.translation import (
 )
 from foxo.capture import (
     enum_visible_windows, capture_fullscreen, capture_region,
-    get_window_rect, is_window_valid, frame_hash, frame_hash_distance,
-    frame_hash_local_distance,
+    get_window_rect, is_window_valid, is_window_foreground,
+    frame_hash, frame_hash_distance, frame_hash_local_distance,
 )
 from foxo.logo import load_logo_icon, load_logo_icon_tight
-from foxo.hotkey import GlobalHotkeyManager
+from foxo.hotkey import GlobalHotkeyManager, HOTKEY_ACTIONS
 
-# 黄金级引擎与 OCR 后端可用性检测（仅用于设置页显示状态与全屏 DXGI 预检）
+# 黄金级引擎与 OCR 后端可用性检测（仅用于设置页显示状态与全屏/窗口 DXGI 预检）
 try:
     from foxo.dxgi_capture import (
         is_available as _dxgi_is_available,
         capture_fullscreen_dxgi as _capture_fullscreen_dxgi,
+        capture_region_dxgi as _capture_region_dxgi,
+        capture_fullscreen_dxgi_ex as _capture_fullscreen_dxgi_ex,
+        capture_region_dxgi_ex as _capture_region_dxgi_ex,
     )
     _DXGI_AVAILABLE = _dxgi_is_available()
 except ImportError:
     _DXGI_AVAILABLE = False
     _capture_fullscreen_dxgi = None
+    _capture_region_dxgi = None
+    _capture_fullscreen_dxgi_ex = None
+    _capture_region_dxgi_ex = None
 try:
     from foxo.ocr_winrt import is_available as _winrt_is_available, get_available_languages as _winrt_langs
     _WINRT_OCR_AVAILABLE = _winrt_is_available()
@@ -102,49 +111,51 @@ except ImportError:
 
 _DIALOG_QSS = """
 QMessageBox, QInputDialog, QDialog {
-    background-color: #FFFFFF;
-    border: 1px solid #EAE6E1;
+    background-color: #FFF4F0;
+    border: 1px solid #EADAD3;
     border-radius: 12px;
 }
-QLabel { color: #0F172A; }
+QLabel { color: #1D1D1F; }
 QPushButton {
-    background-color: #F8F6F3;
-    border: 1px solid #DDD7D0;
+    background-color: #F9ECE6;
+    border: 1px solid #DECBC2;
     border-radius: 8px;
     padding: 6px 18px;
-    color: #0F172A;
+    color: #1D1D1F;
     min-width: 70px;
 }
-QPushButton:hover { background-color: #F2EFEA; border-color: #C8C0B7; }
-QPushButton:pressed { background-color: #EAE6E1; }
+QPushButton:hover { background-color: #F3E3DC; border-color: #CBB5AA; }
+QPushButton:pressed { background-color: #EDE0D9; }
 QComboBox {
-    background: #FFFFFF;
-    border: 1px solid #DDD7D0;
+    combobox-popup: 0;
+    background: #F9ECE6;
+    border: 1px solid #DECBC2;
     border-radius: 8px;
     padding: 6px 10px;
-    color: #0F172A;
+    color: #1D1D1F;
 }
 QComboBox::drop-down { border: none; width: 22px; }
 QComboBox QAbstractItemView {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #DDD7D0;
-    selection-background-color: #FDF5EE;
-    selection-color: #B55E31;
+    background: transparent;
+    color: #1D1D1F;
+    border: none;
+    padding: 0px;
+    selection-background-color: transparent;
+    selection-color: #C46A00;
     outline: 0;
 }
 QLineEdit {
-    background: #FFFFFF;
-    border: 1px solid #DDD7D0;
+    background: #F9ECE6;
+    border: 1px solid #DECBC2;
     border-radius: 8px;
     padding: 6px 10px;
-    color: #0F172A;
+    color: #1D1D1F;
 }
-QLineEdit:focus { border: 1.5px solid #DC7B45; }
+QLineEdit:focus { border: 1.5px solid #FF9500; background: #FDF8F5; }
 QListWidget {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #EAE6E1;
+    background-color: #F9ECE6;
+    color: #1D1D1F;
+    border: 1px solid #EADAD3;
     border-radius: 10px;
     padding: 4px;
     outline: 0;
@@ -152,14 +163,14 @@ QListWidget {
 QListWidget::item {
     padding: 8px 10px;
     border-radius: 7px;
-    color: #0F172A;
+    color: #1D1D1F;
 }
 QListWidget::item:hover {
-    background-color: #F8F6F3;
+    background-color: #F3E3DC;
 }
 QListWidget::item:selected {
-    background-color: #FDF5EE;
-    color: #B55E31;
+    background-color: #FAEBDD;
+    color: #C46A00;
     font-weight: bold;
 }
 """
@@ -248,13 +259,22 @@ from foxo.ui.widgets import (
     NoWheelComboBox,
     FoxoTrayMenu,
     FoxoRoundedWindowFrame,
+    FoxoTooltipPopup,
     RoundedTableFrame,
+    HotkeyCaptureButton,
+    AppleSearchBar,
+    RinoTopTabBar,
+    _RinoTopTabItem,
+    SectionDivider,
+    THEME,
     FOXO_INPUT_QSS,
     FOXO_TABLE_QSS,
+    attach_hover_tooltip,
     is_window_drag_target,
     build_foxo_title_bar,
     show_foxo_message_box,
     style_combobox_popup,
+    style_completer_popup,
     ui_font,
     ui_font_qss,
     mono_font,
@@ -266,7 +286,9 @@ from foxo.ui.motion import (
     animate_window_open,
     animate_window_hide,
     animate_widget_fade_in,
+    animate_stack_page_transition,
     current_motion_profile,
+    is_headless_or_hidden,
     make_ease_out,
     get_motion_level,
     set_motion_level,
@@ -320,7 +342,7 @@ def _load_provider_icon(provider_key, size=40):
             if not pm.isNull():
                 return QIcon(pm.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
     # 回退：代码绘制彩色圆形 + 缩写
-    color = QColor(_PROVIDER_COLORS.get(provider_key, '#DC7B45'))
+    color = QColor(_PROVIDER_COLORS.get(provider_key, '#FF9500'))
     text = _PROVIDER_SHORT.get(provider_key, '?')
     pix = QPixmap(size, size)
     pix.fill(Qt.transparent)
@@ -337,7 +359,7 @@ def _load_provider_icon(provider_key, size=40):
     return QIcon(pix)
 
 
-def _make_mode_icon(mode, size=56, color='#DC7B45'):
+def _make_mode_icon(mode, size=56, color='#FF9500'):
     """绘制三模式图标，color 控制图标主色"""
     pix = QPixmap(size, size)
     pix.fill(Qt.transparent)
@@ -495,8 +517,8 @@ class ModeCard(QFrame):
         icon_wrap_lay = QVBoxLayout(self.icon_wrap)
         icon_wrap_lay.setContentsMargins(0, 0, 0, 0)
         icon_wrap_lay.setAlignment(Qt.AlignCenter)
-        self._icon_white = _make_mode_icon(mode_key, 52, color='#ffffff')
-        self._icon_blue = _make_mode_icon(mode_key, 52, color='#DC7B45')
+        self._icon_white = _make_mode_icon(mode_key, 52, color='#FF9500')
+        self._icon_blue = _make_mode_icon(mode_key, 52, color='#57534E')
         self.icon_label = QLabel()
         self.icon_label.setAlignment(Qt.AlignCenter)
         icon_wrap_lay.addWidget(self.icon_label)
@@ -509,7 +531,7 @@ class ModeCard(QFrame):
 
         desc_l = QLabel(desc)
         desc_l.setFont(ui_font(9.5, QFont.Medium))
-        desc_l.setStyleSheet('color: #78716C;')
+        desc_l.setStyleSheet('color: #8A827C;')
         desc_l.setAlignment(Qt.AlignCenter)
         layout.addWidget(desc_l)
 
@@ -525,15 +547,14 @@ class ModeCard(QFrame):
         if self._selected:
             self.setStyleSheet(f'''
                 ModeCard#{obj} {{
-                    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                        stop:0 #FFFAF5, stop:1 #FDF5EE);
-                    border: 2px solid #DC7B45;
-                    border-radius: 16px;
+                    background: #FDF8F5;
+                    border: 1.5px solid #FF9500;
+                    border-radius: 14px;
                 }}
-                ModeCard#{obj} > QLabel {{ background: transparent; color: #0F172A; }}
+                ModeCard#{obj} > QLabel {{ background: transparent; color: #1D1D1F; }}
                 ModeCard#{obj} QFrame#iconWrap_{key} {{
-                    background: #DC7B45;
-                    border-radius: 16px;
+                    background: #FAEBDD;
+                    border-radius: 14px;
                 }}
                 ModeCard#{obj} QFrame#iconWrap_{key} QLabel {{ background: transparent; }}
             ''')
@@ -541,18 +562,18 @@ class ModeCard(QFrame):
         else:
             self.setStyleSheet(f'''
                 ModeCard#{obj} {{
-                    background: #ffffff;
-                    border: 1.5px solid #EAE6E1;
-                    border-radius: 16px;
+                    background: #F9ECE6;
+                    border: 1px solid #EADAD3;
+                    border-radius: 14px;
                 }}
                 ModeCard#{obj}:hover {{
-                    background: #F8F6F3;
-                    border: 1.5px solid #F1C6A5;
+                    background: #F3E3DC;
+                    border: 1px solid #DECBC2;
                 }}
-                ModeCard#{obj} > QLabel {{ background: transparent; color: #0F172A; }}
+                ModeCard#{obj} > QLabel {{ background: transparent; color: #1D1D1F; }}
                 ModeCard#{obj} QFrame#iconWrap_{key} {{
-                    background: #F2EFEA;
-                    border-radius: 16px;
+                    background: #EDE0D9;
+                    border-radius: 14px;
                 }}
                 ModeCard#{obj} QFrame#iconWrap_{key} QLabel {{ background: transparent; }}
             ''')
@@ -586,7 +607,7 @@ class NavButton(QFrame):
         # 选中态左边条
         self.indicator = QFrame()
         self.indicator.setFixedWidth(3)
-        self.indicator.setStyleSheet('background: #DC7B45; border-radius: 2px;')
+        self.indicator.setStyleSheet('background: #FF9500; border-radius: 2px;')
         self.indicator.hide()
         lay.addWidget(self.indicator)
 
@@ -597,8 +618,8 @@ class NavButton(QFrame):
 
         self.icon_lbl = QLabel()
         self.icon_lbl.setFixedSize(22, 22)
-        self._icon_gray = _draw_nav_icon(icon_type, 22, color='#78716C')
-        self._icon_blue = _draw_nav_icon(icon_type, 22, color='#B55E31')
+        self._icon_gray = _draw_nav_icon(icon_type, 22, color='#57534E')
+        self._icon_blue = _draw_nav_icon(icon_type, 22, color='#FF9500')
         self.icon_lbl.setPixmap(self._icon_gray.pixmap(22, 22))
         inner.addWidget(self.icon_lbl)
         self.text_lbl = QLabel(text)
@@ -619,11 +640,11 @@ class NavButton(QFrame):
             self.indicator.show()
             self.setStyleSheet('''
                 NavButton {
-                    background: #FDF5EE;
-                    border: none;
+                    background: #FDF8F5;
+                    border: 1px solid #EADAD3;
                     border-radius: 10px;
                 }
-                NavButton > QLabel { background: transparent; color: #B55E31; }
+                NavButton > QLabel { background: transparent; color: #1D1D1F; }
             ''')
             self.text_lbl.setFont(ui_font(10, QFont.Bold))
             self.icon_lbl.setPixmap(self._icon_blue.pixmap(22, 22))
@@ -636,9 +657,9 @@ class NavButton(QFrame):
                     border-radius: 10px;
                 }
                 NavButton:hover {
-                    background: #F2EFEA;
+                    background: #F3E3DC;
                 }
-                NavButton > QLabel { background: transparent; color: #78716C; }
+                NavButton > QLabel { background: transparent; color: #57534E; }
             ''')
             self.text_lbl.setFont(ui_font(10, QFont.Medium))
             self.icon_lbl.setPixmap(self._icon_gray.pixmap(22, 22))
@@ -893,10 +914,10 @@ class _TranslationTestDialog(QDialog):
     def _latency_color(ms: int) -> str:
         val = max(0, int(ms))
         if val < 1000:
-            return '#059669'
+            return '#1F8E3D'
         if val <= 2500:
-            return '#DC7B45'
-        return '#D94B4B'
+            return '#C46A00'
+        return '#D70015'
 
     def _current_target_tag(self) -> str:
         if self._provider == 'ai':
@@ -907,8 +928,9 @@ class _TranslationTestDialog(QDialog):
 
     def _make_metric_card(self, title_text: str, sub_text: str):
         card = QFrame()
+        card.setObjectName('metricCard')
         card.setStyleSheet(
-            'QFrame { background-color: #FAF8F5; border: 1px solid #EAE6E1; border-radius: 12px; }'
+            'QFrame#metricCard { background-color: #F9ECE6; border: 1px solid #EADAD3; border-radius: 12px; }'
         )
         lay = QVBoxLayout(card)
         lay.setContentsMargins(14, 12, 14, 12)
@@ -916,17 +938,17 @@ class _TranslationTestDialog(QDialog):
 
         title_lbl = QLabel(title_text)
         title_lbl.setFont(ui_font(9.0, QFont.Medium))
-        title_lbl.setStyleSheet('color: #78716C; background: transparent; border: none;')
+        title_lbl.setStyleSheet('color: #8A827C; background: transparent; border: none;')
         lay.addWidget(title_lbl)
 
         val_lbl = QLabel('--')
         val_lbl.setFont(ui_font(14.5, QFont.Bold))
-        val_lbl.setStyleSheet('color: #78716C; background: transparent; border: none;')
+        val_lbl.setStyleSheet('color: #8A827C; background: transparent; border: none;')
         lay.addWidget(val_lbl)
 
         sub_lbl = QLabel(sub_text)
         sub_lbl.setFont(ui_font(8.5, QFont.Medium))
-        sub_lbl.setStyleSheet('color: #A8A29E; background: transparent; border: none;')
+        sub_lbl.setStyleSheet('color: #A69D96; background: transparent; border: none;')
         lay.addWidget(sub_lbl)
 
         return card, val_lbl, sub_lbl
@@ -950,13 +972,13 @@ class _TranslationTestDialog(QDialog):
 
         title_lbl = QLabel(tr('翻译速度与效果测试'))
         title_lbl.setFont(ui_font(12.0, QFont.Bold))
-        title_lbl.setStyleSheet('color: #0F172A; background: transparent;')
+        title_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
         header.addWidget(title_lbl)
 
         self.target_pill = QLabel(self._current_target_tag())
         self.target_pill.setFont(ui_font(9.0, QFont.Bold))
         self.target_pill.setStyleSheet(
-            'color: #B55E31; background-color: #FDF5EE; border: 1px solid #F1C6A5; '
+            'color: #C46A00; background-color: #FAEBDD; border: 1px solid #F0C999; '
             'border-radius: 8px; padding: 3px 10px;'
         )
         header.addWidget(self.target_pill)
@@ -992,14 +1014,15 @@ class _TranslationTestDialog(QDialog):
         # 实时状态行
         self.status_label = QLabel('')
         self.status_label.setFont(ui_font(9.5, QFont.Medium))
-        self.status_label.setStyleSheet('color: #78716C; background: transparent;')
+        self.status_label.setStyleSheet('color: #8A827C; background: transparent;')
         self.status_label.setWordWrap(True)
         cl.addWidget(self.status_label)
 
         # 原文与译文预览卡
         preview = QFrame()
+        preview.setObjectName('testPreviewCard')
         preview.setStyleSheet(
-            'QFrame { background-color: #FAF8F5; border: 1px solid #EAE6E1; border-radius: 12px; }'
+            'QFrame#testPreviewCard { background-color: #F9ECE6; border: 1px solid #EADAD3; border-radius: 12px; }'
         )
         p_lay = QVBoxLayout(preview)
         p_lay.setContentsMargins(14, 12, 14, 12)
@@ -1007,29 +1030,29 @@ class _TranslationTestDialog(QDialog):
 
         src_hdr = QLabel(tr('原文 (日语)'))
         src_hdr.setFont(ui_font(9.0, QFont.Bold))
-        src_hdr.setStyleSheet('color: #78716C; background: transparent; border: none;')
+        src_hdr.setStyleSheet('color: #8A827C; background: transparent; border: none;')
         p_lay.addWidget(src_hdr)
 
         self.source_label = QLabel(self._text)
         self.source_label.setFont(ui_font(10.0, QFont.Medium))
-        self.source_label.setStyleSheet('color: #44403C; background: transparent; border: none;')
+        self.source_label.setStyleSheet('color: #57534E; background: transparent; border: none;')
         self.source_label.setWordWrap(True)
         self.source_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         p_lay.addWidget(self.source_label)
 
         sep = QFrame()
         sep.setFixedHeight(1)
-        sep.setStyleSheet('background-color: #EFECE7; border: none;')
+        sep.setStyleSheet('background-color: #EADAD3; border: none;')
         p_lay.addWidget(sep)
 
         dst_hdr = QLabel(tr('译文 (简体中文)'))
         dst_hdr.setFont(ui_font(9.0, QFont.Bold))
-        dst_hdr.setStyleSheet('color: #78716C; background: transparent; border: none;')
+        dst_hdr.setStyleSheet('color: #8A827C; background: transparent; border: none;')
         p_lay.addWidget(dst_hdr)
 
         self.result_label = QLabel(tr('等待返回...'))
         self.result_label.setFont(ui_font(10.5, QFont.Bold))
-        self.result_label.setStyleSheet('color: #78716C; background: transparent; border: none;')
+        self.result_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
         self.result_label.setWordWrap(True)
         self.result_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         p_lay.addWidget(self.result_label)
@@ -1078,19 +1101,19 @@ class _TranslationTestDialog(QDialog):
         is_ai = self._provider == 'ai'
 
         self.ttft_value_label.setText('--')
-        self.ttft_value_label.setStyleSheet('color: #78716C; background: transparent; border: none;')
+        self.ttft_value_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
         self.speed_value_label.setText('--')
-        self.speed_value_label.setStyleSheet('color: #78716C; background: transparent; border: none;')
+        self.speed_value_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
         self.speed_sub_label.setText(tr('流式输出') if is_ai else tr('非流式接口'))
         self.total_value_label.setText('0.0s')
-        self.total_value_label.setStyleSheet('color: #0F172A; background: transparent; border: none;')
+        self.total_value_label.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
         self.total_sub_label.setText('')
         self.status_label.setText(
             tr('正在请求翻译，等待首字响应...') if is_ai else tr('正在请求免费翻译接口...')
         )
-        self.status_label.setStyleSheet('color: #78716C; background: transparent;')
+        self.status_label.setStyleSheet('color: #8A827C; background: transparent;')
         self.result_label.setText(tr('等待返回...'))
-        self.result_label.setStyleSheet('color: #78716C; background: transparent; border: none;')
+        self.result_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
 
         self.retest_btn.setEnabled(False)
         self.close_btn.setText(tr('取消'))
@@ -1110,7 +1133,7 @@ class _TranslationTestDialog(QDialog):
             self.ttft_value_label.setText(self._format_ms(ttft_ms))
             self.ttft_value_label.setStyleSheet(f'color: {col}; background: transparent; border: none;')
             self.status_label.setText(tr('已收到首字，正在生成译文...'))
-            self.status_label.setStyleSheet('color: #DC7B45; background: transparent;')
+            self.status_label.setStyleSheet('color: #C46A00; background: transparent;')
 
         def _on_latency(model_name, ttft_ms, total_ms, expected_tok=tok):
             if self._closed or expected_tok != self._run_token:
@@ -1127,13 +1150,13 @@ class _TranslationTestDialog(QDialog):
 
             if res.get('cancelled'):
                 self.status_label.setText(tr('已取消测试'))
-                self.status_label.setStyleSheet('color: #78716C; background: transparent;')
+                self.status_label.setStyleSheet('color: #8A827C; background: transparent;')
                 return
 
             total_ms = res.get('total_ms')
             if total_ms is not None:
                 self.total_value_label.setText(self._format_ms(total_ms))
-                self.total_value_label.setStyleSheet('color: #0F172A; background: transparent; border: none;')
+                self.total_value_label.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
 
             if res.get('ok'):
                 ttft_ms = res.get('ttft_ms')
@@ -1147,26 +1170,26 @@ class _TranslationTestDialog(QDialog):
                 is_est = res.get('tokens_estimated', True)
                 if tps is not None and float(tps) > 0:
                     self.speed_value_label.setText(f'{float(tps):.1f} tok/s')
-                    self.speed_value_label.setStyleSheet('color: #059669; background: transparent; border: none;')
+                    self.speed_value_label.setStyleSheet('color: #1F8E3D; background: transparent; border: none;')
                     if out_tok:
                         sub_txt = tr('估算 ({n} tok)', n=int(out_tok)) if is_est else tr('接口统计 ({n} tok)', n=int(out_tok))
                         self.speed_sub_label.setText(sub_txt)
                 else:
                     self.speed_value_label.setText('--')
-                    self.speed_value_label.setStyleSheet('color: #78716C; background: transparent; border: none;')
+                    self.speed_value_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
                     if not res.get('is_stream'):
                         self.speed_sub_label.setText(tr('非流式接口'))
 
                 self.status_label.setText(tr('测试完成'))
-                self.status_label.setStyleSheet('color: #059669; background: transparent;')
+                self.status_label.setStyleSheet('color: #1F8E3D; background: transparent;')
                 self.result_label.setText(str(res.get('translated') or ''))
-                self.result_label.setStyleSheet('color: #0F172A; background: transparent; border: none;')
+                self.result_label.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
             else:
                 err_txt = str(res.get('error') or tr('接口未返回译文'))
                 self.status_label.setText(tr('测试失败：{err}', err=err_txt))
-                self.status_label.setStyleSheet('color: #D94B4B; background: transparent;')
+                self.status_label.setStyleSheet('color: #D70015; background: transparent;')
                 self.result_label.setText(err_txt)
-                self.result_label.setStyleSheet('color: #D94B4B; background: transparent; border: none;')
+                self.result_label.setStyleSheet('color: #D70015; background: transparent; border: none;')
 
         def _on_finished(th=thread):
             self._retiring_threads.discard(th)
@@ -1321,13 +1344,280 @@ class _OcrModelDownloadThread(QThread):
             self.failed.emit(str(e))
 
 
+def _mix_color(c1: QColor, c2: QColor, t: float) -> QColor:
+    t = max(0.0, min(1.0, float(t)))
+    return QColor(
+        int(round(c1.red() + (c2.red() - c1.red()) * t)),
+        int(round(c1.green() + (c2.green() - c1.green()) * t)),
+        int(round(c1.blue() + (c2.blue() - c1.blue()) * t)),
+        int(round(c1.alpha() + (c2.alpha() - c1.alpha()) * t)),
+    )
+
+
+class _ApplePresetRowDelegate(QStyledItemDelegate):
+    """Apple 扁平卡片行代理（展示预设名 + 模型胶囊 + 接口短地址 + 右侧选中对勾）"""
+
+    ROW_HEIGHT = 52
+
+    def sizeHint(self, option, index):
+        return QSize(max(160, option.rect.width()), self.ROW_HEIGHT)
+
+    def paint(self, painter: QPainter, option, index):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        row = index.row()
+        parent = self.parent()
+        total = parent.rowCount() if hasattr(parent, 'rowCount') else 0
+        is_sel = bool(option.state & QStyle.State_Selected) or (
+            hasattr(parent, 'currentRow') and parent.currentRow() == row
+        )
+        is_hov = bool(option.state & QStyle.State_MouseOver)
+
+        if hasattr(parent, 'row_hover_progress') and hasattr(parent, 'row_select_progress'):
+            h = parent.row_hover_progress(row, fallback=1.0 if is_hov else 0.0)
+            s = parent.row_select_progress(row, fallback=1.0 if is_sel else 0.0)
+        else:
+            h = 1.0 if is_hov else 0.0
+            s = 1.0 if is_sel else 0.0
+
+        card = QRectF(option.rect).adjusted(2.0, 2.0, -2.0, -2.0)
+        radius = 10.0
+
+        # 卡片底色与选中态描边
+        bg = _mix_color(QColor(243, 227, 220, 0), QColor(243, 227, 220, 235), h)
+        bg = _mix_color(bg, QColor(253, 248, 245, 255), s)
+        painter.setBrush(QBrush(bg))
+        if s > 0.01:
+            border_col = QColor('#FF9500')
+            border_col.setAlpha(int(round(255 * s)))
+            painter.setPen(QPen(border_col, 1.25))
+        else:
+            painter.setPen(Qt.NoPen)
+        painter.drawRoundedRect(card, radius, radius)
+
+        # 左侧 Apple 橙色指示胶囊
+        if s > 0.01:
+            ind_col = QColor('#FF9500')
+            ind_col.setAlpha(int(round(255 * s)))
+            ind_h = 12.0 + 14.0 * s
+            ind_rect = QRectF(
+                card.left() + 6.0,
+                card.center().y() - ind_h / 2.0,
+                3.0,
+                ind_h,
+            )
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(ind_col))
+            painter.drawRoundedRect(ind_rect, 1.5, 1.5)
+
+        model_ref = index.model()
+        name_text = str(index.data(Qt.DisplayRole) or '')
+        model_text = str(model_ref.index(row, 1).data(Qt.DisplayRole) or '') if model_ref is not None else ''
+        url_text = str(model_ref.index(row, 2).data(Qt.DisplayRole) or '') if model_ref is not None else ''
+
+        text_left = card.left() + 16.0
+        content_right = card.right() - 36.0
+        avail_w = max(40, int(content_right - text_left))
+
+        # 第一行：预设名 + 内联模型胶囊
+        name_font = ui_font(9.8, QFont.Bold if s >= 0.5 else QFont.Medium)
+        painter.setFont(name_font)
+        fm_name = painter.fontMetrics()
+        max_name_w = max(60, int(avail_w * 0.54)) if model_text else avail_w
+        elided_name = fm_name.elidedText(name_text, Qt.ElideRight, max_name_w)
+        drawn_name_w = min(max_name_w, fm_name.horizontalAdvance(elided_name))
+        painter.setPen(QPen(QColor('#1D1D1F')))
+        painter.drawText(
+            QRectF(text_left, card.top() + 6.0, float(drawn_name_w + 4), 20.0),
+            Qt.AlignVCenter | Qt.AlignLeft,
+            elided_name,
+        )
+
+        if model_text:
+            pill_x = text_left + drawn_name_w + 8.0
+            max_pill_w = content_right - pill_x
+            if max_pill_w >= 44.0:
+                pill_font = ui_font(8.3, QFont.Medium)
+                painter.setFont(pill_font)
+                fm_pill = painter.fontMetrics()
+                elided_model = fm_pill.elidedText(model_text, Qt.ElideRight, max(16, int(max_pill_w - 14.0)))
+                pill_w = min(max_pill_w, float(fm_pill.horizontalAdvance(elided_model)) + 14.0)
+                pill_rect = QRectF(pill_x, card.top() + 7.0, pill_w, 18.0)
+                pill_bg = _mix_color(QColor('#EDE0D9'), QColor('#FAEBDD'), s)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QBrush(pill_bg))
+                painter.drawRoundedRect(pill_rect, 6.0, 6.0)
+                pill_fg = _mix_color(QColor('#57534E'), QColor('#C46A00'), s)
+                painter.setPen(QPen(pill_fg))
+                painter.drawText(pill_rect, Qt.AlignCenter, elided_model)
+
+        # 第二行：精简接口地址
+        if url_text:
+            url_font = ui_font(8.5, QFont.Medium)
+            painter.setFont(url_font)
+            elided_url = painter.fontMetrics().elidedText(url_text, Qt.ElideRight, avail_w)
+            painter.setPen(QPen(QColor('#8A827C')))
+            painter.drawText(
+                QRectF(text_left, card.top() + 26.0, float(avail_w), 16.0),
+                Qt.AlignVCenter | Qt.AlignLeft,
+                elided_url,
+            )
+
+        # 右侧 Apple 橙色选中对勾徽标
+        if s > 0.01:
+            cx = card.right() - 18.0
+            cy = card.center().y()
+            chk_scale = 0.65 + 0.35 * s
+            painter.save()
+            painter.translate(cx, cy)
+            painter.scale(chk_scale, chk_scale)
+            chk_bg = QColor('#FF9500')
+            chk_bg.setAlpha(int(round(255 * s)))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(chk_bg))
+            painter.drawEllipse(QPointF(0.0, 0.0), 9.0, 9.0)
+
+            chk_fg = QColor('#FFFFFF')
+            chk_fg.setAlpha(int(round(255 * s)))
+            painter.setPen(QPen(chk_fg, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawLine(QPointF(-3.8, 0.2), QPointF(-1.1, 3.0))
+            painter.drawLine(QPointF(-1.1, 3.0), QPointF(4.0, -2.8))
+            painter.restore()
+
+        # 非悬停/选中相邻行之间的内嵌细分割线
+        if total > 0 and row < total - 1:
+            next_h = parent.row_hover_progress(row + 1) if hasattr(parent, 'row_hover_progress') else 0.0
+            next_s = parent.row_select_progress(row + 1) if hasattr(parent, 'row_select_progress') else 0.0
+            if max(h, s, next_h, next_s) < 0.15:
+                painter.setPen(QPen(QColor(234, 218, 211, 145), 1.0))
+                line_y = float(option.rect.bottom()) + 0.5
+                painter.drawLine(QPointF(text_left, line_y), QPointF(card.right() - 12.0, line_y))
+
+        painter.restore()
+
+
+class _ApplePresetTableWidget(QTableWidget):
+    """Apple 扁平化 AI 快捷预设选择器（兼容 QTableWidget 选中/点击接口与 60fps 行级动效）"""
+
+    def __init__(self, rows: int, cols: int = 3, parent=None):
+        super().__init__(rows, cols, parent)
+        self._hover_row = -1
+        self._row_hover_p: dict[int, float] = {}
+        self._row_select_p: dict[int, float] = {}
+
+        self.setItemDelegate(_ApplePresetRowDelegate(self))
+        self.setMouseTracking(True)
+        if self.viewport() is not None:
+            self.viewport().setMouseTracking(True)
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._step_row_anims)
+
+        self.currentCellChanged.connect(lambda *_a: self._start_or_snap())
+        self.itemSelectionChanged.connect(self._start_or_snap)
+
+    def row_hover_progress(self, row: int, fallback: float = 0.0) -> float:
+        if row in self._row_hover_p:
+            return self._row_hover_p[row]
+        return 1.0 if row == self._hover_row else fallback
+
+    def row_select_progress(self, row: int, fallback: float = 0.0) -> float:
+        if row in self._row_select_p:
+            return self._row_select_p[row]
+        return 1.0 if row == self.currentRow() else fallback
+
+    def sync_immediate(self):
+        self._anim_timer.stop()
+        cur = self.currentRow()
+        n = self.rowCount()
+        self._row_hover_p = {r: (1.0 if r == self._hover_row else 0.0) for r in range(n)}
+        self._row_select_p = {r: (1.0 if r == cur else 0.0) for r in range(n)}
+        if self.viewport() is not None:
+            self.viewport().update()
+
+    def _start_or_snap(self):
+        profile = current_motion_profile()
+        if is_headless_or_hidden(self) or not self.isVisible() or profile.selection_ms <= 0:
+            self.sync_immediate()
+            return
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+
+    def _step_row_anims(self):
+        profile = current_motion_profile()
+        hover_step = 16.0 / max(40.0, float(profile.hover_ms))
+        select_step = 16.0 / max(60.0, float(profile.selection_ms))
+        cur = self.currentRow()
+        n = self.rowCount()
+        dirty = False
+        active_rows = set(self._row_hover_p.keys()) | set(self._row_select_p.keys())
+        if 0 <= self._hover_row < n:
+            active_rows.add(self._hover_row)
+        if 0 <= cur < n:
+            active_rows.add(cur)
+
+        for r in list(active_rows):
+            if r < 0 or r >= n:
+                self._row_hover_p.pop(r, None)
+                self._row_select_p.pop(r, None)
+                continue
+            ht = 1.0 if r == self._hover_row else 0.0
+            hc = self._row_hover_p.get(r, 0.0)
+            if abs(ht - hc) <= 0.005:
+                self._row_hover_p[r] = ht
+                if ht == 0.0:
+                    self._row_hover_p.pop(r, None)
+            else:
+                self._row_hover_p[r] = hc + (ht - hc) * min(1.0, hover_step * 2.2)
+                dirty = True
+
+            st = 1.0 if r == cur else 0.0
+            sc = self._row_select_p.get(r, 0.0)
+            if abs(st - sc) <= 0.005:
+                self._row_select_p[r] = st
+                if st == 0.0:
+                    self._row_select_p.pop(r, None)
+            else:
+                self._row_select_p[r] = sc + (st - sc) * min(1.0, select_step * 2.4)
+                dirty = True
+
+        if self.viewport() is not None:
+            self.viewport().update()
+        if not dirty:
+            self._anim_timer.stop()
+
+    def viewportEvent(self, event):
+        etype = event.type()
+        if etype in (QEvent.MouseMove, QEvent.HoverMove):
+            pos = event.position().toPoint() if hasattr(event, 'position') else event.pos()
+            idx = self.indexAt(pos)
+            new_row = idx.row() if idx.isValid() else -1
+            if new_row != self._hover_row:
+                self._hover_row = new_row
+                self._start_or_snap()
+        elif etype in (QEvent.Leave, QEvent.HoverLeave):
+            if self._hover_row != -1:
+                self._hover_row = -1
+                self._start_or_snap()
+        return super().viewportEvent(event)
+
+
 class SettingsPanel(QFrame):
     ai_latency = Signal(str, int, int)
     update_install_requested = Signal(str)
     update_available_noticed = Signal(object)
+    hotkeys_changed = Signal()
+    hotkey_capture_toggled = Signal(bool)
 
-    def __init__(self, parent=None, on_back=None, logo_icon=None):
+    _CTRL_COL_W = 280
+    _FORM_LABEL_W = 86
+
+    def __init__(self, parent=None, on_back=None, logo_icon=None, embedded: bool = False):
         super().__init__(parent)
+        self._embedded = bool(embedded)
         self._on_back_callback = on_back
         self._logo_icon = logo_icon
         self._model_fetch_thread = None
@@ -1343,6 +1633,8 @@ class SettingsPanel(QFrame):
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
         self._about_widgets = {}
+        self._hotkey_rows = {}
+        self._hotkey_status_map = {}
         self.setObjectName('settingsPanel')
         # 与主窗口同样的无残影配置：避免 Windows 下透明窗口背景与 QSS 渐变合成残影
         self.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -1352,14 +1644,15 @@ class SettingsPanel(QFrame):
         self.setStyleSheet('''
             QFrame#settingsPanel QLabel { background: transparent; }
             QFrame#settingsPanel QComboBox {
-                padding: 7px 30px 7px 12px; border: 1px solid #DDD7D0; border-radius: 10px;
-                background: #FFFFFF; color: #0F172A; font-size: 10pt;
+                combobox-popup: 0;
+                padding: 7px 30px 7px 12px; border: 1px solid #DECBC2; border-radius: 8px;
+                background: #F9ECE6; color: #1D1D1F; font-size: 10pt;
             }
-            QFrame#settingsPanel QComboBox:hover { border-color: #C8C0B7; background: #FDFCFB; }
-            QFrame#settingsPanel QComboBox:focus { border: 1.5px solid #DC7B45; background: #FFFFFF; }
+            QFrame#settingsPanel QComboBox:hover { border-color: #CBB5AA; background: #F3E3DC; }
+            QFrame#settingsPanel QComboBox:focus { border: 1.5px solid #FF9500; background: #FDF8F5; }
             QFrame#settingsPanel QComboBox QLineEdit {
                 padding: 0px; border: none; border-radius: 0px;
-                background: transparent; color: #0F172A; font-size: 10pt;
+                background: transparent; color: #1D1D1F; font-size: 10pt;
             }
             QFrame#settingsPanel QComboBox QLineEdit:focus { border: none; background: transparent; }
             QFrame#settingsPanel QComboBox::drop-down { border: none; width: 26px; background: transparent; }
@@ -1367,52 +1660,53 @@ class SettingsPanel(QFrame):
                 image: none; border: none; width: 0px; height: 0px;
             }
             QFrame#settingsPanel QComboBox QAbstractItemView {
-                background-color: #FFFFFF;
-                color: #0F172A;
-                border: 1px solid #DDD7D0;
-                padding: 4px;
-                selection-background-color: #FDF5EE;
-                selection-color: #B55E31;
+                background: transparent;
+                color: #1D1D1F;
+                border: none;
+                padding: 0px;
+                selection-background-color: transparent;
+                selection-color: #C46A00;
                 outline: 0;
             }
             QFrame#settingsPanel QComboBox QAbstractItemView QWidget {
-                background-color: #FFFFFF;
-                color: #0F172A;
+                background: transparent;
+                color: #1D1D1F;
             }
             QFrame#settingsPanel QLineEdit {
-                padding: 8px 12px; border: 1px solid #DDD7D0; border-radius: 10px;
-                background: #FFFFFF; color: #0F172A; font-size: 10pt;
+                padding: 8px 12px; border: 1px solid #DECBC2; border-radius: 8px;
+                background: #F9ECE6; color: #1D1D1F; font-size: 10pt;
             }
-            QFrame#settingsPanel QLineEdit:focus { border: 1.5px solid #DC7B45; background: #FFFFFF; }
-            QFrame#settingsPanel QCheckBox { color: #44403C; spacing: 8px; font-size: 10pt; }
+            QFrame#settingsPanel QLineEdit:hover { border-color: #CBB5AA; background: #F3E3DC; }
+            QFrame#settingsPanel QLineEdit:focus { border: 1.5px solid #FF9500; background: #FDF8F5; }
+            QFrame#settingsPanel QCheckBox { color: #57534E; spacing: 8px; font-size: 10pt; }
             QFrame#settingsPanel QCheckBox::indicator {
                 width: 17px; height: 17px; border-radius: 5px;
-                border: 1.5px solid #DDD7D0; background: #FFFFFF;
+                border: 1.5px solid #DECBC2; background: #F9ECE6;
             }
             QFrame#settingsPanel QCheckBox::indicator:checked {
-                border-color: #DC7B45; background: #DC7B45;
+                border-color: #FF9500; background: #FF9500;
             }
             QFrame#settingsPanel QCheckBox::indicator:hover {
-                border-color: #DC7B45;
+                border-color: #FF9500;
             }
-            QFrame#settingsPanel QRadioButton { color: #44403C; spacing: 7px; }
+            QFrame#settingsPanel QRadioButton { color: #57534E; spacing: 7px; }
             QFrame#settingsPanel QRadioButton::indicator {
                 width: 14px; height: 14px; border-radius: 9px;
-                border: 2px solid #DDD7D0; background: #FFFFFF;
+                border: 2px solid #DECBC2; background: #F9ECE6;
             }
             QFrame#settingsPanel QRadioButton::indicator:hover {
-                border-color: #DC7B45;
+                border-color: #FF9500;
             }
             QFrame#settingsPanel QRadioButton::indicator:checked {
                 width: 8px; height: 8px; border-radius: 9px;
-                border: 5px solid #DC7B45; background: #FFFFFF;
+                border: 5px solid #FF9500; background: #FFFDFC;
             }
             QFrame#settingsPanel QPushButton#cardBtn {
-                background: #FFFFFF; border: 1px solid #EAE6E1;
+                background: #F9ECE6; border: 1px solid #EADAD3;
                 border-radius: 12px; padding: 14px 16px;
             }
             QFrame#settingsPanel QPushButton#cardBtn:hover {
-                border-color: #F1C6A5; background: #FDFCFB;
+                border-color: #CBB5AA; background: #F3E3DC;
             }
         ''')
 
@@ -1442,80 +1736,85 @@ class SettingsPanel(QFrame):
             self._nav_indicator.sync_immediate()
 
     def paintEvent(self, event):
-        """SettingsPanel 的 paintEvent：清透明 + 手动绘制圆角渐变背景。"""
+        """SettingsPanel 的 paintEvent：嵌入主窗时透出统一暖米白底，独立展示时自绘圆角渐变。"""
+        if getattr(self, '_embedded', False):
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        # Step 1: 清透明
         p.setCompositionMode(QPainter.CompositionMode_Clear)
         p.fillRect(self.rect(), QBrush(QColor(0, 0, 0, 0)))
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        # Step 2: 温润暖瓷白圆角背景（与主面板严丝合缝）
-        lg = QLinearGradient(0, 0, 0, self.height())
-        lg.setColorAt(0.0, QColor('#FFFFFF'))
-        lg.setColorAt(0.5, QColor('#FDFCFB'))
-        lg.setColorAt(1.0, QColor('#F6F3EF'))
-        p.setBrush(QBrush(lg))
-        p.setPen(QPen(QColor(120, 113, 108, 36), 1))
+        p.setBrush(QBrush(QColor('#FFF4F0')))
+        p.setPen(QPen(QColor(186, 166, 156, 110), 1))
         p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 22, 22)
         p.end()
 
     def _build_ui(self):
         main_hbox = QHBoxLayout(self)
-        main_hbox.setContentsMargins(1, 1, 1, 1)
+        main_hbox.setContentsMargins(0 if self._embedded else 1, 0 if self._embedded else 1, 0 if self._embedded else 1, 0 if self._embedded else 1)
         main_hbox.setSpacing(0)
 
         # ============== 左侧导航 ==============
         nav_frame = QFrame()
         nav_frame.setObjectName('navFrame')
-        nav_frame.setFixedWidth(168)
-        nav_frame.setStyleSheet('''
-            QFrame#navFrame {
-                background: #FCFBF9;
-                border-top-left-radius: 21px;
-                border-bottom-left-radius: 21px;
-                border-right: 1px solid #EAE6E1;
-            }
-        ''')
+        nav_frame.setFixedWidth(182)
+        if self._embedded:
+            nav_frame.setStyleSheet('''
+                QFrame#navFrame {
+                    background: transparent;
+                    border-right: 1px solid #EADAD3;
+                }
+            ''')
+        else:
+            nav_frame.setStyleSheet('''
+                QFrame#navFrame {
+                    background: #FFF4F0;
+                    border-top-left-radius: 21px;
+                    border-bottom-left-radius: 21px;
+                    border-right: 1px solid #EADAD3;
+                }
+            ''')
         self._nav_frame = nav_frame
         self._nav_indicator = FloatingNavIndicator(nav_frame)
 
         nav_lay = QVBoxLayout(nav_frame)
         self._nav_layout = nav_lay
-        nav_lay.setContentsMargins(14, 18, 14, 18)
-        nav_lay.setSpacing(6)
+        nav_lay.setContentsMargins(14, 14 if self._embedded else 18, 14, 16)
+        nav_lay.setSpacing(5)
 
-        # 返回按钮
-        back_btn = AnimatedSecondaryButton(tr('← 返回'), variant='ghost', radius=8)
-        back_btn.setFont(ui_font(10.0, QFont.Bold))
-        back_btn.setFixedHeight(34)
-        back_btn.clicked.connect(lambda: self._on_back_callback() if self._on_back_callback else self.hide())
-        nav_lay.addWidget(back_btn)
+        if not self._embedded:
+            back_btn = AnimatedSecondaryButton(tr('← 返回'), variant='ghost', radius=8)
+            back_btn.setFont(ui_font(10.0, QFont.Bold))
+            back_btn.setFixedHeight(34)
+            back_btn.clicked.connect(lambda: self._on_back_callback() if self._on_back_callback else self.hide())
+            nav_lay.addWidget(back_btn)
 
-        nav_lay.addSpacing(8)
+            nav_lay.addSpacing(8)
 
-        # 品牌行
-        nav_brand_row = QHBoxLayout()
-        nav_brand_row.setContentsMargins(6, 0, 4, 0)
-        nav_brand_row.setSpacing(8)
-        nav_logo_lbl = QLabel()
-        nav_logo_lbl.setPixmap(self._logo_icon.pixmap(28, 28))
-        nav_logo_lbl.setAlignment(Qt.AlignCenter)
-        nav_logo_lbl.setStyleSheet('background: transparent;')
-        nav_brand_row.addWidget(nav_logo_lbl)
-        nl_txt = QLabel(tr('Foxo'))
-        nl_txt.setFont(ui_font(13.0, QFont.Bold))
-        nl_txt.setStyleSheet('color: #0F172A; background: transparent;')
-        nav_brand_row.addWidget(nl_txt)
-        nav_brand_row.addStretch()
-        nav_lay.addLayout(nav_brand_row)
+            nav_brand_row = QHBoxLayout()
+            nav_brand_row.setContentsMargins(6, 0, 4, 0)
+            nav_brand_row.setSpacing(8)
+            nav_logo_lbl = QLabel()
+            if self._logo_icon is not None and not self._logo_icon.isNull():
+                nav_logo_lbl.setPixmap(self._logo_icon.pixmap(26, 26))
+            nav_logo_lbl.setAlignment(Qt.AlignCenter)
+            nav_logo_lbl.setStyleSheet('background: transparent;')
+            nav_brand_row.addWidget(nav_logo_lbl)
+            nl_txt = QLabel(tr('Foxo'))
+            nl_txt.setFont(ui_font(13.0, QFont.Bold))
+            nl_txt.setStyleSheet('color: #1D1D1F; background: transparent;')
+            nav_brand_row.addWidget(nl_txt)
+            nav_brand_row.addStretch()
+            nav_lay.addLayout(nav_brand_row)
 
-        nav_lay.addSpacing(10)
+            nav_lay.addSpacing(10)
 
         # 导航项（AnimatedNavButton 60fps 动效 + 浮动滑行背景指示器）
         for key, text in [
             ('provider', tr('翻译源')),
             ('ui', tr('界面')),
             ('perf', tr('性能')),
+            ('hotkeys', tr('快捷键')),
             ('about', tr('关于')),
         ]:
             btn = AnimatedNavButton(key, text)
@@ -1529,7 +1828,7 @@ class SettingsPanel(QFrame):
 
         mode_sep = QFrame()
         mode_sep.setFixedHeight(1)
-        mode_sep.setStyleSheet('background: #EAE6E1;')
+        mode_sep.setStyleSheet('background: #EADAD3;')
         nav_lay.addWidget(mode_sep)
         nav_lay.addSpacing(4)
 
@@ -1566,8 +1865,6 @@ class SettingsPanel(QFrame):
             QScrollArea#settingsScroll {
                 background: transparent;
                 border: none;
-                border-top-right-radius: 21px;
-                border-bottom-right-radius: 21px;
             }
         ''')
         self._scroll = scroll
@@ -1579,22 +1876,22 @@ class SettingsPanel(QFrame):
         self._content_frame = content_frame
         content_lay = QVBoxLayout(content_frame)
         content_lay.setSizeConstraint(QLayout.SetMinimumSize)
-        content_lay.setContentsMargins(24, 22, 22, 22)
-        content_lay.setSpacing(14)
+        content_lay.setContentsMargins(28, 18, 28, 24)
+        content_lay.setSpacing(12)
 
         # 标题栏 + 一致副标题
         title_col = QVBoxLayout()
         title_col.setSpacing(3)
-        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setContentsMargins(0, 0, 0, 2)
 
         self.tab_title = QLabel(tr('常规'))
-        self.tab_title.setFont(ui_font(16.5, QFont.Bold))
-        self.tab_title.setStyleSheet('color: #0F172A; letter-spacing: 0.5px;')
+        self.tab_title.setFont(ui_font(16.0, QFont.Bold))
+        self.tab_title.setStyleSheet('color: #1D1D1F; letter-spacing: 0.5px;')
         title_col.addWidget(self.tab_title)
 
         self.tab_subtitle = QLabel('')
-        self.tab_subtitle.setFont(ui_font(9.8, QFont.Medium))
-        self.tab_subtitle.setStyleSheet('color: #78716C;')
+        self.tab_subtitle.setFont(ui_font(9.5, QFont.Medium))
+        self.tab_subtitle.setStyleSheet('color: #8A827C;')
         self.tab_subtitle.setWordWrap(True)
         title_col.addWidget(self.tab_subtitle)
 
@@ -1602,7 +1899,7 @@ class SettingsPanel(QFrame):
 
         # 动态内容堆叠
         self.content_container = QVBoxLayout()
-        self.content_container.setSpacing(12)
+        self.content_container.setSpacing(10)
         content_lay.addLayout(self.content_container, 1)
 
         scroll.setWidget(content_frame)
@@ -1672,24 +1969,27 @@ class SettingsPanel(QFrame):
             self._cascade.cancel()
         if hasattr(self, '_scroll_ctrl') and self._scroll_ctrl is not None:
             self._scroll_ctrl.stop_and_sync()
+        self.cancel_hotkey_recording()
         self._cache_size_label = None
         self._clear_cache_btn = None
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
         self._about_widgets = {}
+        self._hotkey_rows = {}
         self._clear_layout(self.content_container)
 
         is_pro = self._is_pro_mode()
         subtitles = {
             'provider': tr('配置 AI 兼容接口、游戏术语词库与免费翻译源'),
             'ui': (
-                tr('调整原位覆盖层外观、边距、容差与全局热键说明')
-                if is_pro else tr('调整原位覆盖层外观、字号与全局热键说明')
+                tr('调整原位覆盖层外观、边距与位置容差')
+                if is_pro else tr('调整原位覆盖层外观、字号与界面动效')
             ),
             'perf': (
                 tr('调优 DXGI 截屏、OCR 引擎、脏矩形检测与段落合并')
                 if is_pro else tr('选择常用截屏与 OCR 引擎，更多底层参数请切换至专业模式')
             ),
+            'hotkeys': tr('自定义全局快捷键；开启自动翻译时按键翻译失效，关闭后按键翻译激活'),
             'about': tr('版本信息、作者主页与自动检查更新'),
             'developer': tr('调试信息与恢复出厂配置'),
         }
@@ -1701,6 +2001,9 @@ class SettingsPanel(QFrame):
         elif tab_key == 'perf':
             self.tab_title.setText(tr('性能'))
             self._build_perf_tab()
+        elif tab_key == 'hotkeys':
+            self.tab_title.setText(tr('快捷键'))
+            self._build_hotkeys_tab()
         elif tab_key == 'about':
             self.tab_title.setText(tr('关于'))
             self._build_about_tab()
@@ -1722,8 +2025,106 @@ class SettingsPanel(QFrame):
             self.trigger_tab_entrance(start_opacity=0.0)
 
     def _make_card(self):
-        """创建统一风格的自绘暖瓷白动效卡片"""
-        return AnimatedSettingCard()
+        """创建无外框的透明分组容器，兼容测试与旧引用"""
+        return AnimatedSettingCard(show_indicator=False)
+
+    def _add_toggle_row(
+        self,
+        layout,
+        title: str,
+        checked: bool,
+        on_toggle,
+        desc: str = '',
+        enabled: bool = True,
+        tooltip: str = '',
+        divider: bool = False,
+    ):
+        """Rino 风格双列开关行：左列标题与紧贴说明，右列严格对齐拨动开关"""
+        if divider:
+            div = QFrame()
+            div.setFixedHeight(1)
+            div.setStyleSheet('background: #EADAD3; border: none;')
+            layout.addWidget(div)
+
+        row_w = QWidget()
+        row_w.setStyleSheet('background: transparent;')
+        row = QHBoxLayout(row_w)
+        row.setContentsMargins(0, 4, 0, 4)
+        row.setSpacing(16)
+
+        txt_col = QVBoxLayout()
+        txt_col.setContentsMargins(0, 0, 0, 0)
+        txt_col.setSpacing(2)
+
+        t_lbl = QLabel(title)
+        t_lbl.setFont(ui_font(10.0, QFont.Medium))
+        t_lbl.setStyleSheet('color: #1D1D1F;')
+        t_lbl.setWordWrap(True)
+        txt_col.addWidget(t_lbl)
+
+        if desc:
+            d_lbl = QLabel(desc)
+            d_lbl.setFont(ui_font(8.8, QFont.Medium))
+            d_lbl.setStyleSheet('color: #8A827C;')
+            d_lbl.setWordWrap(True)
+            d_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            txt_col.addWidget(d_lbl)
+
+        row.addLayout(txt_col, 1)
+
+        sw = AnimatedToggleSwitch(checked=bool(checked))
+        if not enabled:
+            sw.setEnabled(False)
+        if tooltip:
+            sw.setToolTip(tooltip)
+        sw.toggled.connect(on_toggle)
+        row.addWidget(sw, 0, Qt.AlignRight | Qt.AlignVCenter)
+
+        layout.addWidget(row_w)
+        return sw
+
+    def _add_combo_row(
+        self,
+        layout,
+        title: str,
+        combo: QComboBox,
+        desc: str = '',
+        ctrl_width: int = None,
+    ):
+        """Rino 风格双列下拉行：左列标题说明，右列统一宽度右对齐"""
+        cw = int(ctrl_width or self._CTRL_COL_W)
+        row_w = QWidget()
+        row_w.setStyleSheet('background: transparent;')
+        row = QHBoxLayout(row_w)
+        row.setContentsMargins(0, 4, 0, 4)
+        row.setSpacing(16)
+
+        txt_col = QVBoxLayout()
+        txt_col.setContentsMargins(0, 0, 0, 0)
+        txt_col.setSpacing(2)
+
+        t_lbl = QLabel(title)
+        t_lbl.setFont(ui_font(10.0, QFont.Medium))
+        t_lbl.setStyleSheet('color: #1D1D1F;')
+        t_lbl.setWordWrap(True)
+        txt_col.addWidget(t_lbl)
+
+        if desc:
+            d_lbl = QLabel(desc)
+            d_lbl.setFont(ui_font(8.8, QFont.Medium))
+            d_lbl.setStyleSheet('color: #8A827C;')
+            d_lbl.setWordWrap(True)
+            d_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            txt_col.addWidget(d_lbl)
+
+        row.addLayout(txt_col, 1)
+
+        combo.setFixedWidth(cw)
+        combo.setFixedHeight(36)
+        row.addWidget(combo, 0, Qt.AlignRight | Qt.AlignVCenter)
+
+        layout.addWidget(row_w)
+        return row_w
 
     def _build_provider_tab(self):
         c = self.content_container
@@ -1743,20 +2144,23 @@ class SettingsPanel(QFrame):
         # 简明说明
         self.provider_name_label = QLabel('')
         self.provider_name_label.setFont(ui_font(9.5, QFont.Medium))
-        self.provider_name_label.setStyleSheet('color: #78716C;')
+        self.provider_name_label.setStyleSheet('color: #8A827C;')
         self.provider_name_label.setWordWrap(True)
         self.provider_name_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         c.addWidget(self.provider_name_label)
 
-        # 洁白圆角配置卡片
-        self.api_container = self._make_card()
+        # 去框化配置容器（Rino 分节排版）
+        self.api_container = QWidget()
+        self.api_container.setObjectName('apiFormContainer')
+        self.api_container.setStyleSheet('QWidget#apiFormContainer { background: transparent; }')
         self.api_layout = QVBoxLayout(self.api_container)
-        self.api_layout.setContentsMargins(18, 16, 18, 16)
+        self.api_layout.setContentsMargins(0, 2, 0, 2)
         self.api_layout.setSpacing(10)
         c.addWidget(self.api_container)
 
         # 底部操作行：编辑词库 + 测试日译中
         t_row = QHBoxLayout()
+        t_row.setContentsMargins(0, 4, 0, 0)
         t_row.setSpacing(10)
         dict_btn = AnimatedSecondaryButton(tr('编辑词库 / 技能直替'), variant='outline', radius=10)
         dict_btn.setFont(ui_font(10.0, QFont.Bold))
@@ -1822,20 +2226,7 @@ class SettingsPanel(QFrame):
         completer = QCompleter(models, em)
         completer.setCaseSensitivity(Qt.CaseInsensitive)
         completer.setFilterMode(Qt.MatchContains)
-        popup = completer.popup()
-        if popup is not None:
-            popup.setAutoFillBackground(True)
-            popup.setStyleSheet('''
-                QAbstractItemView {
-                    background-color: #FFFFFF;
-                    color: #0F172A;
-                    border: 1px solid #DDD7D0;
-                    padding: 4px;
-                    selection-background-color: #FDF5EE;
-                    selection-color: #B55E31;
-                    outline: 0;
-                }
-            ''')
+        style_completer_popup(completer)
         em.setCompleter(completer)
         style_combobox_popup(em)
 
@@ -1851,18 +2242,20 @@ class SettingsPanel(QFrame):
         if provider_key == 'mymemory':
             from foxo.translation import is_valid_email
 
+            self.api_layout.addWidget(SectionDivider(tr('免费接口配置')))
+
             tip = QLabel(tr('✓ 此翻译源无需配置 API Key，可直接使用'))
             tip.setFont(ui_font(10.0, QFont.Bold))
-            tip.setStyleSheet('color: #10B981;')
+            tip.setStyleSheet('color: #1F8E3D;')
             self.api_layout.addWidget(tip)
 
             mm_cfg = config.get('mymemory') or {}
             row = QHBoxLayout()
             row.setSpacing(8)
             lbl = QLabel(tr('邮箱'))
-            lbl.setFixedWidth(48)
+            lbl.setFixedWidth(self._FORM_LABEL_W)
             lbl.setFont(ui_font(10.0, QFont.Medium))
-            lbl.setStyleSheet('color: #78716C;')
+            lbl.setStyleSheet('color: #57534E;')
 
             email_edit = QLineEdit()
             email_edit.setPlaceholderText(tr('选填：输入邮箱将每日免费额度提至 50,000 字符（无需注册）'))
@@ -1881,13 +2274,13 @@ class SettingsPanel(QFrame):
                 config['mymemory'] = {**(config.get('mymemory') or {}), 'email': cleaned}
                 if not cleaned:
                     status_lbl.setText(tr('当前档位：匿名模式（5,000 字符/天）。填写任意有效邮箱即可免费扩容 10 倍。'))
-                    status_lbl.setStyleSheet('color: #78716C;')
+                    status_lbl.setStyleSheet('color: #8A827C;')
                 elif is_valid_email(cleaned):
                     status_lbl.setText(tr('✓ 邮箱格式有效，已启用高配额模式（50,000 字符/天）'))
-                    status_lbl.setStyleSheet('color: #10B981;')
+                    status_lbl.setStyleSheet('color: #1F8E3D;')
                 else:
                     status_lbl.setText(tr('⚠ 邮箱格式不正确，请求时将暂按匿名模式（5,000 字符/天）发送'))
-                    status_lbl.setStyleSheet('color: #D97706;')
+                    status_lbl.setStyleSheet('color: #C46A00;')
                 if persist:
                     save_config(config)
 
@@ -1900,20 +2293,17 @@ class SettingsPanel(QFrame):
         if not needs_key:
             tip = QLabel(tr('✓ 此翻译源无需配置 API Key，可直接使用'))
             tip.setFont(ui_font(10.0, QFont.Bold))
-            tip.setStyleSheet('color: #10B981; padding: 4px;')
+            tip.setStyleSheet('color: #1F8E3D; padding: 4px;')
             self.api_layout.addWidget(tip)
             return
 
         if provider_key != 'ai':
-            k_lbl = QLabel(tr('API 密钥'))
-            k_lbl.setFont(ui_font(9.5, QFont.Medium))
-            k_lbl.setStyleSheet('color: #78716C;')
-            self.api_layout.addWidget(k_lbl)
+            self.api_layout.addWidget(SectionDivider(tr('API 密钥')))
 
         if provider_key == 'baidu':
             r1 = QHBoxLayout()
-            r1.setSpacing(6)
-            l1 = QLabel('AppID'); l1.setFixedWidth(48); l1.setFont(ui_font(9.5, QFont.Medium)); l1.setStyleSheet('color: #78716C;')
+            r1.setSpacing(8)
+            l1 = QLabel('AppID'); l1.setFixedWidth(self._FORM_LABEL_W); l1.setFont(ui_font(10.0, QFont.Medium)); l1.setStyleSheet('color: #57534E;')
             e1 = QLineEdit(); e1.setPlaceholderText(tr('百度 AppID'))
             e1.setText(config.get('baidu', {}).get('appid', ''))
             e1.textChanged.connect(lambda v: config.__setitem__('baidu', {**config.get('baidu', {}), 'appid': v}))
@@ -1921,8 +2311,8 @@ class SettingsPanel(QFrame):
             self.api_layout.addLayout(r1)
 
             r2 = QHBoxLayout()
-            r2.setSpacing(6)
-            l2 = QLabel('Secret'); l2.setFixedWidth(48); l2.setFont(ui_font(9.5, QFont.Medium)); l2.setStyleSheet('color: #78716C;')
+            r2.setSpacing(8)
+            l2 = QLabel('Secret'); l2.setFixedWidth(self._FORM_LABEL_W); l2.setFont(ui_font(10.0, QFont.Medium)); l2.setStyleSheet('color: #57534E;')
             e2 = QLineEdit(); e2.setPlaceholderText(tr('百度 Secret Key')); e2.setEchoMode(QLineEdit.Password)
             e2.setText(config.get('baidu', {}).get('secret', ''))
             e2.textChanged.connect(lambda v: config.__setitem__('baidu', {**config.get('baidu', {}), 'secret': v}))
@@ -1931,8 +2321,8 @@ class SettingsPanel(QFrame):
 
         elif provider_key == 'youdao':
             r1 = QHBoxLayout()
-            r1.setSpacing(6)
-            l1 = QLabel('AppID'); l1.setFixedWidth(48); l1.setFont(ui_font(9.5, QFont.Medium)); l1.setStyleSheet('color: #78716C;')
+            r1.setSpacing(8)
+            l1 = QLabel('AppID'); l1.setFixedWidth(self._FORM_LABEL_W); l1.setFont(ui_font(10.0, QFont.Medium)); l1.setStyleSheet('color: #57534E;')
             e1 = QLineEdit(); e1.setPlaceholderText(tr('有道 AppID（应用ID）'))
             e1.setText(config.get('youdao', {}).get('appid', ''))
             e1.textChanged.connect(lambda v: config.__setitem__('youdao', {**config.get('youdao', {}), 'appid': v}))
@@ -1940,8 +2330,8 @@ class SettingsPanel(QFrame):
             self.api_layout.addLayout(r1)
 
             r2 = QHBoxLayout()
-            r2.setSpacing(6)
-            l2 = QLabel('Secret'); l2.setFixedWidth(48); l2.setFont(ui_font(9.5, QFont.Medium)); l2.setStyleSheet('color: #78716C;')
+            r2.setSpacing(8)
+            l2 = QLabel('Secret'); l2.setFixedWidth(self._FORM_LABEL_W); l2.setFont(ui_font(10.0, QFont.Medium)); l2.setStyleSheet('color: #57534E;')
             e2 = QLineEdit(); e2.setPlaceholderText(tr('有道 Secret Key（应用密钥）')); e2.setEchoMode(QLineEdit.Password)
             e2.setText(config.get('youdao', {}).get('secret', ''))
             e2.textChanged.connect(lambda v: config.__setitem__('youdao', {**config.get('youdao', {}), 'secret': v}))
@@ -1950,13 +2340,13 @@ class SettingsPanel(QFrame):
 
             tip = QLabel(tr('注册地址：https://ai.youdao.com/console/  免费额度 48 万字符/月'))
             tip.setFont(ui_font(9.0, QFont.Medium))
-            tip.setStyleSheet('color: #A8A29E; padding: 2px;')
+            tip.setStyleSheet('color: #8A827C; padding: 2px;')
             self.api_layout.addWidget(tip)
 
         elif provider_key == 'deepl':
             r = QHBoxLayout()
-            r.setSpacing(6)
-            l3 = QLabel('Key'); l3.setFixedWidth(48); l3.setFont(ui_font(9.5, QFont.Medium)); l3.setStyleSheet('color: #78716C;')
+            r.setSpacing(8)
+            l3 = QLabel('Key'); l3.setFixedWidth(self._FORM_LABEL_W); l3.setFont(ui_font(10.0, QFont.Medium)); l3.setStyleSheet('color: #57534E;')
             e3 = QLineEdit(); e3.setPlaceholderText('DeepL API Key'); e3.setEchoMode(QLineEdit.Password)
             e3.setText(config.get('deepl', {}).get('api_key', ''))
             e3.textChanged.connect(lambda v: config.__setitem__('deepl', {'api_key': v}))
@@ -1966,10 +2356,8 @@ class SettingsPanel(QFrame):
         elif provider_key == 'ai':
             ai_cfg = config.get('ai', {})
 
-            # 快捷预设置于 API 密钥上方（默认收起的展开式表格选择器）
-            preset_lbl = QLabel(tr('快捷预设（一键填充接口与模型）'))
-            preset_lbl.setFont(ui_font(9.5, QFont.Medium))
-            preset_lbl.setStyleSheet('color: #78716C;')
+            # 快捷预设置于 API 密钥上方（去框化分节标题 + 默认收起的展开式表格选择器）
+            preset_lbl = SectionDivider(tr('快捷预设（一键填充接口与模型）'))
             self._ai_preset_label = preset_lbl
             self.api_layout.addWidget(preset_lbl)
 
@@ -1985,7 +2373,7 @@ class SettingsPanel(QFrame):
             preset_panel_lay.setSpacing(0)
             self._ai_preset_panel = preset_panel
 
-            preset_table = QTableWidget(len(AI_PRESETS), 3)
+            preset_table = _ApplePresetTableWidget(len(AI_PRESETS), 3)
             preset_table.setHorizontalHeaderLabels([tr('预设'), tr('默认模型'), tr('接口地址')])
             preset_table.setSelectionBehavior(QAbstractItemView.SelectRows)
             preset_table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -1994,6 +2382,7 @@ class SettingsPanel(QFrame):
             preset_table.setShowGrid(False)
             preset_table.setWordWrap(False)
             preset_table.setTextElideMode(Qt.ElideRight)
+            preset_table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
             preset_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             preset_table.setCursor(Qt.PointingHandCursor)
             preset_table.setMinimumHeight(0)
@@ -2002,63 +2391,40 @@ class SettingsPanel(QFrame):
 
             vh = preset_table.verticalHeader()
             vh.setVisible(False)
-            vh.setDefaultSectionSize(34)
+            vh.setDefaultSectionSize(_ApplePresetRowDelegate.ROW_HEIGHT)
 
             hh = preset_table.horizontalHeader()
-            hh.setFixedHeight(32)
-            hh.setFont(ui_font(9.0, QFont.Bold))
-            hh.setHighlightSections(False)
-            hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            hh.setSectionResizeMode(0, QHeaderView.Fixed)
-            hh.setSectionResizeMode(1, QHeaderView.Stretch)
-            hh.setSectionResizeMode(2, QHeaderView.Stretch)
-            preset_table.setColumnWidth(0, 146)
+            hh.setVisible(False)
+            hh.setSectionResizeMode(0, QHeaderView.Stretch)
+            preset_table.setColumnHidden(1, True)
+            preset_table.setColumnHidden(2, True)
 
             preset_table.setStyleSheet('''
                 QTableWidget {
-                    background-color: #FFFFFF;
-                    color: #0F172A;
+                    background-color: #F9ECE6;
+                    color: #1D1D1F;
                     border: none;
                     border-radius: 0px;
+                    padding: 6px;
+                    show-decoration-selected: 0;
+                    selection-background-color: transparent;
+                    selection-color: #1D1D1F;
                     outline: 0;
                 }
-                QTableWidget::item {
-                    padding: 4px 10px;
-                    border-bottom: 1px solid #F5F2EE;
-                    background-color: #FFFFFF;
-                    color: #0F172A;
-                }
-                QTableWidget::item:hover {
-                    background-color: #FAF8F5;
-                }
-                QTableWidget::item:selected {
-                    background-color: #FDF5EE;
-                    color: #B55E31;
-                }
-                QHeaderView {
-                    background-color: #F8F6F3;
-                    border: none;
-                }
-                QHeaderView::section {
-                    background-color: #F8F6F3;
-                    color: #78716C;
-                    border: none;
-                    border-bottom: 1px solid #EAE6E1;
-                    padding: 4px 10px;
-                }
-                QTableCornerButton::section {
-                    background-color: #F8F6F3;
+                QTableWidget::item,
+                QTableWidget::item:hover,
+                QTableWidget::item:selected,
+                QTableWidget::item:focus {
+                    background: transparent;
+                    background-color: transparent;
                     border: none;
                 }
             ''')
 
-            # setStyleSheet 之后再显式启用不透明浅色填充，防止 Windows 深色模式或主窗透明属性导致黑底
             preset_table.setAutoFillBackground(True)
             if preset_table.viewport() is not None:
                 preset_table.viewport().setAutoFillBackground(True)
-            hh.setAutoFillBackground(True)
-            if hh.viewport() is not None:
-                hh.viewport().setAutoFillBackground(True)
+                preset_table.viewport().setStyleSheet('background-color: #F9ECE6;')
 
             self._ai_preset_rows = {}
             for idx_p, (name, url, model) in enumerate(AI_PRESETS):
@@ -2073,11 +2439,11 @@ class SettingsPanel(QFrame):
                 it_name.setToolTip(tip_text)
 
                 it_model = QTableWidgetItem(model)
-                it_model.setForeground(QBrush(QColor('#44403C')))
+                it_model.setForeground(QBrush(QColor('#57534E')))
                 it_model.setToolTip(tip_text)
 
                 it_url = QTableWidgetItem(short_url)
-                it_url.setForeground(QBrush(QColor('#78716C')))
+                it_url.setForeground(QBrush(QColor('#8A827C')))
                 it_url.setToolTip(tip_text)
 
                 preset_table.setItem(idx_p, 0, it_name)
@@ -2087,9 +2453,30 @@ class SettingsPanel(QFrame):
 
             self._ai_preset_table = preset_table
             attach_smooth_scroll(preset_table)
-            preset_table_frame = RoundedTableFrame(preset_table)
+            preset_table_frame = RoundedTableFrame(preset_table, radius=14)
+            preset_table.setStyleSheet('''
+                QTableWidget {
+                    background-color: #F9ECE6;
+                    color: #1D1D1F;
+                    border: none;
+                    border-radius: 0px;
+                    padding: 6px;
+                    show-decoration-selected: 0;
+                    selection-background-color: transparent;
+                    selection-color: #1D1D1F;
+                    outline: 0;
+                }
+                QTableWidget::item,
+                QTableWidget::item:hover,
+                QTableWidget::item:selected,
+                QTableWidget::item:focus {
+                    background: transparent;
+                    background-color: transparent;
+                    border: none;
+                }
+            ''')
             preset_panel_lay.addWidget(preset_table_frame)
-            panel_target_h = min(248, 32 + len(AI_PRESETS) * 34 + 8) + 4
+            panel_target_h = min(280, len(AI_PRESETS) * _ApplePresetRowDelegate.ROW_HEIGHT + 20) + 4
             preset_panel.setFixedHeight(0)
             preset_panel.setVisible(False)
             self.api_layout.addWidget(preset_panel)
@@ -2104,21 +2491,14 @@ class SettingsPanel(QFrame):
             )
             self._ai_preset_anim = preset_anim
 
-            sep_preset = QFrame()
-            sep_preset.setFixedHeight(1)
-            sep_preset.setStyleSheet('background: #F2EFEA;')
-            self.api_layout.addWidget(sep_preset)
-
-            k_lbl = QLabel(tr('API 密钥'))
-            k_lbl.setFont(ui_font(9.5, QFont.Medium))
-            k_lbl.setStyleSheet('color: #78716C;')
+            k_lbl = SectionDivider(tr('API 密钥'))
             self._ai_key_section_label = k_lbl
             self.api_layout.addWidget(k_lbl)
 
             # API 地址
             r1 = QHBoxLayout()
             r1.setSpacing(8)
-            la = QLabel(tr('地址')); la.setFixedWidth(48); la.setFont(ui_font(10.0, QFont.Medium)); la.setStyleSheet('color: #78716C;')
+            la = QLabel(tr('地址')); la.setFixedWidth(self._FORM_LABEL_W); la.setFont(ui_font(10.0, QFont.Medium)); la.setStyleSheet('color: #57534E;')
             ea = QLineEdit(); ea.setPlaceholderText('https://api.openai.com/v1')
             ea.setText(ai_cfg.get('base_url', ''))
             ea.editingFinished.connect(lambda: save_config(config))
@@ -2129,7 +2509,7 @@ class SettingsPanel(QFrame):
             # API Key
             r2 = QHBoxLayout()
             r2.setSpacing(8)
-            lk = QLabel('Key'); lk.setFixedWidth(48); lk.setFont(ui_font(10.0, QFont.Medium)); lk.setStyleSheet('color: #78716C;')
+            lk = QLabel('Key'); lk.setFixedWidth(self._FORM_LABEL_W); lk.setFont(ui_font(10.0, QFont.Medium)); lk.setStyleSheet('color: #57534E;')
             ek = QLineEdit(); ek.setPlaceholderText('sk-...'); ek.setEchoMode(QLineEdit.Password)
             ek.setText(ai_cfg.get('api_key', ''))
             ek.textChanged.connect(lambda v: config.__setitem__('ai', {**config.get('ai', {}), 'api_key': v.strip()}))
@@ -2141,14 +2521,14 @@ class SettingsPanel(QFrame):
             # 模型（支持直接手动输入，也支持点击拉取官方模型列表下拉选择）
             r3 = QHBoxLayout()
             r3.setSpacing(8)
-            lm = QLabel(tr('模型')); lm.setFixedWidth(48); lm.setFont(ui_font(10.0, QFont.Medium)); lm.setStyleSheet('color: #78716C;')
+            lm = QLabel(tr('模型')); lm.setFixedWidth(self._FORM_LABEL_W); lm.setFont(ui_font(10.0, QFont.Medium)); lm.setStyleSheet('color: #57534E;')
             em = NoWheelComboBox()
             em.setEditable(True)
             em.setInsertPolicy(QComboBox.NoInsert)
             em.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             em.setMinimumContentsLength(14)
             em.lineEdit().setPlaceholderText(tr('可手动输入或点击右侧获取官方列表'))
-            em.lineEdit().setStyleSheet('border: none; padding: 0px; background: transparent; color: #0F172A;')
+            em.lineEdit().setStyleSheet('border: none; padding: 0px; background: transparent; color: #1D1D1F;')
             cur_model = ai_cfg.get('model', '')
             if cur_model:
                 em.addItem(cur_model)
@@ -2157,7 +2537,7 @@ class SettingsPanel(QFrame):
             em.activated.connect(lambda _idx: save_config(config))
             self._ai_model_combo = em
 
-            fetch_btn = AnimatedSecondaryButton(tr('获取列表'), variant='outline', radius=10)
+            fetch_btn = AnimatedSecondaryButton(tr('获取列表'), variant='outline', radius=8)
             fetch_btn.setFont(ui_font(9.5, QFont.Bold))
             fetch_btn.setFixedHeight(36)
             self._ai_fetch_models_btn = fetch_btn
@@ -2205,11 +2585,7 @@ class SettingsPanel(QFrame):
                 cur_h = max(0, min(panel_target_h, cur_h))
                 if expanded:
                     preset_panel.setVisible(True)
-                    preset_table.setAutoFillBackground(True)
-                    if preset_table.viewport() is not None:
-                        preset_table.viewport().setAutoFillBackground(True)
-                    if hh.viewport() is not None:
-                        hh.viewport().setAutoFillBackground(True)
+                    preset_table.sync_immediate()
                     cur_row = preset_table.currentRow()
                     if cur_row >= 0:
                         item = preset_table.item(cur_row, 0)
@@ -2272,7 +2648,7 @@ class SettingsPanel(QFrame):
                 fetch_btn.setEnabled(False)
                 fetch_btn.setText(tr('获取中...'))
                 model_status_lbl.setText(tr('正在获取官方模型列表...'))
-                model_status_lbl.setStyleSheet('color: #78716C; padding-left: 50px;')
+                model_status_lbl.setStyleSheet('color: #8A827C; padding-left: 94px;')
                 model_status_lbl.show()
 
                 prev_worker = self._model_fetch_thread
@@ -2291,14 +2667,14 @@ class SettingsPanel(QFrame):
                     fetch_btn.setText(tr('获取列表'))
                     if err:
                         model_status_lbl.setText(tr('获取失败：{err}', err=err))
-                        model_status_lbl.setStyleSheet('color: #D94B4B; padding-left: 50px;')
+                        model_status_lbl.setStyleSheet('color: #D70015; padding-left: 94px;')
                         model_status_lbl.show()
                         return
                     self._apply_fetched_models(models, open_popup=True)
                     model_status_lbl.setText(
                         tr('已获取 {n} 个模型，可下拉选择或手动输入', n=len(models))
                     )
-                    model_status_lbl.setStyleSheet('color: #10B981; padding-left: 50px;')
+                    model_status_lbl.setStyleSheet('color: #1F8E3D; padding-left: 94px;')
                     model_status_lbl.show()
 
                 def _on_fetch_finished(w=worker):
@@ -2313,76 +2689,54 @@ class SettingsPanel(QFrame):
 
             fetch_btn.clicked.connect(_on_fetch_models)
 
-            # 细分隔线
-            sep_ai = QFrame()
-            sep_ai.setFixedHeight(1)
-            sep_ai.setStyleSheet('background: #F2EFEA;')
-            self.api_layout.addWidget(sep_ai)
+            self.api_layout.addWidget(SectionDivider(tr('加速与词库')))
 
             # AI 高并发极速模式开关（简约与专业模式均展示）
-            turbo_row = QHBoxLayout()
-            turbo_txt = QVBoxLayout()
-            turbo_txt.setSpacing(2)
-            turbo_lbl = QLabel(tr('AI 高并发极速模式'))
-            turbo_lbl.setFont(ui_font(10.0, QFont.Bold))
-            turbo_lbl.setStyleSheet('color: #0F172A;')
-            turbo_desc = QLabel(tr('细粒度多线程并发分片与长句独立快车道，大幅降低整屏等待时间'))
-            turbo_desc.setFont(ui_font(9.2, QFont.Medium))
-            turbo_desc.setStyleSheet('color: #78716C;')
-            turbo_desc.setWordWrap(True)
-            turbo_txt.addWidget(turbo_lbl)
-            turbo_txt.addWidget(turbo_desc)
-            turbo_sw = AnimatedToggleSwitch(checked=bool(config.get('ai_turbo_concurrency', True)))
-            turbo_sw.toggled.connect(lambda v: (
-                config.__setitem__('ai_turbo_concurrency', v), save_config(config)
-            ))
-            turbo_row.addLayout(turbo_txt, 1)
-            turbo_row.addWidget(turbo_sw, 0, Qt.AlignVCenter)
-            self.api_layout.addLayout(turbo_row)
+            self._add_toggle_row(
+                self.api_layout,
+                tr('AI 高并发极速模式'),
+                bool(config.get('ai_turbo_concurrency', True)),
+                lambda v: (config.__setitem__('ai_turbo_concurrency', v), save_config(config)),
+                desc=tr('细粒度多线程并发分片与长句独立快车道，大幅降低整屏等待时间'),
+            )
 
-            # AI 高级开关（仅专业模式显示，竖排极简拨动开关）
+            # AI 高级开关（仅专业模式显示）
             if self._is_pro_mode():
                 for lbl_txt, cfg_k, def_v in [
                     ('关闭思考模式（低延迟直出）', 'ai_disable_thinking', True),
                     ('注入游戏术语词典（稳定命中 Prompt Cache）', 'ai_use_glossary', True),
                 ]:
-                    sw_row = QHBoxLayout()
-                    sw_lbl = QLabel(tr(lbl_txt))
-                    sw_lbl.setFont(ui_font(10.0, QFont.Medium))
-                    sw_lbl.setStyleSheet('color: #44403C;')
-                    sw = AnimatedToggleSwitch(checked=bool(config.get(cfg_k, def_v)))
-                    sw.toggled.connect(lambda v, k=cfg_k: (
-                        config.__setitem__(k, v), save_config(config)
-                    ))
-                    sw_row.addWidget(sw_lbl)
-                    sw_row.addStretch()
-                    sw_row.addWidget(sw)
-                    self.api_layout.addLayout(sw_row)
+                    self._add_toggle_row(
+                        self.api_layout,
+                        tr(lbl_txt),
+                        bool(config.get(cfg_k, def_v)),
+                        lambda v, k=cfg_k: (config.__setitem__(k, v), save_config(config)),
+                    )
 
                 self._add_slider_to_layout(
                     self.api_layout, tr('AI 最大并发数'),
-                    'ai_max_concurrency', 2, 32, 16, 2,
+                    'ai_max_concurrency', 2, 32, 8, 2,
                     fmt=lambda v: tr('{v} 并发', v=v),
-                    tip=tr('同时在途的最大 AI 请求数；DeepSeek 等高并发接口建议 12 到 24'),
+                    tip=tr('同时在途的最大 AI 请求数；直连低延迟接口建议 8 到 16，高延迟代理会自动合并分片'),
                 )
                 self._add_slider_to_layout(
                     self.api_layout, tr('极速模式每批条数'),
-                    'ai_turbo_chunk_size', 1, 6, 2, 1,
+                    'ai_turbo_chunk_size', 1, 12, 6, 1,
                     fmt=lambda v: tr('{v}条/片', v=v),
-                    tip=tr('1=单条全并发最快，2=推荐兼顾速度与 Prompt Cache 成本'),
+                    tip=tr('短词每批条数；默认 6 兼顾速度与流式上屏，高首字延迟接口会自动合并为大流式批'),
                 )
 
             # 游戏专属词库包选择
             pack_row = QHBoxLayout()
-            pack_row.setSpacing(10)
-            pack_lbl = QLabel('游戏词库包')
-            pack_lbl.setFixedWidth(86)
+            pack_row.setSpacing(8)
+            pack_lbl = QLabel(tr('游戏词库包'))
+            pack_lbl.setFixedWidth(self._FORM_LABEL_W)
             pack_lbl.setFont(ui_font(10.0, QFont.Medium))
-            pack_lbl.setStyleSheet('color: #44403C;')
+            pack_lbl.setStyleSheet('color: #57534E;')
             pack_combo = NoWheelComboBox()
             pack_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             pack_combo.setMinimumContentsLength(14)
-            pack_combo.addItem('无（仅通用日语词典）', 'none')
+            pack_combo.addItem(tr('无（仅通用日语词典）'), 'none')
             from foxo.game_pack import pack_manager
             pack_manager.reload()
             cur_pack = config.get('active_game_pack', 'azur_promilia')
@@ -2464,27 +2818,33 @@ class SettingsPanel(QFrame):
 
     # ============== 性能页 ==============
 
-    def _add_engine_status_badges(self, row_layout):
+    def _add_engine_status_badges(self, target):
         """添加 DXGI / WinRT / GPU / 缓存可用性状态徽标"""
         dxgi_badge = tr('可用') if _DXGI_AVAILABLE else tr('未安装')
-        dxgi_badge_color = '#10B981' if _DXGI_AVAILABLE else '#D94B4B'
+        dxgi_badge_color = '#1F8E3D' if _DXGI_AVAILABLE else '#D70015'
         winrt_badge = tr('可用') if _WINRT_OCR_AVAILABLE else tr('未安装')
-        winrt_badge_color = '#10B981' if _WINRT_OCR_AVAILABLE else '#D94B4B'
+        winrt_badge_color = '#1F8E3D' if _WINRT_OCR_AVAILABLE else '#D70015'
         dml_badge = tr('可用') if _DIRECTML_AVAILABLE else tr('未安装')
-        dml_badge_color = '#10B981' if _DIRECTML_AVAILABLE else '#78716C'
+        dml_badge_color = '#1F8E3D' if _DIRECTML_AVAILABLE else '#8A827C'
         cache_badge = tr('缓存可用') if _CACHE_AVAILABLE else tr('缓存缺失')
-        cache_badge_color = '#10B981' if _CACHE_AVAILABLE else '#D94B4B'
+        cache_badge_color = '#1F8E3D' if _CACHE_AVAILABLE else '#D70015'
         for txt, col in (('DXGI: ' + dxgi_badge, dxgi_badge_color),
                          ('WinRT: ' + winrt_badge, winrt_badge_color),
                          ('GPU: ' + dml_badge, dml_badge_color),
                          (cache_badge, cache_badge_color)):
+            qc = QColor(col)
+            bg_rgba = f'rgba({qc.red()}, {qc.green()}, {qc.blue()}, 28)'
+            bd_rgba = f'rgba({qc.red()}, {qc.green()}, {qc.blue()}, 78)'
             b_lbl = QLabel(txt)
-            b_lbl.setFont(ui_font(9.0, QFont.Bold))
+            b_lbl.setFont(ui_font(8.8, QFont.Bold))
             b_lbl.setStyleSheet(
-                f'color: {col}; background: {col}14; padding: 2px 8px; '
-                f'border-radius: 8px; border: 1px solid {col}38;'
+                f'color: {col}; background: {bg_rgba}; padding: 2px 8px; '
+                f'border-radius: 7px; border: 1px solid {bd_rgba};'
             )
-            row_layout.addWidget(b_lbl)
+            if isinstance(target, SectionDivider):
+                target.add_right_widget(b_lbl)
+            else:
+                target.addWidget(b_lbl)
 
     def _on_ocr_engine_changed(self, engine_key, checked):
         if not checked:
@@ -2499,21 +2859,21 @@ class SettingsPanel(QFrame):
         bar = QFrame()
         bar.setObjectName('ocrModelBar')
         bar.setStyleSheet(
-            'QFrame#ocrModelBar { background: #F8F6F3; border: 1px solid #EAE6E1; border-radius: 10px; }'
+            'QFrame#ocrModelBar { background: #F9ECE6; border: 1px solid #EADAD3; border-radius: 10px; }'
         )
         bar_lay = QHBoxLayout(bar)
         bar_lay.setContentsMargins(12, 8, 10, 8)
         bar_lay.setSpacing(10)
 
         self._ocr_model_status_label = QLabel('')
-        self._ocr_model_status_label.setFont(ui_font(9.5, QFont.Medium))
-        self._ocr_model_status_label.setStyleSheet('color: #44403C; background: transparent; border: none;')
+        self._ocr_model_status_label.setFont(ui_font(9.3, QFont.Medium))
+        self._ocr_model_status_label.setStyleSheet('color: #57534E; background: transparent; border: none;')
         self._ocr_model_status_label.setWordWrap(True)
         bar_lay.addWidget(self._ocr_model_status_label, 1)
 
         self._ocr_model_btn = AnimatedSecondaryButton(tr('下载日文模型 (9.3MB)'), variant='outline', radius=8)
         self._ocr_model_btn.setFont(ui_font(9.2, QFont.Bold))
-        self._ocr_model_btn.setFixedHeight(30)
+        self._ocr_model_btn.setFixedHeight(32)
         self._ocr_model_btn.clicked.connect(self._on_download_jp_model_clicked)
         bar_lay.addWidget(self._ocr_model_btn, 0, Qt.AlignVCenter)
 
@@ -2529,12 +2889,12 @@ class SettingsPanel(QFrame):
         ready = is_japan_rec_model_ready()
         if ready:
             lbl.setText(f'{dml_txt}  ·  ' + tr('日文 PP-OCRv4 模型：已就绪'))
-            lbl.setStyleSheet('color: #059669; background: transparent; border: none;')
+            lbl.setStyleSheet('color: #1F8E3D; background: transparent; border: none;')
             btn.setText(tr('日文模型已就绪'))
             btn.setEnabled(False)
         else:
             lbl.setText(f'{dml_txt}  ·  ' + tr('日文 PP-OCRv4 模型：未下载'))
-            lbl.setStyleSheet('color: #78716C; background: transparent; border: none;')
+            lbl.setStyleSheet('color: #8A827C; background: transparent; border: none;')
             downloading = _is_thread_running(self._ocr_model_download_thread)
             if downloading:
                 btn.setText(tr('下载中...'))
@@ -2553,7 +2913,7 @@ class SettingsPanel(QFrame):
             btn.setText(tr('下载中...'))
         if lbl is not None:
             lbl.setText(tr('正在下载日文 PP-OCRv4 轻量识别模型...'))
-            lbl.setStyleSheet('color: #B55E31; background: transparent; border: none;')
+            lbl.setStyleSheet('color: #C46A00; background: transparent; border: none;')
 
         worker = _OcrModelDownloadThread(parent=self)
         self._ocr_model_download_thread = worker
@@ -2581,7 +2941,7 @@ class SettingsPanel(QFrame):
             cur_btn = getattr(self, '_ocr_model_btn', None)
             if cur_lbl is not None:
                 cur_lbl.setText(tr('日文模型下载失败：{err}', err=str(err)[:80]))
-                cur_lbl.setStyleSheet('color: #D94B4B; background: transparent; border: none;')
+                cur_lbl.setStyleSheet('color: #D70015; background: transparent; border: none;')
             if cur_btn is not None:
                 cur_btn.setText(tr('重试下载'))
                 cur_btn.setEnabled(True)
@@ -2599,63 +2959,60 @@ class SettingsPanel(QFrame):
         worker.start()
 
     def _add_engine_selectors(self, target_layout):
-        """添加 OCR 引擎与截图引擎单选组"""
-        # OCR 引擎选择（紧凑命名，防止撑宽卡片裁切右侧滑条数值）
-        ocr_row = QHBoxLayout()
-        ocr_row.setSpacing(10)
-        ocr_lbl = QLabel(tr('OCR 引擎'))
-        ocr_lbl.setFont(ui_font(10.0, QFont.Medium))
-        ocr_lbl.setStyleSheet('color: #44403C;')
-        ocr_lbl.setMinimumWidth(94)
-        ocr_lbl.setMaximumWidth(94)
-        ocr_row.addWidget(ocr_lbl)
-        self._ocr_engine_group = QButtonGroup(self)
-        self._ocr_engine_group.setExclusive(True)
+        """添加 OCR 引擎与截图引擎（Rino 风格双列右对齐下拉选择器）"""
+        ocr_combo = NoWheelComboBox()
+        ocr_items = (
+            ('auto', tr('自动推荐'), tr('具备显卡加速与日文模型时自动优先 RapidOCR GPU，否则优先 WinRT 原生 OCR'), True),
+            ('winrt', tr('Windows 原生'), tr('仅使用系统 WinRT OCR，零显存占用'), _WINRT_OCR_AVAILABLE),
+            ('rapidocr', tr('RapidOCR (日文/GPU)'), tr('使用 RapidOCR 本地推理，开启显卡加速与日文模型时抗描边准确度最高'), True),
+        )
         cur_ocr = config.get('ocr_engine', 'auto')
-        for key, name, tip in (
-            ('auto', tr('自动推荐'), tr('具备显卡加速与日文模型时自动优先 RapidOCR GPU，否则优先 WinRT 原生 OCR')),
-            ('winrt', tr('Windows 原生'), tr('仅使用系统 WinRT OCR，零显存占用')),
-            ('rapidocr', tr('RapidOCR (日文/GPU)'), tr('使用 RapidOCR 本地推理，开启显卡加速与日文模型时抗描边准确度最高')),
-        ):
-            rb = QRadioButton(name)
-            rb.setToolTip(tip)
-            rb.setFont(ui_font(10.0, QFont.Medium))
-            if key == 'winrt' and not _WINRT_OCR_AVAILABLE:
-                rb.setEnabled(False)
-            else:
-                rb.setChecked(cur_ocr == key)
-            rb.toggled.connect(lambda checked, k=key: self._on_ocr_engine_changed(k, checked))
-            self._ocr_engine_group.addButton(rb)
-            ocr_row.addWidget(rb)
-        ocr_row.addStretch()
-        target_layout.addLayout(ocr_row)
+        sel_ocr = 0
+        ocr_model = ocr_combo.model()
+        for idx, (key, name, tip, available) in enumerate(ocr_items):
+            ocr_combo.addItem(name, key)
+            ocr_combo.setItemData(idx, tip, Qt.ToolTipRole)
+            if not available and hasattr(ocr_model, 'item'):
+                it = ocr_model.item(idx)
+                if it is not None:
+                    it.setEnabled(False)
+            if key == cur_ocr and available:
+                sel_ocr = idx
+        ocr_combo.setCurrentIndex(sel_ocr)
+        ocr_combo.currentIndexChanged.connect(
+            lambda _i, c=ocr_combo: self._on_ocr_engine_changed(c.currentData() or 'auto', True)
+        )
+        self._ocr_engine_combo = ocr_combo
+        self._add_combo_row(
+            target_layout,
+            tr('OCR 引擎'),
+            ocr_combo,
+            desc=tr('自动推荐：优先 DirectML GPU 日文模型，未就绪时自动回退 WinRT'),
+        )
 
-        # 截图引擎选择（单选）
-        cap_row = QHBoxLayout()
-        cap_row.setSpacing(10)
-        cap_lbl = QLabel(tr('截图引擎'))
-        cap_lbl.setFont(ui_font(10.0, QFont.Medium))
-        cap_lbl.setStyleSheet('color: #44403C;')
-        cap_lbl.setMinimumWidth(94)
-        cap_lbl.setMaximumWidth(94)
-        cap_row.addWidget(cap_lbl)
-        self._cap_engine_group = QButtonGroup(self)
-        self._cap_engine_group.setExclusive(True)
+        cap_combo = NoWheelComboBox()
+        cap_items = (
+            ('dxgi', tr('DXGI 高速（推荐）'), tr('低延迟桌面采集；若特定全屏游戏黑屏可切换 mss 兼容'), _DXGI_AVAILABLE),
+            ('mss', tr('mss 兼容（旧方案）'), tr('通用兼容截屏方式，支持窗口与多屏兼容'), True),
+        )
         cur_engine = config.get('capture_engine', 'dxgi')
-        for key, name in (('dxgi', tr('DXGI 高速（推荐）')),
-                          ('mss', tr('mss 兼容（旧方案）'))):
-            rb = QRadioButton(name)
-            rb.setFont(ui_font(10.0, QFont.Medium))
-            if key == 'dxgi' and not _DXGI_AVAILABLE:
-                rb.setEnabled(False)
-                rb.setToolTip(tr('未安装 dxcam，无法使用 DXGI 引擎'))
-            else:
-                rb.setChecked(cur_engine == key)
-            rb.toggled.connect(lambda checked, k=key: self._on_capture_engine_change(k, checked))
-            self._cap_engine_group.addButton(rb)
-            cap_row.addWidget(rb)
-        cap_row.addStretch()
-        target_layout.addLayout(cap_row)
+        sel_cap = 0 if _DXGI_AVAILABLE else 1
+        cap_model = cap_combo.model()
+        for idx, (key, name, tip, available) in enumerate(cap_items):
+            cap_combo.addItem(name, key)
+            cap_combo.setItemData(idx, tip, Qt.ToolTipRole)
+            if not available and hasattr(cap_model, 'item'):
+                it = cap_model.item(idx)
+                if it is not None:
+                    it.setEnabled(False)
+            if key == cur_engine and available:
+                sel_cap = idx
+        cap_combo.setCurrentIndex(sel_cap)
+        cap_combo.currentIndexChanged.connect(
+            lambda _i, c=cap_combo: self._on_capture_engine_change(c.currentData() or 'mss', True)
+        )
+        self._cap_engine_combo = cap_combo
+        self._add_combo_row(target_layout, tr('截图引擎'), cap_combo)
 
         self._add_ocr_gpu_model_bar(target_layout)
 
@@ -2663,36 +3020,20 @@ class SettingsPanel(QFrame):
         c = self.content_container
 
         if not self._is_pro_mode():
-            core_card = self._make_card()
-            core_lay = QVBoxLayout(core_card)
-            core_lay.setContentsMargins(18, 16, 18, 16)
-            core_lay.setSpacing(10)
-
-            title_row = QHBoxLayout()
-            title_row.setSpacing(8)
-            core_title = QLabel(tr('常用引擎设置'))
-            core_title.setFont(ui_font(11.0, QFont.Bold))
-            core_title.setStyleSheet('color: #0F172A;')
-            title_row.addWidget(core_title)
-            title_row.addStretch()
-            self._add_engine_status_badges(title_row)
-            core_lay.addLayout(title_row)
+            core_div = SectionDivider(tr('常用引擎设置'))
+            self._add_engine_status_badges(core_div)
+            c.addWidget(core_div)
 
             core_desc = QLabel(
                 tr('默认配置已针对主流游戏优化；仅在出现黑屏或识别异常时调整引擎。')
             )
-            core_desc.setFont(ui_font(9.5, QFont.Medium))
-            core_desc.setStyleSheet('color: #78716C;')
+            core_desc.setFont(ui_font(9.3, QFont.Medium))
+            core_desc.setStyleSheet('color: #8A827C;')
             core_desc.setWordWrap(True)
             core_desc.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            core_lay.addWidget(core_desc)
+            c.addWidget(core_desc)
 
-            self._add_engine_selectors(core_lay)
-
-            div = QFrame()
-            div.setFixedHeight(1)
-            div.setStyleSheet('background: #F2EFEA;')
-            core_lay.addWidget(div)
+            self._add_engine_selectors(c)
 
             simple_items = [
                 ('显卡加速 OCR (DirectML)', '使用独显/核显加速 RapidOCR 日文模型识别，兼顾高精度与低延迟',
@@ -2702,47 +3043,34 @@ class SettingsPanel(QFrame):
                 ('过滤 URL/代码', '过滤 URL、路径、代码符号等无意义内容',
                     'filter_url_meaningless', True, True),
             ]
-            for title, desc, key, default, dep_ok in simple_items:
-                row = QHBoxLayout()
-                row.setSpacing(10)
-                t_col = QVBoxLayout()
-                t_col.setSpacing(2)
-                tl = QLabel(tr(title))
-                tl.setFont(ui_font(10.0, QFont.Bold))
-                tl.setStyleSheet('color: #0F172A;')
-                dl = QLabel(tr(desc))
-                dl.setFont(ui_font(9.5, QFont.Medium))
-                dl.setStyleSheet('color: #78716C;')
-                dl.setWordWrap(True)
-                dl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-                t_col.addWidget(tl)
-                t_col.addWidget(dl)
-                row.addLayout(t_col, 1)
-                cb = AnimatedToggleSwitch(checked=bool(config.get(key, default)))
-                if not dep_ok:
-                    cb.setEnabled(False)
-                    cb.setToolTip(tr('依赖模块未安装，无法启用'))
-                cb.toggled.connect(lambda b, k=key: self._on_perf_toggle(k, b))
-                row.addWidget(cb, 0, Qt.AlignVCenter)
-                core_lay.addLayout(row)
+            for idx_s, (title, desc, key, default, dep_ok) in enumerate(simple_items):
+                self._add_toggle_row(
+                    c,
+                    tr(title),
+                    bool(config.get(key, default)),
+                    lambda b, k=key: self._on_perf_toggle(k, b),
+                    desc=tr(desc),
+                    enabled=dep_ok,
+                    tooltip='' if dep_ok else tr('依赖模块未安装，无法启用'),
+                    divider=(idx_s > 0),
+                )
                 if key == 'enable_cache':
-                    self._add_cache_manage_bar(core_lay)
-
-            c.addWidget(core_card)
+                    self._add_cache_manage_bar(c)
 
             tip = QLabel(tr(
                 '当前为简约模式，已内置《蓝色星原》最优默认参数并隐藏底层微调项；'
                 '如需精细调节，请在左下角切换至「专业」模式。'
             ))
-            tip.setFont(ui_font(9.5, QFont.Medium))
-            tip.setStyleSheet('color: #A8A29E;')
+            tip.setFont(ui_font(9.2, QFont.Medium))
+            tip.setStyleSheet('color: #A69D96;')
             tip.setWordWrap(True)
             tip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             c.addWidget(tip)
             c.addStretch()
             return
 
-        # ========== 基础开关分组卡片（4 合 1 暖石细线分隔，减少卡片视觉噪音） ==========
+        # ========== 基础优化开关（去框化分节） ==========
+        c.addWidget(SectionDivider(tr('基础优化')))
         items = [
             ('OCR 预热', '启动后台线程提前加载 OCR 模型，避免首次翻译卡顿',
                 'ocr_warmup', True),
@@ -2753,68 +3081,33 @@ class SettingsPanel(QFrame):
             ('过滤 URL/代码', '过滤 URL、路径、代码符号等无意义内容',
                 'filter_url_meaningless', True),
         ]
-
-        base_card = self._make_card()
-        base_lay = QVBoxLayout(base_card)
-        base_lay.setContentsMargins(18, 14, 18, 14)
-        base_lay.setSpacing(12)
         for idx_i, (title, desc, key, default) in enumerate(items):
-            if idx_i > 0:
-                div = QFrame()
-                div.setFixedHeight(1)
-                div.setStyleSheet('background: #F2EFEA;')
-                base_lay.addWidget(div)
-            row = QHBoxLayout()
-            row.setSpacing(14)
-            txt_col = QVBoxLayout()
-            txt_col.setSpacing(2)
-            t_lbl = QLabel(tr(title))
-            t_lbl.setFont(ui_font(10.2, QFont.Bold))
-            t_lbl.setStyleSheet('color: #0F172A;')
-            d_lbl = QLabel(tr(desc))
-            d_lbl.setFont(ui_font(9.5, QFont.Medium))
-            d_lbl.setStyleSheet('color: #78716C;')
-            d_lbl.setWordWrap(True)
-            d_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            txt_col.addWidget(t_lbl)
-            txt_col.addWidget(d_lbl)
-            row.addLayout(txt_col, 1)
-
-            cb = AnimatedToggleSwitch(checked=config.get(key, default))
-            cb.toggled.connect(lambda b, k=key: self._on_perf_toggle(k, b))
-            row.addWidget(cb, 0, Qt.AlignVCenter)
-            base_lay.addLayout(row)
-        c.addWidget(base_card)
+            self._add_toggle_row(
+                c,
+                tr(title),
+                bool(config.get(key, default)),
+                lambda b, k=key: self._on_perf_toggle(k, b),
+                desc=tr(desc),
+                divider=(idx_i > 0),
+            )
 
         # ========== 截图与识别引擎 ==========
-        gold_card = self._make_card()
-        gold_lay = QVBoxLayout(gold_card)
-        gold_lay.setContentsMargins(18, 16, 18, 16)
-        gold_lay.setSpacing(10)
-
-        gold_title_row = QHBoxLayout()
-        gold_title_row.setSpacing(8)
-        gold_title = QLabel(tr('截图与识别引擎'))
-        gold_title.setFont(ui_font(11.0, QFont.Bold))
-        gold_title.setStyleSheet('color: #0F172A;')
-        gold_title_row.addWidget(gold_title)
-        gold_title_row.addStretch()
-        self._add_engine_status_badges(gold_title_row)
-        gold_lay.addLayout(gold_title_row)
+        gold_div = SectionDivider(tr('截图与识别引擎'))
+        self._add_engine_status_badges(gold_div)
+        c.addWidget(gold_div)
 
         gold_desc = QLabel(tr(
             '通过 DXGI 高速截图、Windows 原生 OCR（日文极速）、局部脏矩形增量更新与 SQLite 缓存，'
             '在全屏和游戏窗口模式下实现「固定 UI 稳住不闪 + 详情实时刷新」。'
         ))
-        gold_desc.setFont(ui_font(9.5, QFont.Medium))
-        gold_desc.setStyleSheet('color: #78716C;')
+        gold_desc.setFont(ui_font(9.3, QFont.Medium))
+        gold_desc.setStyleSheet('color: #8A827C;')
         gold_desc.setWordWrap(True)
         gold_desc.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        gold_lay.addWidget(gold_desc)
+        c.addWidget(gold_desc)
 
-        self._add_engine_selectors(gold_lay)
+        self._add_engine_selectors(c)
 
-        # 黄金级引擎开关项（内联卡片）
         gold_items = [
             ('显卡加速 OCR (DirectML)', '使用独显/核显加速 RapidOCR，免去纯 CPU 高耗时推理',
                 'use_directml', True, _DIRECTML_AVAILABLE),
@@ -2829,244 +3122,175 @@ class SettingsPanel(QFrame):
             ('时空滤波', '连续多帧确认文本稳定性，过滤 OCR 单帧抖动',
                 'enable_temporal_filter', True, _ADV_OCR_AVAILABLE),
         ]
-        for title, desc, key, default, dep_ok in gold_items:
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            t_col = QVBoxLayout()
-            t_col.setSpacing(2)
-            tl = QLabel(tr(title))
-            tl.setFont(ui_font(10.0, QFont.Bold))
-            tl.setStyleSheet('color: #0F172A;')
-            dl = QLabel(tr(desc))
-            dl.setFont(ui_font(9.5, QFont.Medium))
-            dl.setStyleSheet('color: #78716C;')
-            dl.setWordWrap(True)
-            dl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            t_col.addWidget(tl)
-            t_col.addWidget(dl)
-            row.addLayout(t_col, 1)
-            cb = AnimatedToggleSwitch(checked=bool(config.get(key, default)))
-            if not dep_ok:
-                cb.setEnabled(False)
-                cb.setToolTip(tr('依赖模块未安装，无法启用'))
-            cb.toggled.connect(lambda b, k=key: self._on_perf_toggle(k, b))
-            row.addWidget(cb, 0, Qt.AlignVCenter)
-            gold_lay.addLayout(row)
+        for idx_g, (title, desc, key, default, dep_ok) in enumerate(gold_items):
+            self._add_toggle_row(
+                c,
+                tr(title),
+                bool(config.get(key, default)),
+                lambda b, k=key: self._on_perf_toggle(k, b),
+                desc=tr(desc),
+                enabled=dep_ok,
+                tooltip='' if dep_ok else tr('依赖模块未安装，无法启用'),
+                divider=(idx_g > 0),
+            )
             if key == 'enable_cache':
-                self._add_cache_manage_bar(gold_lay)
+                self._add_cache_manage_bar(c)
 
-        # 黄金级引擎参数滑块
-        self._add_slider_to_layout(gold_lay, tr('时空滤波确认帧数'),
+        self._add_slider_to_layout(c, tr('时空滤波确认帧数'),
             'temporal_confirm_frames', 1, 5, 2, 1,
             fmt=lambda v: tr('{v}帧', v=v),
             tip=tr('连续多少帧识别到相同文本才输出；1=立即输出，3=最稳定但延迟略增'))
-        self._add_slider_to_layout(gold_lay, tr('脏矩形网格大小'),
+        self._add_slider_to_layout(c, tr('脏矩形网格大小'),
             'dirty_block_size', 16, 64, 32, 4,
             fmt=lambda v: f'{v}px',
             tip=tr('增量 OCR 的检测网格大小；越小越精细但 CPU 占用更高'))
-        self._add_slider_to_layout(gold_lay, tr('脏矩形 MAD 阈值'),
+        self._add_slider_to_layout(c, tr('脏矩形 MAD 阈值'),
             'dirty_threshold', 3, 20, 8, 1,
             fmt=lambda v: str(v),
             tip=tr('像素差均值超过此值才判定为变化；越小越敏感，越大越抗噪'))
-        self._add_slider_to_layout(gold_lay, tr('多尺度检测宽度'),
+        self._add_slider_to_layout(c, tr('多尺度检测宽度'),
             'multi_scale_detect_width', 480, 960, 640, 32,
             fmt=lambda v: f'{v}px',
             tip=tr('低分辨率检测阶段的目标宽度；越小越快但可能漏小字'))
 
-        c.addWidget(gold_card)
-
         # ========== OCR 全屏参数 ==========
-        ocr_fs_card = self._make_card()
-        ocr_fs_lay = QVBoxLayout(ocr_fs_card)
-        ocr_fs_lay.setContentsMargins(18, 16, 18, 16)
-        ocr_fs_lay.setSpacing(10)
-        fs_title = QLabel(tr('OCR 参数 - 全屏模式'))
-        fs_title.setFont(ui_font(11.0, QFont.Bold))
-        fs_title.setStyleSheet('color: #0F172A;')
-        ocr_fs_lay.addWidget(fs_title)
+        c.addWidget(SectionDivider(tr('OCR 参数 - 全屏模式')))
 
-        # 全屏分辨率上限
-        self._add_slider_to_layout(ocr_fs_lay, tr('分辨率上限 (像素)'),
+        self._add_slider_to_layout(c, tr('分辨率上限 (像素)'),
             'ocr_max_width', 768, 1536, 1280, 64,
             fmt=lambda v: f'{v}px',
             tip=tr('更小 = 更快，但可能降低小字识别率；1088~1280 为推荐范围'))
-
-        # 全屏 box_thresh
-        self._add_slider_to_layout(ocr_fs_lay, tr('检测阈值 (box_thresh)'),
+        self._add_slider_to_layout(c, tr('检测阈值 (box_thresh)'),
             'ocr_box_thresh', 30, 80, 55, 1,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('越高 = 越快但可能漏字；0.50~0.65 为推荐范围'))
-
-        # 全屏 unclip_ratio
-        self._add_slider_to_layout(ocr_fs_lay, tr('框扩展比 (unclip_ratio)'),
+        self._add_slider_to_layout(c, tr('框扩展比 (unclip_ratio)'),
             'ocr_unclip_ratio', 10, 25, 15, 1,
             fmt=lambda v: f'{v/10:.1f}',
             tip=tr('检测框扩展倍数；1.5~2.0 为推荐范围'))
-
-        # 全屏 text_score
-        self._add_slider_to_layout(ocr_fs_lay, tr('文本置信度 (text_score)'),
+        self._add_slider_to_layout(c, tr('文本置信度 (text_score)'),
             'ocr_text_score', 30, 70, 45, 1,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('低于此值的识别结果被过滤；0.40~0.55 为推荐范围'))
-
-        # OCR 置信度过滤阈值
-        self._add_slider_to_layout(ocr_fs_lay, tr('结果过滤阈值 (conf)'),
+        self._add_slider_to_layout(c, tr('结果过滤阈值 (conf)'),
             'ocr_conf_threshold', 20, 70, 40, 1,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('OCR 置信度低于此值的结果被丢弃；0.30~0.50 为推荐范围'))
 
-        c.addWidget(ocr_fs_card)
-
         # ========== OCR 字幕参数 ==========
-        ocr_sub_card = self._make_card()
-        ocr_sub_lay = QVBoxLayout(ocr_sub_card)
-        ocr_sub_lay.setContentsMargins(18, 16, 18, 16)
-        ocr_sub_lay.setSpacing(10)
-        sub_title = QLabel(tr('OCR 参数 - 字幕模式（选区/窗口）'))
-        sub_title.setFont(ui_font(11.0, QFont.Bold))
-        sub_title.setStyleSheet('color: #0F172A;')
-        ocr_sub_lay.addWidget(sub_title)
+        c.addWidget(SectionDivider(tr('OCR 参数 - 字幕模式（选区/窗口）')))
 
-        # 字幕分辨率上限
-        self._add_slider_to_layout(ocr_sub_lay, tr('分辨率上限 (像素)'),
+        self._add_slider_to_layout(c, tr('分辨率上限 (像素)'),
             'ocr_max_width_subtitle', 512, 1152, 896, 64,
             fmt=lambda v: f'{v}px',
             tip=tr('字幕区域小，640~960px 足够且更快'))
-
-        # 字幕 box_thresh
-        self._add_slider_to_layout(ocr_sub_lay, tr('检测阈值 (box_thresh)'),
+        self._add_slider_to_layout(c, tr('检测阈值 (box_thresh)'),
             'ocr_box_thresh_subtitle', 40, 85, 60, 1,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('字幕字体大，可用高阈值加速；0.60~0.70 为推荐范围'))
-
-        # 字幕 unclip_ratio
-        self._add_slider_to_layout(ocr_sub_lay, tr('框扩展比 (unclip_ratio)'),
+        self._add_slider_to_layout(c, tr('框扩展比 (unclip_ratio)'),
             'ocr_unclip_ratio_subtitle', 10, 25, 14, 1,
             fmt=lambda v: f'{v/10:.1f}',
             tip=tr('字幕字体大，减少框扩展加速；1.3~1.8 为推荐范围'))
-
-        # 字幕 text_score
-        self._add_slider_to_layout(ocr_sub_lay, tr('文本置信度 (text_score)'),
+        self._add_slider_to_layout(c, tr('文本置信度 (text_score)'),
             'ocr_text_score_subtitle', 35, 75, 48, 1,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('0.45~0.55 为推荐范围'))
 
-        c.addWidget(ocr_sub_card)
-
         # ========== 循环速度 ==========
-        speed_card = self._make_card()
-        speed_lay = QVBoxLayout(speed_card)
-        speed_lay.setContentsMargins(18, 16, 18, 16)
-        speed_lay.setSpacing(10)
-        speed_title = QLabel(tr('循环速度'))
-        speed_title.setFont(ui_font(11.0, QFont.Bold))
-        speed_title.setStyleSheet('color: #0F172A;')
-        speed_lay.addWidget(speed_title)
+        c.addWidget(SectionDivider(tr('循环速度')))
 
-        # 字幕模式循环间隔
-        self._add_slider_to_layout(speed_lay, tr('字幕模式循环间隔 (ms)'),
+        self._add_slider_to_layout(c, tr('字幕模式循环间隔 (ms)'),
             'subtitle_interval_ms', 100, 500, 100, 10,
             fmt=lambda v: f'{v}ms',
             tip=tr('选区/窗口模式的基础检测间隔；越小越快但 CPU 占用越高'))
-
-        # 全屏模式循环间隔
-        self._add_slider_to_layout(speed_lay, tr('全屏模式循环间隔 (ms)'),
+        self._add_slider_to_layout(c, tr('全屏模式循环间隔 (ms)'),
             'fullscreen_interval_ms', 100, 1000, 150, 10,
             fmt=lambda v: f'{v}ms',
             tip=tr('全屏模式的基础检测间隔'))
-
-        # 画面变化敏感度
-        self._add_slider_to_layout(speed_lay, tr('画面变化敏感度 (MAD阈值)'),
+        self._add_slider_to_layout(c, tr('画面变化敏感度 (MAD阈值)'),
             'frame_hash_threshold', 2, 15, 4, 1,
             fmt=lambda v: str(v),
             tip=tr('全屏模式专用；越小越敏感（2=极敏感，8=迟钝）；字幕模式跳过此检测'))
-
-        # 帧确认数
-        self._add_slider_to_layout(speed_lay, tr('帧确认数'),
+        self._add_slider_to_layout(c, tr('帧确认数'),
             'frame_confirm_frames', 1, 5, 2, 1,
             fmt=lambda v: tr('{v}帧', v=v),
             tip=tr('连续多少帧变化才触发翻译；1=立即触发，2=避免单帧噪声；字幕模式固定为1'))
 
-        c.addWidget(speed_card)
-
         # ========== 段落合并 ==========
-        merge_card = self._make_card()
-        merge_lay = QVBoxLayout(merge_card)
-        merge_lay.setContentsMargins(18, 16, 18, 16)
-        merge_lay.setSpacing(10)
-        merge_title = QLabel(tr('段落合并算法'))
-        merge_title.setFont(ui_font(11.0, QFont.Bold))
-        merge_title.setStyleSheet('color: #0F172A;')
-        merge_lay.addWidget(merge_title)
+        c.addWidget(SectionDivider(tr('段落合并算法')))
 
-        # 相对行距合并阈值
-        self._add_slider_to_layout(merge_lay, tr('相对行距阈值 (rel_gap)'),
+        self._add_slider_to_layout(c, tr('相对行距阈值 (rel_gap)'),
             'merge_rel_gap', 50, 200, 120, 5,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('行距/行高的最大比值；1.0=紧贴，1.5=宽松，2.0=极宽松；越大越容易合并'))
-
-        # 硬断阈值
-        self._add_slider_to_layout(merge_lay, tr('硬断阈值 (hard_cut)'),
+        self._add_slider_to_layout(c, tr('硬断阈值 (hard_cut)'),
             'merge_hard_cut_gap', 150, 350, 200, 10,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('行距超过此值时绝对断开；应大于相对行距阈值'))
-
-        # 左缩进差
-        self._add_slider_to_layout(merge_lay, tr('左缩进差阈值 (rel_indent)'),
+        self._add_slider_to_layout(c, tr('左缩进差阈值 (rel_indent)'),
             'merge_rel_indent', 50, 300, 150, 10,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('左缩进差/行高的最大比值；1.5=允许1.5倍行高的缩进差'))
-
-        # 字号差
-        self._add_slider_to_layout(merge_lay, tr('字号差阈值 (size_diff)'),
+        self._add_slider_to_layout(c, tr('字号差阈值 (size_diff)'),
             'merge_size_diff', 20, 80, 40, 5,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('相邻行字号差最大比值；0.4=允许40%字号差异'))
-
-        # x重叠
-        self._add_slider_to_layout(merge_lay, tr('水平重叠阈值 (x_overlap)'),
+        self._add_slider_to_layout(c, tr('水平重叠阈值 (x_overlap)'),
             'merge_x_overlap', 20, 80, 45, 5,
             fmt=lambda v: f'{v/100:.2f}',
             tip=tr('相邻行水平重叠最小比值；0.45=需45%重叠才合并'))
 
-        c.addWidget(merge_card)
-
         c.addStretch()
 
     def _add_slider_to_layout(self, layout, title, config_key, min_val, max_val, default, step, fmt=None, tip=None):
-        """通用滑块组件：添加到指定 layout
+        """Rino 风格双列滑块行：左列标题与紧贴说明，右列统一宽度右对齐（滑块 + 数值胶囊）"""
+        row_w = QWidget()
+        row_w.setStyleSheet('background: transparent;')
+        row = QHBoxLayout(row_w)
+        row.setContentsMargins(0, 5, 0, 5)
+        row.setSpacing(16)
 
-        Args:
-            layout: 目标 QVBoxLayout
-            title: 显示标题
-            config_key: config 字典中的键名
-            min_val, max_val, default, step: 滑块参数
-            fmt: 格式化函数 v -> str
-            tip: 提示文字
-        """
-        row = QHBoxLayout()
-        row.setSpacing(10)
+        txt_col = QVBoxLayout()
+        txt_col.setContentsMargins(0, 0, 0, 0)
+        txt_col.setSpacing(2)
+
         lbl = QLabel(title)
         lbl.setFont(ui_font(9.8, QFont.Medium))
-        lbl.setStyleSheet('color: #44403C;')
+        lbl.setStyleSheet('color: #1D1D1F;')
         lbl.setWordWrap(True)
-        lbl.setMinimumWidth(140)
-        lbl.setMaximumWidth(166)
+        txt_col.addWidget(lbl)
+
+        if tip:
+            tip_lbl = QLabel(tip)
+            tip_lbl.setFont(ui_font(8.8, QFont.Medium))
+            tip_lbl.setStyleSheet('color: #8A827C;')
+            tip_lbl.setWordWrap(True)
+            tip_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            txt_col.addWidget(tip_lbl)
+
+        ctrl_wrap = QWidget()
+        ctrl_wrap.setStyleSheet('background: transparent;')
+        ctrl_wrap.setFixedWidth(self._CTRL_COL_W)
+        ctrl_lay = QHBoxLayout(ctrl_wrap)
+        ctrl_lay.setContentsMargins(0, 0, 0, 0)
+        ctrl_lay.setSpacing(10)
+
         slider = NoWheelSlider(Qt.Horizontal)
         slider.setMinimum(min_val)
         slider.setMaximum(max_val)
         slider.setSingleStep(step)
         cur_val = int(config.get(config_key, default))
         slider.setValue(cur_val)
+
         val_lbl = QLabel(fmt(cur_val) if fmt else str(cur_val))
-        val_lbl.setMinimumWidth(64)
-        val_lbl.setFixedHeight(28)
+        val_lbl.setFixedSize(62, 28)
         val_lbl.setAlignment(Qt.AlignCenter)
-        val_lbl.setFont(mono_font(9.5, QFont.Bold))
+        val_lbl.setFont(mono_font(9.2, QFont.Bold))
         val_lbl.setStyleSheet('''
-            color: #B55E31;
-            background: #FDF5EE; border: 1px solid #F5D8C0;
-            padding: 0 8px; border-radius: 7px;
+            color: #C46A00;
+            background: #FAEBDD; border: 1px solid #F0C999;
+            padding: 0 6px; border-radius: 7px;
         ''')
 
         def on_change(v):
@@ -3075,18 +3299,12 @@ class SettingsPanel(QFrame):
             save_config(config)
 
         slider.valueChanged.connect(on_change)
-        row.addWidget(lbl)
-        row.addWidget(slider, 1)
-        row.addWidget(val_lbl)
-        layout.addLayout(row)
+        ctrl_lay.addWidget(slider, 1)
+        ctrl_lay.addWidget(val_lbl, 0)
 
-        if tip:
-            tip_lbl = QLabel(tip)
-            tip_lbl.setFont(ui_font(9.3, QFont.Medium))
-            tip_lbl.setStyleSheet('color: #A8A29E;')
-            tip_lbl.setWordWrap(True)
-            tip_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            layout.addWidget(tip_lbl)
+        row.addLayout(txt_col, 1)
+        row.addWidget(ctrl_wrap, 0, Qt.AlignRight | Qt.AlignVCenter)
+        layout.addWidget(row_w)
 
     def _on_perf_toggle(self, key, value):
         config[key] = value
@@ -3101,21 +3319,21 @@ class SettingsPanel(QFrame):
         bar = QFrame()
         bar.setObjectName('cacheManageBar')
         bar.setStyleSheet(
-            'QFrame#cacheManageBar { background: #F8F6F3; border: 1px solid #EAE6E1; border-radius: 10px; }'
+            'QFrame#cacheManageBar { background: #F9ECE6; border: 1px solid #EADAD3; border-radius: 10px; }'
         )
         bar_lay = QHBoxLayout(bar)
         bar_lay.setContentsMargins(12, 8, 10, 8)
         bar_lay.setSpacing(10)
 
         self._cache_size_label = QLabel('')
-        self._cache_size_label.setFont(ui_font(9.5, QFont.Medium))
-        self._cache_size_label.setStyleSheet('color: #44403C; background: transparent; border: none;')
+        self._cache_size_label.setFont(ui_font(9.3, QFont.Medium))
+        self._cache_size_label.setStyleSheet('color: #57534E; background: transparent; border: none;')
         self._cache_size_label.setWordWrap(True)
         bar_lay.addWidget(self._cache_size_label, 1)
 
         self._clear_cache_btn = AnimatedSecondaryButton(tr('清除缓存'), variant='danger_ghost', radius=8)
         self._clear_cache_btn.setFont(ui_font(9.5, QFont.Bold))
-        self._clear_cache_btn.setFixedHeight(30)
+        self._clear_cache_btn.setFixedHeight(32)
         self._clear_cache_btn.clicked.connect(self._on_clear_cache_clicked)
         bar_lay.addWidget(self._clear_cache_btn, 0, Qt.AlignVCenter)
 
@@ -3258,80 +3476,50 @@ class SettingsPanel(QFrame):
     def _build_ui_tab(self):
         c = self.content_container
 
-        # 翻译弹层样式
-        style_card = self._make_card()
-        s_lay = QVBoxLayout(style_card)
-        s_lay.setContentsMargins(18, 16, 18, 16)
-        s_lay.setSpacing(10)
+        # 翻译弹层样式（Rino 去框化分节线 + 双列统一对齐栅格）
+        c.addWidget(SectionDivider(tr('翻译弹层样式')))
 
-        t = QLabel(tr('翻译弹层样式'))
-        t.setFont(ui_font(11.0, QFont.Bold))
-        t.setStyleSheet('color: #0F172A;')
-        s_lay.addWidget(t)
-
-        # 原位底色采样融合 + 显示边框 + 匹配原字体大小（AnimatedToggleSwitch）
-        for label_txt, cfg_key, default_val in [
+        for idx_u, (label_txt, cfg_key, default_val) in enumerate([
             (tr('原位底色采样融合'), 'adaptive_overlay_color', True),
             (tr('显示弹层边框'), 'overlay_show_border', False),
             (tr('匹配原字体大小'), 'match_original_font', True),
-        ]:
-            row_cb = QHBoxLayout()
-            row_cb.setContentsMargins(0, 3, 0, 3)
-            row_cb.setSpacing(10)
-            lbl_cb = QLabel(label_txt)
-            lbl_cb.setMinimumHeight(26)
-            lbl_cb.setFont(ui_font(10.0, QFont.Medium))
-            lbl_cb.setStyleSheet('color: #44403C;')
-            lbl_cb.setMinimumWidth(156)
-            cb_item = AnimatedToggleSwitch(checked=bool(config.get(cfg_key, default_val)))
-            cb_item.toggled.connect(lambda v, k=cfg_key: (
-                config.__setitem__(k, v),
-                save_config(config),
-            ))
-            row_cb.addWidget(lbl_cb)
-            row_cb.addStretch()
-            row_cb.addWidget(cb_item)
-            s_lay.addLayout(row_cb)
+        ]):
+            self._add_toggle_row(
+                c,
+                label_txt,
+                bool(config.get(cfg_key, default_val)),
+                lambda v, k=cfg_key: (config.__setitem__(k, v), save_config(config)),
+                divider=(idx_u > 0),
+            )
 
-        # 背景不透明度
-        self._add_slider_to_layout(s_lay, tr('背景不透明度'),
+        self._add_slider_to_layout(c, tr('背景不透明度'),
             'overlay_opacity', 30, 100, 85, 1,
             fmt=lambda v: f'{v}%',
             tip=tr('弹层背景透明度，值越大越不透明；85% 为默认'))
 
-        # 字号比例
-        self._add_slider_to_layout(s_lay, tr('字号比例'),
+        self._add_slider_to_layout(c, tr('字号比例'),
             'font_scale', 50, 150, 72, 1,
             fmt=lambda v: f'{v}%',
             tip=tr('翻译文字大小缩放；100% = 与原字号完全一致'))
 
         if self._is_pro_mode():
-            # 背景圆角
-            self._add_slider_to_layout(s_lay, tr('背景圆角'),
+            self._add_slider_to_layout(c, tr('背景圆角'),
                 'overlay_border_radius', 0, 20, 5, 1,
                 fmt=lambda v: f'{v}px',
                 tip=tr('弹层背景圆角大小；0 = 直角，10 = 中等圆角'))
-
-            # 水平 padding
-            self._add_slider_to_layout(s_lay, tr('水平边距 (X)'),
+            self._add_slider_to_layout(c, tr('水平边距 (X)'),
                 'overlay_pad_x', 4, 30, 14, 1,
                 fmt=lambda v: f'{v}px',
                 tip=tr('弹层左右内边距；值越大越宽'))
-
-            # 垂直 padding
-            self._add_slider_to_layout(s_lay, tr('垂直边距 (Y)'),
+            self._add_slider_to_layout(c, tr('垂直边距 (Y)'),
                 'overlay_pad_y', 2, 30, 12, 1,
                 fmt=lambda v: f'{v}px',
                 tip=tr('弹层上下内边距；值越大越高'))
-
-            # 弹层最小间距
-            self._add_slider_to_layout(s_lay, tr('弹层最小间距'),
+            self._add_slider_to_layout(c, tr('弹层最小间距'),
                 'overlay_min_gap', 0, 30, 4, 1,
                 fmt=lambda v: f'{v}px',
                 tip=tr('相邻弹层之间的最小距离；防止叠加'))
-
-            # 位置容差（复用）
-            self._add_slider_to_layout(s_lay, tr('位置复用容差'),
+            self._add_slider_to_layout(c, tr('位置复用容差'),
                 'overlay_pos_tolerance', 10, 80, 30, 2,
                 fmt=lambda v: f'{v}px',
                 tip=tr('同位置文字判定距离；值越大越容易复用旧标签（减少闪烁）'))
@@ -3339,31 +3527,35 @@ class SettingsPanel(QFrame):
             ui_tip = QLabel(tr(
                 '简约模式已隐藏圆角、边距与位置容差等微调项，可在左下角切换至「专业」模式调节。'
             ))
-            ui_tip.setFont(ui_font(9.5, QFont.Medium))
-            ui_tip.setStyleSheet('color: #A8A29E;')
+            ui_tip.setFont(ui_font(9.2, QFont.Medium))
+            ui_tip.setStyleSheet('color: #A69D96;')
             ui_tip.setWordWrap(True)
             ui_tip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            s_lay.addWidget(ui_tip)
-
-        c.addWidget(style_card)
+            c.addWidget(ui_tip)
 
         # 界面动效强度
-        motion_card = self._make_card()
-        m_lay = QVBoxLayout(motion_card)
-        m_lay.setContentsMargins(18, 16, 18, 16)
-        m_lay.setSpacing(10)
+        c.addWidget(SectionDivider(tr('界面动效')))
 
-        mt = QLabel(tr('界面动效'))
-        mt.setFont(ui_font(11.0, QFont.Bold))
-        mt.setStyleSheet('color: #0F172A;')
-        m_lay.addWidget(mt)
+        m_row_w = QWidget()
+        m_row_w.setStyleSheet('background: transparent;')
+        m_row = QHBoxLayout(m_row_w)
+        m_row.setContentsMargins(0, 4, 0, 4)
+        m_row.setSpacing(16)
 
-        m_row = QHBoxLayout()
-        m_row.setSpacing(12)
+        m_txt = QVBoxLayout()
+        m_txt.setContentsMargins(0, 0, 0, 0)
+        m_txt.setSpacing(2)
         m_lbl = QLabel(tr('动效强度'))
         m_lbl.setFont(ui_font(10.0, QFont.Medium))
-        m_lbl.setStyleSheet('color: #44403C;')
-        m_lbl.setMinimumWidth(96)
+        m_lbl.setStyleSheet('color: #1D1D1F;')
+        m_txt.addWidget(m_lbl)
+
+        m_tip = QLabel(tr('调节页面切换、平滑滚动、卡片与按钮的动效丰富度'))
+        m_tip.setFont(ui_font(8.8, QFont.Medium))
+        m_tip.setStyleSheet('color: #8A827C;')
+        m_tip.setWordWrap(True)
+        m_tip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        m_txt.addWidget(m_tip)
 
         self._motion_seg_control = AnimatedSegmentedControl(
             [
@@ -3374,59 +3566,241 @@ class SettingsPanel(QFrame):
             current_key=get_motion_level(),
             height=36,
             font_size=9.5,
-            radius=10.0,
+            radius=9.0,
         )
+        self._motion_seg_control.setFixedWidth(self._CTRL_COL_W)
         self._motion_seg_control.changed.connect(lambda lvl: set_motion_level(lvl, persist=True))
-        m_row.addWidget(m_lbl)
-        m_row.addWidget(self._motion_seg_control, 1)
-        m_lay.addLayout(m_row)
 
-        m_tip = QLabel(tr('调节页面切换、平滑滚动、卡片与按钮的动效丰富度'))
-        m_tip.setFont(ui_font(9.3, QFont.Medium))
-        m_tip.setStyleSheet('color: #A8A29E;')
-        m_tip.setWordWrap(True)
-        m_tip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        m_lay.addWidget(m_tip)
-
-        c.addWidget(motion_card)
-
-        # 快捷方式说明
-        sc_card = self._make_card()
-        sc_lay = QVBoxLayout(sc_card)
-        sc_lay.setContentsMargins(18, 16, 18, 16)
-        sc_lay.setSpacing(10)
-
-        st = QLabel(tr('快捷键'))
-        st.setFont(ui_font(11.0, QFont.Bold))
-        st.setStyleSheet('color: #0F172A;')
-        sc_lay.addWidget(st)
-
-        for sc, desc in [
-            ('F6', tr('开始/停止翻译')),
-            ('F7', tr('显示/隐藏覆盖层（游戏内一键隐身）')),
-            ('F8', tr('立即强制刷新当前画面翻译')),
-            ('Esc', tr('停止当前翻译任务')),
-        ]:
-            r = QHBoxLayout()
-            r.setSpacing(10)
-            k_lbl = QLabel(sc)
-            k_lbl.setFont(mono_font(9.5, QFont.Bold))
-            k_lbl.setAlignment(Qt.AlignCenter)
-            k_lbl.setStyleSheet('''
-                color: #B55E31; background: #FDF5EE; border: 1px solid #F5D8C0;
-                padding: 2px 8px; border-radius: 6px;
-            ''')
-            k_lbl.setFixedSize(50, 26)
-            d_lbl = QLabel(desc)
-            d_lbl.setFont(ui_font(10.0, QFont.Medium))
-            d_lbl.setStyleSheet('color: #78716C;')
-            r.addWidget(k_lbl)
-            r.addWidget(d_lbl)
-            r.addStretch()
-            sc_lay.addLayout(r)
-        c.addWidget(sc_card)
+        m_row.addLayout(m_txt, 1)
+        m_row.addWidget(self._motion_seg_control, 0, Qt.AlignRight | Qt.AlignVCenter)
+        c.addWidget(m_row_w)
 
         c.addStretch()
+
+    # ============== 快捷键页 ==============
+
+    @staticmethod
+    def _hotkey_action_meta():
+        return [
+            (
+                'toggle_translate',
+                tr('开始 / 停止自动翻译'),
+                tr('开启或关闭自动持续翻译；自动翻译运行期间按键翻译失效'),
+            ),
+            (
+                'manual_translate',
+                tr('按键翻译（单页）'),
+                tr('关闭自动翻译时激活：按一次仅翻译当前页，再按一次关闭本页译文'),
+            ),
+            (
+                'toggle_overlay',
+                tr('显示 / 隐藏覆盖层'),
+                tr('临时隐藏或恢复当前译文覆盖层（不中断后台状态）'),
+            ),
+            (
+                'force_refresh',
+                tr('强制刷新当前画面'),
+                tr('立即忽略缓存帧差并重新识别翻译当前屏幕'),
+            ),
+        ]
+
+    @classmethod
+    def _action_display_name(cls, action: str) -> str:
+        for k, name, _desc in cls._hotkey_action_meta():
+            if k == action:
+                return name
+        return action
+
+    def _build_hotkeys_tab(self):
+        c = self.content_container
+
+        reset_hk_btn = AnimatedSecondaryButton(tr('恢复默认快捷键'), variant='outline', radius=9)
+        reset_hk_btn.setFont(ui_font(9.2, QFont.Bold))
+        reset_hk_btn.setFixedHeight(32)
+        reset_hk_btn.clicked.connect(self._reset_default_hotkeys)
+        self._reset_hotkeys_btn = reset_hk_btn
+
+        c.addWidget(SectionDivider(tr('全局快捷键'), right_widgets=[reset_hk_btn]))
+
+        h_rule = QLabel(tr(
+            '点击「开始翻译」或按开始快捷键时进入自动持续翻译，此时按键翻译失效；'
+            '关闭自动翻译后按键翻译自动激活，按一次仅翻译当前页，再按一次关闭。'
+        ))
+        h_rule.setFont(ui_font(9.3, QFont.Medium))
+        h_rule.setStyleSheet('color: #57534E;')
+        h_rule.setWordWrap(True)
+        h_rule.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        c.addWidget(h_rule)
+
+        h_tip = QLabel(tr(
+            '点击右侧按键框后按下目标键（支持单键或 Ctrl / Alt / Shift 组合键，Esc 取消），游戏前台无边框窗口化下直接生效；建议避开游戏常用移动或技能键。'
+        ))
+        h_tip.setFont(ui_font(8.8, QFont.Medium))
+        h_tip.setStyleSheet('color: #8A827C;')
+        h_tip.setWordWrap(True)
+        h_tip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        c.addWidget(h_tip)
+
+        cur_hotkeys = dict(DEFAULT_HOTKEYS)
+        if isinstance(config.get('hotkeys'), dict):
+            for k in HOTKEY_ACTIONS:
+                v = config['hotkeys'].get(k, DEFAULT_HOTKEYS[k])
+                if isinstance(v, str):
+                    cur_hotkeys[k] = v.strip()
+
+        self._hotkey_rows = {}
+        for idx_r, (action, title_txt, desc_txt) in enumerate(self._hotkey_action_meta()):
+            if idx_r > 0:
+                div = QFrame()
+                div.setFixedHeight(1)
+                div.setStyleSheet('background: #EADAD3;')
+                c.addWidget(div)
+
+            row_w = QWidget()
+            row_w.setStyleSheet('background: transparent;')
+            row = QHBoxLayout(row_w)
+            row.setContentsMargins(0, 4, 0, 4)
+            row.setSpacing(16)
+
+            info_col = QVBoxLayout()
+            info_col.setContentsMargins(0, 0, 0, 0)
+            info_col.setSpacing(2)
+            lbl_name = QLabel(title_txt)
+            lbl_name.setFont(ui_font(10.0, QFont.Bold))
+            lbl_name.setStyleSheet('color: #1D1D1F;')
+            info_col.addWidget(lbl_name)
+
+            lbl_desc = QLabel(desc_txt)
+            lbl_desc.setFont(ui_font(8.8, QFont.Medium))
+            lbl_desc.setStyleSheet('color: #8A827C;')
+            lbl_desc.setWordWrap(True)
+            lbl_desc.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            info_col.addWidget(lbl_desc)
+
+            lbl_status = QLabel('')
+            lbl_status.setFont(ui_font(8.8, QFont.Medium))
+            lbl_status.setStyleSheet('color: #D70015;')
+            lbl_status.setWordWrap(True)
+            lbl_status.hide()
+            info_col.addWidget(lbl_status)
+
+            row.addLayout(info_col, 1)
+
+            ctrl_row = QHBoxLayout()
+            ctrl_row.setContentsMargins(0, 0, 0, 0)
+            ctrl_row.setSpacing(6)
+            cap_btn = HotkeyCaptureButton(cur_hotkeys.get(action, ''))
+            cap_btn.recording_changed.connect(self._on_hotkey_btn_recording_changed)
+            cap_btn.hotkey_captured.connect(lambda spec, a=action: self._on_hotkey_captured(a, spec))
+
+            clr_btn = AnimatedSecondaryButton(tr('清除'), variant='ghost', radius=8)
+            clr_btn.setFont(ui_font(9.0, QFont.Medium))
+            clr_btn.setFixedHeight(32)
+            clr_btn.clicked.connect(lambda _chk=False, a=action: self._on_hotkey_cleared(a))
+
+            ctrl_row.addWidget(cap_btn)
+            ctrl_row.addWidget(clr_btn)
+            row.addLayout(ctrl_row, 0)
+            c.addWidget(row_w)
+
+            self._hotkey_rows[action] = {
+                'btn': cap_btn,
+                'clear_btn': clr_btn,
+                'status_lbl': lbl_status,
+            }
+
+        c.addStretch()
+
+        if self._hotkey_status_map:
+            self.set_hotkey_status(self._hotkey_status_map)
+
+    def _on_hotkey_btn_recording_changed(self, _recording: bool):
+        any_rec = any(
+            row['btn'].is_recording()
+            for row in self._hotkey_rows.values()
+        )
+        self.hotkey_capture_toggled.emit(bool(any_rec))
+
+    def cancel_hotkey_recording(self):
+        for row in list(self._hotkey_rows.values()):
+            btn = row.get('btn')
+            if btn is not None and btn.is_recording():
+                btn.cancel_recording()
+
+    def _on_hotkey_captured(self, action: str, spec: str):
+        hotkeys = dict(DEFAULT_HOTKEYS)
+        if isinstance(config.get('hotkeys'), dict):
+            hotkeys.update(config['hotkeys'])
+
+        row = self._hotkey_rows.get(action)
+        for other_action, other_spec in hotkeys.items():
+            if other_action != action and isinstance(other_spec, str) and other_spec.strip():
+                if other_spec.strip().lower() == spec.strip().lower():
+                    prev_spec = hotkeys.get(action, '')
+                    if row is not None:
+                        row['btn'].set_hotkey(prev_spec if isinstance(prev_spec, str) else '')
+                        lbl = row['status_lbl']
+                        lbl.setText(tr(
+                            '与「{name}」快捷键冲突，请换一个按键',
+                            name=self._action_display_name(other_action),
+                        ))
+                        lbl.setStyleSheet('color: #D70015;')
+                        lbl.show()
+                    return
+
+        hotkeys[action] = spec
+        config['hotkeys'] = hotkeys
+        save_config(config)
+        if row is not None:
+            row['status_lbl'].setText('')
+            row['status_lbl'].hide()
+        self.hotkeys_changed.emit()
+
+    def _on_hotkey_cleared(self, action: str):
+        self.cancel_hotkey_recording()
+        hotkeys = dict(DEFAULT_HOTKEYS)
+        if isinstance(config.get('hotkeys'), dict):
+            hotkeys.update(config['hotkeys'])
+        hotkeys[action] = ''
+        config['hotkeys'] = hotkeys
+        save_config(config)
+        row = self._hotkey_rows.get(action)
+        if row is not None:
+            row['btn'].set_hotkey('')
+            row['status_lbl'].setText('')
+            row['status_lbl'].hide()
+        self.hotkeys_changed.emit()
+
+    def _reset_default_hotkeys(self):
+        self.cancel_hotkey_recording()
+        config['hotkeys'] = dict(DEFAULT_HOTKEYS)
+        save_config(config)
+        for action, row in self._hotkey_rows.items():
+            row['btn'].set_hotkey(DEFAULT_HOTKEYS.get(action, ''))
+            row['status_lbl'].setText('')
+            row['status_lbl'].hide()
+        self.hotkeys_changed.emit()
+
+    def set_hotkey_status(self, status_map: dict):
+        self._hotkey_status_map = dict(status_map or {})
+        for action, row in self._hotkey_rows.items():
+            ok, reason = self._hotkey_status_map.get(action, (True, ''))
+            lbl = row['status_lbl']
+            if ok:
+                lbl.setText('')
+                lbl.hide()
+            elif reason == 'occupied':
+                lbl.setText(tr('注册失败：可能已被其他程序占用'))
+                lbl.setStyleSheet('color: #C46A00;')
+                lbl.show()
+            elif reason == 'conflict':
+                lbl.setText(tr('与其他快捷键冲突'))
+                lbl.setStyleSheet('color: #D70015;')
+                lbl.show()
+            else:
+                lbl.setText(tr('无效按键组合'))
+                lbl.setStyleSheet('color: #D70015;')
+                lbl.show()
 
     # ============== 关于页与自动更新 ==============
 
@@ -3442,11 +3816,8 @@ class SettingsPanel(QFrame):
     def _build_about_tab(self):
         c = self.content_container
 
-        # 卡片 1：软件信息、当前版本与作者跳转
-        info_card = self._make_card()
-        i_lay = QVBoxLayout(info_card)
-        i_lay.setContentsMargins(18, 16, 18, 16)
-        i_lay.setSpacing(12)
+        # 分节 1：软件信息、当前版本与作者跳转
+        c.addWidget(SectionDivider(tr('软件信息')))
 
         brand_row = QHBoxLayout()
         brand_row.setSpacing(12)
@@ -3466,14 +3837,14 @@ class SettingsPanel(QFrame):
         name_ver_row.setSpacing(8)
         app_lbl = QLabel(tr('Foxo'))
         app_lbl.setFont(ui_font(13.5, QFont.Bold))
-        app_lbl.setStyleSheet('color: #0F172A;')
+        app_lbl.setStyleSheet('color: #1D1D1F;')
         name_ver_row.addWidget(app_lbl)
 
         ver_badge = QLabel(f'v{__version__}')
         ver_badge.setFont(ui_font(9.0, QFont.Bold))
         ver_badge.setStyleSheet(
-            'color: #B55E31; background: #FDF5EE; padding: 2px 9px; '
-            'border-radius: 8px; border: 1px solid #F5D8C0;'
+            'color: #C46A00; background: #FAEBDD; padding: 2px 9px; '
+            'border-radius: 8px; border: 1px solid #F0C999;'
         )
         name_ver_row.addWidget(ver_badge)
         name_ver_row.addStretch()
@@ -3481,15 +3852,15 @@ class SettingsPanel(QFrame):
 
         desc_lbl = QLabel(tr('实时屏幕翻译工具'))
         desc_lbl.setFont(ui_font(9.5, QFont.Medium))
-        desc_lbl.setStyleSheet('color: #78716C;')
+        desc_lbl.setStyleSheet('color: #8A827C;')
         brand_col.addWidget(desc_lbl)
         brand_row.addLayout(brand_col, 1)
-        i_lay.addLayout(brand_row)
+        c.addLayout(brand_row)
 
         sep1 = QFrame()
         sep1.setFixedHeight(1)
-        sep1.setStyleSheet('background: #EFECE7; border: none;')
-        i_lay.addWidget(sep1)
+        sep1.setStyleSheet('background: #EADAD3; border: none;')
+        c.addWidget(sep1)
 
         # 作者行（哔哩哔哩主页跳转）
         author_row = QHBoxLayout()
@@ -3498,10 +3869,10 @@ class SettingsPanel(QFrame):
         author_col.setSpacing(2)
         author_k = QLabel(tr('作者'))
         author_k.setFont(ui_font(9.2, QFont.Medium))
-        author_k.setStyleSheet('color: #78716C;')
+        author_k.setStyleSheet('color: #8A827C;')
         author_v = QLabel(f'{AUTHOR_NAME}  ·  {tr("哔哩哔哩个人空间")}')
         author_v.setFont(ui_font(10.0, QFont.Bold))
-        author_v.setStyleSheet('color: #0F172A;')
+        author_v.setStyleSheet('color: #1D1D1F;')
         author_v.setWordWrap(True)
         author_col.addWidget(author_k)
         author_col.addWidget(author_v)
@@ -3512,7 +3883,7 @@ class SettingsPanel(QFrame):
         author_btn.setFixedHeight(34)
         author_btn.clicked.connect(self._open_author_space)
         author_row.addWidget(author_btn, 0, Qt.AlignVCenter)
-        i_lay.addLayout(author_row)
+        c.addLayout(author_row)
 
         # GitHub 仓库行
         repo_row = QHBoxLayout()
@@ -3521,10 +3892,10 @@ class SettingsPanel(QFrame):
         repo_col.setSpacing(2)
         repo_k = QLabel(tr('GitHub 仓库'))
         repo_k.setFont(ui_font(9.2, QFont.Medium))
-        repo_k.setStyleSheet('color: #78716C;')
+        repo_k.setStyleSheet('color: #8A827C;')
         repo_v = QLabel('')
         repo_v.setFont(ui_font(9.5, QFont.Medium))
-        repo_v.setStyleSheet('color: #44403C;')
+        repo_v.setStyleSheet('color: #57534E;')
         repo_v.setWordWrap(True)
         repo_col.addWidget(repo_k)
         repo_col.addWidget(repo_v)
@@ -3535,52 +3906,31 @@ class SettingsPanel(QFrame):
         repo_btn.setFixedHeight(34)
         repo_btn.clicked.connect(self._open_github_repo)
         repo_row.addWidget(repo_btn, 0, Qt.AlignVCenter)
-        i_lay.addLayout(repo_row)
+        c.addLayout(repo_row)
 
-        c.addWidget(info_card)
-
-        # 卡片 2：GitHub 检查更新（官方源优先 + 镜像源自动回退）与自动更新
-        upd_card = self._make_card()
-        u_lay = QVBoxLayout(upd_card)
-        u_lay.setContentsMargins(18, 16, 18, 16)
-        u_lay.setSpacing(10)
-
-        u_head = QHBoxLayout()
-        u_head.setSpacing(8)
-        u_title = QLabel(tr('检查更新与自动更新'))
-        u_title.setFont(ui_font(11.0, QFont.Bold))
-        u_title.setStyleSheet('color: #0F172A;')
-        u_head.addWidget(u_title)
-        u_head.addStretch()
-
+        # 分节 2：GitHub 检查更新与自动更新
         status_badge = QLabel('')
         status_badge.setFont(ui_font(8.8, QFont.Bold))
-        u_head.addWidget(status_badge)
-        u_lay.addLayout(u_head)
+        c.addWidget(SectionDivider(tr('检查更新与自动更新'), right_widgets=[status_badge]))
 
         u_desc = QLabel(tr('默认优先使用 GitHub 官方源检测更新，网络异常时自动切换镜像源。'))
         u_desc.setFont(ui_font(9.3, QFont.Medium))
-        u_desc.setStyleSheet('color: #78716C;')
+        u_desc.setStyleSheet('color: #8A827C;')
         u_desc.setWordWrap(True)
-        u_lay.addWidget(u_desc)
+        c.addWidget(u_desc)
 
-        auto_row = QHBoxLayout()
-        auto_row.setSpacing(10)
-        auto_lbl = QLabel(tr('启动时自动检查更新'))
-        auto_lbl.setFont(ui_font(10.0, QFont.Medium))
-        auto_lbl.setStyleSheet('color: #44403C;')
-        auto_row.addWidget(auto_lbl)
-        auto_row.addStretch()
-        auto_toggle = AnimatedToggleSwitch(checked=bool(config.get('auto_check_update', True)))
-        auto_toggle.toggled.connect(self._on_auto_check_toggle)
-        auto_row.addWidget(auto_toggle)
-        u_lay.addLayout(auto_row)
+        auto_toggle = self._add_toggle_row(
+            c,
+            tr('启动时自动检查更新'),
+            bool(config.get('auto_check_update', True)),
+            self._on_auto_check_toggle,
+        )
 
         status_lbl = QLabel('')
         status_lbl.setFont(ui_font(9.3, QFont.Medium))
-        status_lbl.setStyleSheet('color: #44403C;')
+        status_lbl.setStyleSheet('color: #57534E;')
         status_lbl.setWordWrap(True)
-        u_lay.addWidget(status_lbl)
+        c.addWidget(status_lbl)
 
         progress_bar = QProgressBar()
         progress_bar.setFixedHeight(8)
@@ -3588,11 +3938,11 @@ class SettingsPanel(QFrame):
         progress_bar.setValue(0)
         progress_bar.setTextVisible(False)
         progress_bar.setStyleSheet(
-            'QProgressBar { background: #F2EFEA; border: none; border-radius: 4px; } '
-            'QProgressBar::chunk { background: #DC7B45; border-radius: 4px; }'
+            'QProgressBar { background: #EDE0D9; border: none; border-radius: 4px; } '
+            'QProgressBar::chunk { background: #FF9500; border-radius: 4px; }'
         )
         progress_bar.hide()
-        u_lay.addWidget(progress_bar)
+        c.addWidget(progress_bar)
 
         u_btn_row = QHBoxLayout()
         u_btn_row.setSpacing(10)
@@ -3608,53 +3958,37 @@ class SettingsPanel(QFrame):
         auto_update_btn.clicked.connect(self._on_auto_update_btn_clicked)
         u_btn_row.addWidget(auto_update_btn)
         u_btn_row.addStretch()
-        u_lay.addLayout(u_btn_row)
+        c.addLayout(u_btn_row)
 
-        c.addWidget(upd_card)
-
-        # 卡片 3：更新公告
-        notes_card = self._make_card()
-        n_lay = QVBoxLayout(notes_card)
-        n_lay.setContentsMargins(18, 16, 18, 16)
-        n_lay.setSpacing(8)
-
-        n_head = QHBoxLayout()
-        n_head.setSpacing(8)
-        n_title = QLabel(tr('更新公告'))
-        n_title.setFont(ui_font(11.0, QFont.Bold))
-        n_title.setStyleSheet('color: #0F172A;')
-        n_head.addWidget(n_title)
-        n_head.addStretch()
-
+        # 分节 3：更新公告
         notes_ver_lbl = QLabel('')
         notes_ver_lbl.setFont(ui_font(9.0, QFont.Medium))
-        notes_ver_lbl.setStyleSheet('color: #78716C;')
-        n_head.addWidget(notes_ver_lbl)
-        n_lay.addLayout(n_head)
+        notes_ver_lbl.setStyleSheet('color: #8A827C;')
+        c.addWidget(SectionDivider(tr('更新公告'), right_widgets=[notes_ver_lbl]))
 
         notes_box = QFrame()
+        notes_box.setObjectName('notesBox')
         notes_box.setStyleSheet(
-            'QFrame { background: #FAF8F5; border: 1px solid #EAE6E1; border-radius: 10px; }'
+            'QFrame#notesBox { background: #F9ECE6; border: 1px solid #EADAD3; border-radius: 10px; }'
         )
         nb_lay = QVBoxLayout(notes_box)
-        nb_lay.setContentsMargins(12, 10, 12, 10)
+        nb_lay.setContentsMargins(14, 12, 14, 12)
         notes_lbl = QLabel('')
         notes_lbl.setFont(ui_font(9.4, QFont.Medium))
-        notes_lbl.setStyleSheet('color: #44403C; background: transparent; border: none;')
+        notes_lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
         notes_lbl.setWordWrap(True)
         notes_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
         nb_lay.addWidget(notes_lbl)
-        n_lay.addWidget(notes_box)
+        c.addWidget(notes_box)
 
         notes_hint_lbl = QLabel(
             tr('GitHub 页面暂未创建，当前显示本地版本公告；配置仓库后将自动拉取在线更新公告。')
         )
         notes_hint_lbl.setFont(ui_font(9.0, QFont.Medium))
-        notes_hint_lbl.setStyleSheet('color: #A8A29E;')
+        notes_hint_lbl.setStyleSheet('color: #A69D96;')
         notes_hint_lbl.setWordWrap(True)
-        n_lay.addWidget(notes_hint_lbl)
+        c.addWidget(notes_hint_lbl)
 
-        c.addWidget(notes_card)
         c.addStretch()
 
         self._about_widgets = {
@@ -3674,10 +4008,13 @@ class SettingsPanel(QFrame):
         self._refresh_about_ui()
 
     def _set_about_badge(self, badge_lbl, text: str, color: str):
+        qc = QColor(color)
+        bg_rgba = f'rgba({qc.red()}, {qc.green()}, {qc.blue()}, 28)'
+        bd_rgba = f'rgba({qc.red()}, {qc.green()}, {qc.blue()}, 78)'
         badge_lbl.setText(text)
         badge_lbl.setStyleSheet(
-            f'color: {color}; background: {color}14; padding: 2px 9px; '
-            f'border-radius: 8px; border: 1px solid {color}38;'
+            f'color: {color}; background: {bg_rgba}; padding: 2px 9px; '
+            f'border-radius: 8px; border: 1px solid {bd_rgba};'
         )
 
     def _refresh_about_ui(self):
@@ -3697,7 +4034,7 @@ class SettingsPanel(QFrame):
 
         info = self._update_info
         if self._update_downloading:
-            self._set_about_badge(w['status_badge'], tr('下载中'), '#DC7B45')
+            self._set_about_badge(w['status_badge'], tr('下载中'), '#C46A00')
             w['check_btn'].setEnabled(False)
             w['check_btn'].setText(tr('GitHub 检查更新'))
             w['auto_update_btn'].setEnabled(True)
@@ -3705,7 +4042,7 @@ class SettingsPanel(QFrame):
             w['auto_update_btn'].setToolTip('')
             w['progress_bar'].setVisible(True)
         elif self._update_checking:
-            self._set_about_badge(w['status_badge'], tr('正在检测'), '#DC7B45')
+            self._set_about_badge(w['status_badge'], tr('正在检测'), '#C46A00')
             w['status_lbl'].setText(
                 tr('正在从 GitHub 官方源检查更新（不可用时将自动切换镜像源）...')
             )
@@ -3722,14 +4059,14 @@ class SettingsPanel(QFrame):
             w['auto_update_btn'].setText(tr('立即自动更新'))
 
             if info.status == 'unconfigured':
-                self._set_about_badge(w['status_badge'], tr('未配置仓库'), '#78716C')
+                self._set_about_badge(w['status_badge'], tr('未配置仓库'), '#8A827C')
                 w['status_lbl'].setText(
                     tr('GitHub 页面暂未创建，当前仅保留本地版本信息与检查更新入口；创建仓库并填入仓库地址后即可启用在线检测与自动更新。')
                 )
                 w['auto_update_btn'].setEnabled(False)
                 w['auto_update_btn'].setToolTip(tr('暂无可用新版本可更新，请先执行检查更新。'))
             elif info.status == 'update_available':
-                self._set_about_badge(w['status_badge'], tr('发现新版本'), '#DC7B45')
+                self._set_about_badge(w['status_badge'], tr('发现新版本'), '#C46A00')
                 w['status_lbl'].setText(
                     tr(
                         '发现新版本 v{latest}（当前 v{current}，来源：{src}）',
@@ -3744,7 +4081,7 @@ class SettingsPanel(QFrame):
                     '' if can_dl else tr('当前版本未附带自动下载安装包地址，请前往发布页手动下载。')
                 )
             elif info.status == 'up_to_date':
-                self._set_about_badge(w['status_badge'], tr('已是最新'), '#10B981')
+                self._set_about_badge(w['status_badge'], tr('已是最新'), '#1F8E3D')
                 w['status_lbl'].setText(
                     tr(
                         '当前已是最新版本 v{ver}（来源：{src}）',
@@ -3755,7 +4092,7 @@ class SettingsPanel(QFrame):
                 w['auto_update_btn'].setEnabled(False)
                 w['auto_update_btn'].setToolTip(tr('暂无可用新版本可更新，请先执行检查更新。'))
             else:
-                self._set_about_badge(w['status_badge'], tr('检测失败'), '#D94B4B')
+                self._set_about_badge(w['status_badge'], tr('检测失败'), '#D70015')
                 w['status_lbl'].setText(tr('检查更新失败：{err}', err=info.error or ''))
                 w['auto_update_btn'].setEnabled(False)
                 w['auto_update_btn'].setToolTip(tr('暂无可用新版本可更新，请先执行检查更新。'))
@@ -3767,12 +4104,12 @@ class SettingsPanel(QFrame):
             w['auto_update_btn'].setText(tr('立即自动更新'))
             w['auto_update_btn'].setToolTip(tr('暂无可用新版本可更新，请先执行检查更新。'))
             if not repo_slug:
-                self._set_about_badge(w['status_badge'], tr('未配置仓库'), '#78716C')
+                self._set_about_badge(w['status_badge'], tr('未配置仓库'), '#8A827C')
                 w['status_lbl'].setText(
                     tr('GitHub 页面暂未创建，当前仅保留本地版本信息与检查更新入口；创建仓库并填入仓库地址后即可启用在线检测与自动更新。')
                 )
             else:
-                self._set_about_badge(w['status_badge'], tr('等待检测'), '#78716C')
+                self._set_about_badge(w['status_badge'], tr('等待检测'), '#8A827C')
                 w['status_lbl'].setText(
                     tr('默认优先使用 GitHub 官方源检测更新，网络异常时自动切换镜像源。')
                 )
@@ -4017,49 +4354,21 @@ class SettingsPanel(QFrame):
     def _build_developer_tab(self):
         c = self.content_container
 
-        # 警告提示
-        warn_card = self._make_card()
-        w_lay = QVBoxLayout(warn_card)
-        w_lay.setContentsMargins(18, 16, 18, 16)
-        w_lay.setSpacing(6)
-
-        w_title = QHBoxLayout()
-        w_icon = QLabel('!')
-        w_icon.setAlignment(Qt.AlignCenter)
-        w_icon.setFixedSize(24, 24)
-        w_icon.setFont(ui_font(10.0, QFont.Bold))
-        w_icon.setStyleSheet('color: #D94B4B; background: #FDF2F2; border: 1px solid #F5C2C2; border-radius: 12px;')
-        w_t = QLabel(tr('开发者选项'))
-        w_t.setFont(ui_font(11.5, QFont.Bold))
-        w_t.setStyleSheet('color: #D94B4B;')
-        w_title.addWidget(w_icon)
-        w_title.addWidget(w_t)
-        w_title.addStretch()
-        w_lay.addLayout(w_title)
+        c.addWidget(SectionDivider(tr('开发者选项')))
 
         w_desc = QLabel(tr('以下选项用于开发者调试或发布前恢复出厂状态，普通用户请勿使用。'))
         w_desc.setFont(ui_font(9.5, QFont.Medium))
-        w_desc.setStyleSheet('color: #78716C;')
+        w_desc.setStyleSheet('color: #8A827C;')
         w_desc.setWordWrap(True)
-        w_lay.addWidget(w_desc)
-        c.addWidget(warn_card)
+        c.addWidget(w_desc)
 
-        # 恢复出厂设置
-        reset_card = self._make_card()
-        r_lay = QVBoxLayout(reset_card)
-        r_lay.setContentsMargins(18, 16, 18, 16)
-        r_lay.setSpacing(10)
-
-        rt = QLabel(tr('恢复出厂设置'))
-        rt.setFont(ui_font(11.0, QFont.Bold))
-        rt.setStyleSheet('color: #0F172A;')
-        r_lay.addWidget(rt)
+        c.addWidget(SectionDivider(tr('恢复出厂设置')))
 
         rd = QLabel(tr('将应用恢复到首次启动时的状态：\n• 清空所有配置（翻译源密钥、参数设置等）\n• 清空翻译结果缓存（SQLite）\n• 所有参数恢复默认值\n• 当前设置面板立即刷新'))
         rd.setFont(ui_font(9.5, QFont.Medium))
-        rd.setStyleSheet('color: #78716C;')
+        rd.setStyleSheet('color: #57534E;')
         rd.setWordWrap(True)
-        r_lay.addWidget(rd)
+        c.addWidget(rd)
 
         r_btn_row = QHBoxLayout()
         r_btn_row.addStretch()
@@ -4068,19 +4377,9 @@ class SettingsPanel(QFrame):
         reset_btn.setFixedHeight(40)
         reset_btn.clicked.connect(self._on_factory_reset)
         r_btn_row.addWidget(reset_btn)
-        r_lay.addLayout(r_btn_row)
-        c.addWidget(reset_card)
+        c.addLayout(r_btn_row)
 
-        # 调试信息
-        dbg_card = self._make_card()
-        d_lay = QVBoxLayout(dbg_card)
-        d_lay.setContentsMargins(18, 16, 18, 16)
-        d_lay.setSpacing(8)
-
-        dt = QLabel(tr('调试信息'))
-        dt.setFont(ui_font(11.0, QFont.Bold))
-        dt.setStyleSheet('color: #0F172A;')
-        d_lay.addWidget(dt)
+        c.addWidget(SectionDivider(tr('调试信息')))
 
         from foxo import __version__
         from foxo.dxgi_capture import is_available as dxgi_ok
@@ -4100,12 +4399,20 @@ class SettingsPanel(QFrame):
             info_lines.append(f'翻译缓存: {cs["entries"]} 条 / {size_text}')
         except Exception:
             info_lines.append('翻译缓存: 不可用')
+        dbg_box = QFrame()
+        dbg_box.setObjectName('dbgBox')
+        dbg_box.setStyleSheet(
+            'QFrame#dbgBox { background: #F9ECE6; border: 1px solid #EADAD3; border-radius: 10px; }'
+        )
+        d_lay = QVBoxLayout(dbg_box)
+        d_lay.setContentsMargins(14, 12, 14, 12)
+        d_lay.setSpacing(6)
         for line in info_lines:
             il = QLabel(line)
             il.setFont(mono_font(9.2, QFont.Medium))
-            il.setStyleSheet('color: #44403C;')
+            il.setStyleSheet('color: #57534E; background: transparent; border: none;')
             d_lay.addWidget(il)
-        c.addWidget(dbg_card)
+        c.addWidget(dbg_box)
 
         c.addStretch()
 
@@ -4156,7 +4463,9 @@ class SettingsPanel(QFrame):
             pass
 
         # 5. 刷新当前设置面板，让 UI 显示默认值
+        self._hotkey_status_map = {}
         self._switch_tab(self._current_tab)
+        self.hotkeys_changed.emit()
 
         # 6. 提示完成（不重启）
         _show_message_box(
@@ -4173,13 +4482,281 @@ class SettingsPanel(QFrame):
 # 无边框应用窗口选择器
 # ============================================================
 
+
+class _AppleWindowRowDelegate(QStyledItemDelegate):
+    """Apple 扁平化窗口列表项自绘代理：圆角卡片 + 矢量窗口徽标 + 左侧橙色指示条 + 右侧完成勾标"""
+
+    ROW_HEIGHT = 46
+
+    def sizeHint(self, option, index):
+        return QSize(max(120, option.rect.width()), self.ROW_HEIGHT)
+
+    def paint(self, painter: QPainter, option, index):
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        row = index.row()
+        parent = self.parent()
+        total = parent.count() if hasattr(parent, 'count') else 0
+        is_sel = bool(option.state & QStyle.State_Selected)
+        is_hov = bool(option.state & QStyle.State_MouseOver)
+
+        if hasattr(parent, 'row_hover_progress') and hasattr(parent, 'row_select_progress'):
+            h = parent.row_hover_progress(row, fallback=1.0 if is_hov else 0.0)
+            s = parent.row_select_progress(row, fallback=1.0 if is_sel else 0.0)
+        else:
+            h = 1.0 if is_hov else 0.0
+            s = 1.0 if is_sel else 0.0
+
+        card = QRectF(option.rect).adjusted(2.0, 1.5, -2.0, -1.5)
+        radius = 10.0
+
+        # 卡片底色与选中态描边
+        bg = _mix_color(QColor(243, 227, 220, 0), QColor(243, 227, 220, 235), h)
+        bg = _mix_color(bg, QColor(253, 248, 245, 255), s)
+        painter.setBrush(QBrush(bg))
+        if s > 0.01:
+            border_col = QColor('#FF9500')
+            border_col.setAlpha(int(round(255 * s)))
+            painter.setPen(QPen(border_col, 1.25))
+        else:
+            painter.setPen(Qt.NoPen)
+        painter.drawRoundedRect(card, radius, radius)
+
+        # 左侧 Apple 竖向强调胶囊
+        if s > 0.01:
+            ind_col = QColor('#FF9500')
+            ind_col.setAlpha(int(round(255 * s)))
+            ind_h = 10.0 + 12.0 * s
+            ind_rect = QRectF(
+                card.left() + 6.0,
+                card.center().y() - ind_h / 2.0,
+                3.0,
+                ind_h,
+            )
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(ind_col))
+            painter.drawRoundedRect(ind_rect, 1.5, 1.5)
+
+        # 前置 28x28 矢量窗口图标磁贴
+        tile = QRectF(card.left() + 14.0, card.center().y() - 14.0, 28.0, 28.0)
+        tile_bg = _mix_color(QColor('#EDE0D9'), QColor('#E8D8D0'), h)
+        tile_bg = _mix_color(tile_bg, QColor('#FAEBDD'), s)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(tile_bg))
+        painter.drawRoundedRect(tile, 8.0, 8.0)
+
+        glyph_col = _mix_color(QColor('#57534E'), QColor('#1D1D1F'), h)
+        glyph_col = _mix_color(glyph_col, QColor('#C46A00'), s)
+        painter.setPen(QPen(glyph_col, 1.35, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.setBrush(Qt.NoBrush)
+        win_rect = tile.adjusted(6.5, 7.5, -6.5, -7.5)
+        painter.drawRoundedRect(win_rect, 2.2, 2.2)
+        bar_y = win_rect.top() + 3.6
+        painter.drawLine(QPointF(win_rect.left() + 0.5, bar_y), QPointF(win_rect.right() - 0.5, bar_y))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QBrush(glyph_col))
+        painter.drawEllipse(QPointF(win_rect.left() + 2.6, win_rect.top() + 1.8), 0.75, 0.75)
+        painter.drawEllipse(QPointF(win_rect.left() + 5.0, win_rect.top() + 1.8), 0.75, 0.75)
+
+        # 标题文字（超长标题强制右侧省略，杜绝水平滚动条）
+        title = str(index.data(Qt.DisplayRole) or '')
+        font = ui_font(9.8, QFont.DemiBold if s >= 0.5 else QFont.Medium)
+        painter.setFont(font)
+        painter.setPen(QPen(QColor('#1D1D1F')))
+        text_left = tile.right() + 11.0
+        text_right = card.right() - 34.0
+        avail_w = max(24, int(text_right - text_left))
+        fm = painter.fontMetrics()
+        elided = fm.elidedText(title, Qt.ElideRight, avail_w)
+        text_rect = QRectF(text_left, card.top(), float(avail_w), card.height())
+        painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
+
+        # 尾端 Apple 橙色圆形对勾徽标
+        if s > 0.01:
+            cx = card.right() - 20.0
+            cy = card.center().y()
+            chk_scale = 0.65 + 0.35 * s
+            painter.save()
+            painter.translate(cx, cy)
+            painter.scale(chk_scale, chk_scale)
+            chk_bg = QColor('#FF9500')
+            chk_bg.setAlpha(int(round(255 * s)))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QBrush(chk_bg))
+            painter.drawEllipse(QPointF(0.0, 0.0), 9.0, 9.0)
+
+            chk_fg = QColor('#FFFFFF')
+            chk_fg.setAlpha(int(round(255 * s)))
+            painter.setPen(QPen(chk_fg, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawLine(QPointF(-3.8, 0.2), QPointF(-1.1, 3.0))
+            painter.drawLine(QPointF(-1.1, 3.0), QPointF(4.0, -2.8))
+            painter.restore()
+
+        # 非悬停/选中相邻行之间的内嵌分割细线
+        if total > 0 and row < total - 1:
+            next_h = parent.row_hover_progress(row + 1) if hasattr(parent, 'row_hover_progress') else 0.0
+            next_s = parent.row_select_progress(row + 1) if hasattr(parent, 'row_select_progress') else 0.0
+            if max(h, s, next_h, next_s) < 0.15:
+                painter.setPen(QPen(QColor(234, 218, 211, 140), 1.0))
+                line_y = float(option.rect.bottom()) + 0.5
+                painter.drawLine(QPointF(text_left, line_y), QPointF(card.right() - 12.0, line_y))
+
+        painter.restore()
+
+
+class _AppleWindowListWidget(QListWidget):
+    """平滑行级悬停/选中过渡列表（强制隐藏水平滚动条并绘制空状态提示）"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._hover_row = -1
+        self._row_hover_p: dict[int, float] = {}
+        self._row_select_p: dict[int, float] = {}
+
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setUniformItemSizes(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setSpacing(3)
+        self.setMouseTracking(True)
+        if self.viewport() is not None:
+            self.viewport().setMouseTracking(True)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setItemDelegate(_AppleWindowRowDelegate(self))
+        self.setStyleSheet(
+            'QListWidget { background: transparent; border: none; padding: 6px; '
+            'selection-background-color: transparent; outline: 0; }'
+            'QListWidget::item, QListWidget::item:hover, QListWidget::item:selected, QListWidget::item:focus '
+            '{ background: transparent; border: none; }'
+        )
+        attach_smooth_scroll(self)
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._step_row_anims)
+
+        self.currentRowChanged.connect(self._on_current_row_changed)
+
+    def row_hover_progress(self, row: int, fallback: float = 0.0) -> float:
+        if row in self._row_hover_p:
+            return self._row_hover_p[row]
+        return 1.0 if row == self._hover_row else fallback
+
+    def row_select_progress(self, row: int, fallback: float = 0.0) -> float:
+        if row in self._row_select_p:
+            return self._row_select_p[row]
+        return 1.0 if row == self.currentRow() else fallback
+
+    def sync_immediate(self):
+        self._anim_timer.stop()
+        cur = self.currentRow()
+        self._row_hover_p = {r: (1.0 if r == self._hover_row else 0.0) for r in range(self.count())}
+        self._row_select_p = {r: (1.0 if r == cur else 0.0) for r in range(self.count())}
+        if self.viewport() is not None:
+            self.viewport().update()
+
+    def _start_or_snap(self):
+        profile = current_motion_profile()
+        if is_headless_or_hidden(self) or not self.isVisible() or profile.selection_ms <= 0:
+            self.sync_immediate()
+            return
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+
+    def _on_current_row_changed(self, _row: int):
+        self._start_or_snap()
+
+    def _step_row_anims(self):
+        profile = current_motion_profile()
+        hover_step = 16.0 / max(40.0, float(profile.hover_ms))
+        select_step = 16.0 / max(60.0, float(profile.selection_ms))
+        cur = self.currentRow()
+        dirty = False
+        active_rows = set(self._row_hover_p.keys()) | set(self._row_select_p.keys())
+        if 0 <= self._hover_row < self.count():
+            active_rows.add(self._hover_row)
+        if 0 <= cur < self.count():
+            active_rows.add(cur)
+
+        for r in list(active_rows):
+            if r < 0 or r >= self.count():
+                self._row_hover_p.pop(r, None)
+                self._row_select_p.pop(r, None)
+                continue
+            ht = 1.0 if r == self._hover_row else 0.0
+            hc = self._row_hover_p.get(r, 0.0)
+            if abs(ht - hc) <= 0.005:
+                self._row_hover_p[r] = ht
+                if ht == 0.0:
+                    self._row_hover_p.pop(r, None)
+            else:
+                self._row_hover_p[r] = hc + (ht - hc) * min(1.0, hover_step * 2.2)
+                dirty = True
+
+            st = 1.0 if r == cur else 0.0
+            sc = self._row_select_p.get(r, 0.0)
+            if abs(st - sc) <= 0.005:
+                self._row_select_p[r] = st
+                if st == 0.0:
+                    self._row_select_p.pop(r, None)
+            else:
+                self._row_select_p[r] = sc + (st - sc) * min(1.0, select_step * 2.4)
+                dirty = True
+
+        if self.viewport() is not None:
+            self.viewport().update()
+        if not dirty:
+            self._anim_timer.stop()
+
+    def viewportEvent(self, event):
+        etype = event.type()
+        if etype in (QEvent.MouseMove, QEvent.HoverMove):
+            pos = event.position().toPoint() if hasattr(event, 'position') else event.pos()
+            idx = self.indexAt(pos)
+            new_row = idx.row() if idx.isValid() else -1
+            if new_row != self._hover_row:
+                self._hover_row = new_row
+                self._start_or_snap()
+        elif etype in (QEvent.Leave, QEvent.HoverLeave):
+            if self._hover_row != -1:
+                self._hover_row = -1
+                self._start_or_snap()
+        return super().viewportEvent(event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.count() == 0 and self.viewport() is not None:
+            p = QPainter(self.viewport())
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setFont(ui_font(9.6, QFont.Medium))
+            p.setPen(QPen(QColor('#8A827C')))
+            p.drawText(self.viewport().rect(), Qt.AlignCenter, tr('未找到匹配的窗口'))
+            p.end()
+
+
 class _WindowPickerDialog(QDialog):
     """Foxo 统一样式无边框圆角应用窗口选择器"""
 
-    def __init__(self, parent=None, logo_icon=None):
+    def __init__(self, parent=None, logo_icon=None, windows=None, refresh_callback=None):
         super().__init__(parent)
         self._drag_pos = None
         self._first_show_animated = False
+        self._windows = list(windows) if windows is not None else []
+        self._refresh_callback = refresh_callback
+        self._cascade = CascadeEntranceController(self)
+
+        self.search_bar = None
+        self.refresh_btn = None
+        self.window_list = None
+        self.count_label = None
+        self.btn_cancel = None
+        self.btn_ok = None
+        self._list_frame = None
+        self._search_row_widget = None
+        self._footer_widget = None
+
         self.setWindowTitle(tr('选择应用窗口'))
         if logo_icon is not None:
             self.setWindowIcon(logo_icon)
@@ -4188,8 +4765,201 @@ class _WindowPickerDialog(QDialog):
         self.setAttribute(Qt.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WA_OpaquePaintEvent, False)
         self.setWindowModality(Qt.ApplicationModal)
-        self.setFixedSize(480 + 36, 440 + 36)
+        self.setFixedSize(520 + 36, 468 + 36)
         self.setFont(ui_font(10.0, QFont.Medium))
+
+        if parent is not None and isinstance(parent, QWidget):
+            try:
+                anchor = parent.window() if parent.window() is not None else parent
+                if parent.testAttribute(Qt.WA_DontShowOnScreen) or anchor.testAttribute(Qt.WA_DontShowOnScreen):
+                    self.setAttribute(Qt.WA_DontShowOnScreen, True)
+            except Exception:
+                pass
+
+        if windows is not None:
+            self._build_ui(logo_icon)
+
+    def _build_ui(self, logo_icon=None):
+        frame = FoxoRoundedWindowFrame(shadow_margin=18, border_radius=20)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(frame)
+
+        sm = frame.SHADOW_MARGIN
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(sm + 20, sm + 16, sm + 20, sm + 18)
+        lay.setSpacing(12)
+
+        header = build_foxo_title_bar(
+            tr('选择应用窗口'),
+            subtitle=tr('双击或选中要翻译的游戏窗口'),
+            logo_icon=logo_icon,
+            on_close=self.reject,
+            close_tooltip=tr('关闭'),
+        )
+        lay.addWidget(header)
+
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet('background: #EADAD3; border: none;')
+        lay.addWidget(sep)
+
+        # Spotlight 风格搜索行 + 刷新图标按钮
+        self._search_row_widget = QWidget()
+        self._search_row_widget.setStyleSheet('background: transparent;')
+        s_lay = QHBoxLayout(self._search_row_widget)
+        s_lay.setContentsMargins(0, 0, 0, 0)
+        s_lay.setSpacing(8)
+
+        self.search_bar = AppleSearchBar(tr('输入关键词筛选窗口...'))
+        self.search_bar.line_edit.installEventFilter(self)
+        s_lay.addWidget(self.search_bar, 1)
+
+        self.refresh_btn = IconGhostButton('refresh', tr('刷新窗口列表'))
+        self.refresh_btn.setFixedSize(36, 36)
+        self.refresh_btn.clicked.connect(self._on_refresh_clicked)
+        s_lay.addWidget(self.refresh_btn)
+        lay.addWidget(self._search_row_widget)
+
+        # 圆角自绘列表容器
+        self.window_list = _AppleWindowListWidget()
+        self._list_frame = RoundedTableFrame(self.window_list, radius=14)
+        self.window_list.setAutoFillBackground(False)
+        if self.window_list.viewport() is not None:
+            self.window_list.viewport().setAutoFillBackground(False)
+            self.window_list.viewport().setStyleSheet('background: transparent;')
+        self.window_list.setStyleSheet(
+            'QListWidget { background: transparent; border: none; padding: 6px; '
+            'selection-background-color: transparent; outline: 0; }'
+            'QListWidget::item, QListWidget::item:hover, QListWidget::item:selected, QListWidget::item:focus '
+            '{ background: transparent; border: none; }'
+        )
+        lay.addWidget(self._list_frame, 1)
+
+        # 底部计数与操作栏
+        self._footer_widget = QWidget()
+        self._footer_widget.setStyleSheet('background: transparent;')
+        btn_row = QHBoxLayout(self._footer_widget)
+        btn_row.setContentsMargins(0, 2, 0, 0)
+        btn_row.setSpacing(8)
+
+        self.count_label = QLabel('')
+        self.count_label.setFont(ui_font(8.8, QFont.Medium))
+        self.count_label.setStyleSheet('color: #8A827C; background: transparent;')
+        btn_row.addWidget(self.count_label)
+        btn_row.addStretch(1)
+
+        self.btn_cancel = AnimatedSecondaryButton(tr('取消'), variant='outline', radius=9)
+        self.btn_cancel.setFont(ui_font(9.8, QFont.Medium))
+        self.btn_cancel.setFixedHeight(36)
+        self.btn_cancel.clicked.connect(self.reject)
+
+        self.btn_ok = AnimatedPrimaryButton(tr('确定绑定'), variant='primary', radius=9)
+        self.btn_ok.setFont(ui_font(10.0, QFont.Bold))
+        self.btn_ok.setFixedHeight(36)
+        self.btn_ok.clicked.connect(self.accept)
+
+        btn_row.addWidget(self.btn_cancel)
+        btn_row.addWidget(self.btn_ok)
+        lay.addWidget(self._footer_widget)
+
+        self.search_bar.textChanged.connect(self._populate)
+        self.search_bar.returnPressed.connect(self._accept_if_selected)
+        self.window_list.itemDoubleClicked.connect(lambda _it: self.accept())
+        self.window_list.currentItemChanged.connect(self._on_current_item_changed)
+
+        self._populate('')
+
+    def _populate(self, keyword: str = '', preserve_hwnd=None):
+        if self.window_list is None:
+            return
+        kw = (keyword or '').strip().lower()
+        self.window_list.clear()
+        total = len(self._windows)
+        shown = 0
+        target_row = 0
+        for hwnd, title in self._windows:
+            title_s = str(title or '')
+            if not kw or kw in title_s.lower():
+                item = QListWidgetItem(title_s)
+                item.setData(Qt.UserRole, hwnd)
+                item.setToolTip(title_s)
+                self.window_list.addItem(item)
+                if preserve_hwnd is not None and hwnd == preserve_hwnd:
+                    target_row = shown
+                shown += 1
+
+        if shown > 0:
+            self.window_list.setCurrentRow(target_row)
+            self.window_list.sync_immediate()
+        self._update_footer_state(shown, total, bool(kw))
+
+    def _update_footer_state(self, shown: int, total: int, filtered: bool):
+        if self.count_label is not None:
+            if filtered:
+                self.count_label.setText(tr('匹配 {shown} / {total} 个窗口', shown=shown, total=total))
+            else:
+                self.count_label.setText(tr('共 {n} 个可用窗口', n=total))
+        if self.btn_ok is not None:
+            self.btn_ok.setEnabled(shown > 0 and self.window_list is not None and self.window_list.currentItem() is not None)
+
+    def _on_current_item_changed(self, current, _previous):
+        if self.btn_ok is not None:
+            self.btn_ok.setEnabled(current is not None)
+
+    def _accept_if_selected(self):
+        if self.window_list is not None and self.window_list.currentItem() is not None:
+            self.accept()
+
+    def _on_refresh_clicked(self):
+        if not callable(self._refresh_callback):
+            return
+        cur_hwnd = None
+        if self.window_list is not None and self.window_list.currentItem() is not None:
+            cur_hwnd = self.window_list.currentItem().data(Qt.UserRole)
+        fresh = self._refresh_callback() or []
+        self._windows = list(fresh)
+        kw = self.search_bar.text() if self.search_bar is not None else ''
+        self._populate(kw, preserve_hwnd=cur_hwnd)
+
+    def selected_window(self):
+        if self.window_list is None:
+            return None
+        cur = self.window_list.currentItem()
+        if cur is None:
+            return None
+        return cur.data(Qt.UserRole), cur.text()
+
+    def eventFilter(self, obj, event):
+        if (
+            self.search_bar is not None
+            and obj is self.search_bar.line_edit
+            and event.type() == QEvent.KeyPress
+            and self.window_list is not None
+        ):
+            key = event.key()
+            count = self.window_list.count()
+            if key in (Qt.Key_Down, Qt.Key_Up) and count > 0:
+                cur = self.window_list.currentRow()
+                if key == Qt.Key_Down:
+                    nxt = 0 if cur < 0 else min(count - 1, cur + 1)
+                else:
+                    nxt = 0 if cur <= 0 else cur - 1
+                self.window_list.setCurrentRow(nxt)
+                it = self.window_list.currentItem()
+                if it is not None:
+                    self.window_list.scrollToItem(it, QAbstractItemView.EnsureVisible)
+                event.accept()
+                return True
+            if key == Qt.Key_Escape:
+                if self.search_bar.text():
+                    self.search_bar.clear()
+                else:
+                    self.reject()
+                event.accept()
+                return True
+        return super().eventFilter(obj, event)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -4202,6 +4972,9 @@ class _WindowPickerDialog(QDialog):
         if not self._first_show_animated:
             self._first_show_animated = True
             animate_window_open(self, rise_px=8)
+            widgets = [w for w in (self._search_row_widget, self._list_frame, self._footer_widget) if w is not None]
+            if widgets:
+                self._cascade.animate_targets(widgets, start_opacity=0.25)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and is_window_drag_target(self, event.position().toPoint()):
@@ -4237,19 +5010,31 @@ class _WindowPickerDialog(QDialog):
 # ============================================================
 
 class SettingsWindow(QWidget):
+    _precheck_ready = Signal(int, str, object, object, object)
+
     def __init__(self):
         super().__init__()
         self.overlay = TranslationOverlay()
         self.running = False
         self._closing = False
+        self._force_quit = False
+        self.timer = None
         self.worker = None
         self._retiring_workers = set()
+        self._precheck_pool = None
+        self._precheck_gen = 0
+        self._precheck_inflight = False
+        self._precheck_ready.connect(self._on_precheck_ready)
         self._last_error_toast = ('', 0.0)
         self._drag_pos = None
         self.target_hwnd = None
+        self._bound_window_text = ''
+        self._syncing_page_stack = False
         self.region = None
         self.region_selector = None
         self.mode = 'fullscreen'
+        self._manual_page_active = False
+        self._last_window_rect = None
         self.logo_icon = load_logo_icon(256)
         self.logo_icon_tight = load_logo_icon_tight(64)
         self.setWindowIcon(self.logo_icon)
@@ -4268,9 +5053,31 @@ class SettingsWindow(QWidget):
         self._hotkey_mgr.toggle_translate.connect(self.toggle_translation)
         self._hotkey_mgr.toggle_overlay.connect(self.toggle_overlay_visibility)
         self._hotkey_mgr.force_refresh.connect(self.force_refresh_translation)
+        self._hotkey_mgr.manual_translate.connect(self.trigger_manual_page_translation)
         app = QApplication.instance()
         if app is not None:
-            self._hotkey_mgr.register_defaults(app)
+            status = self._hotkey_mgr.register_defaults(app, config.get('hotkeys') or DEFAULT_HOTKEYS)
+            if hasattr(self, 'settings_panel') and self.settings_panel is not None and isinstance(status, dict):
+                self.settings_panel.set_hotkey_status(status)
+
+    def _apply_hotkeys_from_config(self):
+        from PySide6.QtWidgets import QApplication
+        if hasattr(self, '_hotkey_mgr') and self._hotkey_mgr is not None:
+            status = self._hotkey_mgr.apply_bindings(
+                config.get('hotkeys') or DEFAULT_HOTKEYS,
+                app=QApplication.instance(),
+            )
+            if hasattr(self, 'settings_panel') and self.settings_panel is not None and isinstance(status, dict):
+                self.settings_panel.set_hotkey_status(status)
+        self._refresh_hotkey_hints()
+
+    def _on_hotkey_capture_toggled(self, recording: bool):
+        if not hasattr(self, '_hotkey_mgr') or self._hotkey_mgr is None:
+            return
+        if recording:
+            self._hotkey_mgr.suspend()
+        else:
+            self._hotkey_mgr.resume()
 
     def paintEvent(self, event):
         """自定义 paintEvent：彻底清除背景，避免 Windows 下透明窗口出现残影。
@@ -4289,22 +5096,17 @@ class SettingsWindow(QWidget):
         p.end()
 
     def _preload_ocr(self):
+        if config.get('translation_mode', 'online') != 'local' and config.get('translation_source', 'ai') == 'ai':
+            ai_cfg = config.get('ai') or {}
+            warmup_ai_connection(ai_cfg.get('base_url', ''), ai_cfg.get('api_key', ''))
         if not config.get('ocr_warmup', True):
             return
         try:
             import threading
             def _warmup():
                 try:
-                    from foxo.worker import _should_use_winrt, _get_ocr, _ocr_kwargs
-                    src_lang = config.get('src_lang', 'ja')
-                    if _should_use_winrt(src_lang):
-                        # WinRT 原生 OCR 无需重型 ONNX 预热
-                        return
-                    import numpy as np
-                    ocr = _get_ocr()
-                    np.random.seed(42)
-                    dummy = np.random.randint(0, 200, (640, 1152, 3), dtype=np.uint8)
-                    ocr(dummy, use_cls=False, **_ocr_kwargs())
+                    from foxo.worker import warmup_ocr_engine
+                    warmup_ocr_engine()
                 except Exception as e:
                     print(f'[预热] OCR 预热完成: {e}')
             threading.Thread(target=_warmup, daemon=True).start()
@@ -4322,40 +5124,41 @@ class SettingsWindow(QWidget):
         self._first_show_animated = False
         self._last_latency_model = ''
         self._last_ttft_ms = None
-        self._main_size = (568, 672)
-        self._settings_size = (840, 732)
-        self.setMinimumSize(568, 664)
+        self._main_size = (900, 636)
+        self._settings_size = (900, 636)
+        self._top_chrome_height = 89
+        self.setMinimumSize(860, 600)
         self.resize(*self._main_size)
         self.setFont(ui_font(10.0, QFont.Medium))
 
         self.setStyleSheet('''
             QWidget { background: transparent; }
             QToolTip {
-                background-color: #FFFFFF;
-                color: #0F172A;
-                border: 1px solid #DDD7D0;
+                background-color: #FDF8F5;
+                color: #1D1D1F;
+                border: 1px solid #DECBC2;
                 padding: 4px 8px;
             }
             QMenu {
-                background-color: #FFFFFF;
-                color: #0F172A;
-                border: 1px solid #E6E0D8;
+                background-color: #FDF8F5;
+                color: #1D1D1F;
+                border: 1px solid #DECBC2;
                 padding: 5px;
             }
             QMenu::item {
                 padding: 6px 14px;
-                color: #0F172A;
+                color: #1D1D1F;
                 background: transparent;
                 border-radius: 6px;
             }
             QMenu::item:selected {
-                background-color: #FDF5EE;
-                color: #B55E31;
+                background-color: #FAEBDD;
+                color: #C46A00;
             }
-            QMenu::item:disabled { color: #A8A29E; }
+            QMenu::item:disabled { color: #A69D96; }
             QMenu::separator {
                 height: 1px;
-                background: #EFECE7;
+                background: #EADAD3;
                 margin: 4px 8px;
             }
         ''')
@@ -4364,10 +5167,7 @@ class SettingsWindow(QWidget):
         self._container = _RoundedShadowFrame()
         container = self._container
         container.setObjectName('container')
-        # _RoundedShadowFrame 自带 24px 阴影边距，内部内容布局只需要设置正常的 UI 边距
-        # 注意：此处不设置 QSS 背景，背景已由 paintEvent 绘制
 
-        # 把 container 放到主窗口上，使用独立 layout 居中
         outer_wrapper = QVBoxLayout(self)
         outer_wrapper.setContentsMargins(0, 0, 0, 0)
         outer_wrapper.setSpacing(0)
@@ -4375,135 +5175,199 @@ class SettingsWindow(QWidget):
 
         sm = container.SHADOW_MARGIN
         cl = QVBoxLayout(container)
-        # 阴影边距（24px）+ 舒朗紧凑的 UI 内容内边距
-        cl.setContentsMargins(sm + 20, sm + 16, sm + 20, sm + 16)
-        cl.setSpacing(10)
+        cl.setContentsMargins(sm, sm, sm, sm)
+        cl.setSpacing(0)
 
-        # ========== 顶部标题栏 ==========
-        header = QHBoxLayout()
-        header.setSpacing(12)
+        # ========== 顶部标题区（紧凑标题条 + 顶部主页/设置选项卡） ==========
+        header_wrap = QWidget()
+        header_wrap.setFixedHeight(44)
+        header = QHBoxLayout(header_wrap)
+        header.setContentsMargins(20, 8, 16, 2)
+        header.setSpacing(8)
 
-        # 品牌 logo （直接显示，不带外框）
         logo_inner = QLabel()
-        logo_inner.setPixmap(self.logo_icon_tight.pixmap(44, 44))
+        logo_inner.setPixmap(self.logo_icon_tight.pixmap(26, 26))
         logo_inner.setAlignment(Qt.AlignCenter)
         logo_inner.setStyleSheet('background: transparent;')
         header.addWidget(logo_inner)
 
-        # 文字区
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
         app_name = QLabel(tr('Foxo'))
-        app_name.setFont(ui_font(18.0, QFont.Bold))
-        app_name.setStyleSheet('color: #0F172A; letter-spacing: 0.5px;')
-        title_col.addWidget(app_name)
+        app_name.setFont(ui_font(13.0, QFont.Bold))
+        app_name.setStyleSheet('color: #1D1D1F; letter-spacing: 0.3px;')
+        header.addWidget(app_name)
 
-        tagline = QLabel('日语游戏实时原地翻译（日 → 中）')
-        tagline.setFont(ui_font(10.0, QFont.Medium))
-        tagline.setStyleSheet('color: #78716C;')
-        title_col.addWidget(tagline)
-        header.addLayout(title_col)
+        ver_badge = QLabel(f'v{__version__}')
+        ver_badge.setFont(ui_font(8.4, QFont.Bold))
+        ver_badge.setStyleSheet('''
+            color: #C46A00;
+            background: #FAEBDD;
+            border: 1px solid #F0C999;
+            border-radius: 6px;
+            padding: 1px 7px;
+        ''')
+        header.addWidget(ver_badge)
 
-        header.addStretch()
+        tagline = QLabel(tr('日语游戏实时原地翻译'))
+        tagline.setFont(ui_font(9.2, QFont.Medium))
+        tagline.setStyleSheet('color: #8A827C;')
+        header.addWidget(tagline)
 
-        # 顶部极简功能按钮组：设置（悬停旋齿） / 最小化到托盘 / 关闭
+        header.addStretch(1)
+
+        self._header_status_pill = QFrame()
+        self._header_status_pill.setObjectName('headerStatusPill')
+        self._header_status_pill.setFixedHeight(26)
+        self._header_status_pill.setStyleSheet('''
+            QFrame#headerStatusPill {
+                background: #F9ECE6;
+                border: 1px solid #EADAD3;
+                border-radius: 13px;
+            }
+        ''')
+        pill_lay = QHBoxLayout(self._header_status_pill)
+        pill_lay.setContentsMargins(10, 0, 10, 0)
+        pill_lay.setSpacing(6)
+        self._header_status_dot = PulseStatusDot()
+        pill_lay.addWidget(self._header_status_dot)
+        self._header_status_lbl = QLabel(tr('已停止'))
+        self._header_status_lbl.setFont(ui_font(8.8, QFont.Medium))
+        self._header_status_lbl.setStyleSheet('color: #57534E; background: transparent;')
+        pill_lay.addWidget(self._header_status_lbl)
+        header.addWidget(self._header_status_pill)
+
         btn_row = QHBoxLayout()
-        btn_row.setSpacing(4)
-        gear_btn = IconGhostButton('gear', tr('设置'))
-        gear_btn.clicked.connect(self._show_settings)
+        btn_row.setSpacing(2)
         min_btn = IconGhostButton('minimize', tr('最小化到托盘'))
         min_btn.clicked.connect(self.minimize_to_tray)
-        close_btn = IconGhostButton('close', tr('关闭'))
-        close_btn.clicked.connect(self.close)
-        btn_row.addWidget(gear_btn)
+        close_btn = IconGhostButton('close', tr('关闭窗口到托盘'))
+        close_btn.clicked.connect(self.minimize_to_tray)
+        self._min_btn = min_btn
+        self._close_btn = close_btn
         btn_row.addWidget(min_btn)
         btn_row.addWidget(close_btn)
         header.addLayout(btn_row)
+        cl.addWidget(header_wrap)
 
-        cl.addLayout(header)
+        nav_wrap = QWidget()
+        nav_wrap.setFixedHeight(44)
+        nav_lay = QHBoxLayout(nav_wrap)
+        nav_lay.setContentsMargins(14, 0, 18, 0)
+        nav_lay.setSpacing(0)
 
-        # 极细渐变分隔线
-        deco = QFrame()
-        deco.setFixedHeight(1)
-        deco.setStyleSheet('background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 transparent, stop:0.15 #EAE6E1, stop:0.85 #EAE6E1, stop:1 transparent);')
-        cl.addWidget(deco)
+        self._top_tabs = RinoTopTabBar([('home', tr('主页')), ('settings', tr('设置'))], current_key='home')
+        self._top_tabs.changed.connect(self._switch_main_page)
 
-        # ========== 副标题 ==========
-        sub_row = QHBoxLayout()
-        sub_row.setSpacing(6)
-        sub = QLabel(tr('选择翻译模式'))
-        sub.setFont(ui_font(11.0, QFont.Bold))
-        sub.setStyleSheet('color: #0F172A;')
-        sub_row.addWidget(sub)
-
-        sub_hint = QLabel(tr('· 支持全屏 / 窗口 / 选区'))
-        sub_hint.setFont(ui_font(9.5, QFont.Medium))
-        sub_hint.setStyleSheet('color: #78716C;')
-        sub_row.addWidget(sub_hint)
-        sub_row.addStretch()
-        cl.addLayout(sub_row)
-
-        # ========== 固定翻译方向条（专注日语 → 简体中文） ==========
         lang_bar = QFrame()
         lang_bar.setObjectName('langBar')
+        lang_bar.setFixedHeight(28)
         lang_bar.setStyleSheet('''
             QFrame#langBar {
-                background: #F8F6F3;
-                border: 1px solid #EAE6E1;
-                border-radius: 10px;
+                background: #F9ECE6;
+                border: 1px solid #EADAD3;
+                border-radius: 9px;
             }
         ''')
         lang_row = QHBoxLayout(lang_bar)
-        lang_row.setContentsMargins(14, 8, 14, 8)
-        lang_row.setSpacing(10)
-
-        lbl_ja = QLabel('日语  JA')
-        lbl_ja.setFont(ui_font(11.0, QFont.Bold))
-        lbl_ja.setStyleSheet('color: #0F172A; background: transparent;')
-
+        lang_row.setContentsMargins(10, 0, 10, 0)
+        lang_row.setSpacing(6)
+        lbl_ja = QLabel(tr('日语 JA'))
+        lbl_ja.setFont(ui_font(9.0, QFont.Bold))
+        lbl_ja.setStyleSheet('color: #1D1D1F; background: transparent;')
         arrow = QLabel('→')
-        arrow.setFont(ui_font(12.0, QFont.Bold))
-        arrow.setStyleSheet('color: #DC7B45; background: transparent;')
-        arrow.setAlignment(Qt.AlignCenter)
-
-        lbl_zh = QLabel('简体中文  ZH')
-        lbl_zh.setFont(ui_font(11.0, QFont.Bold))
-        lbl_zh.setStyleSheet('color: #0F172A; background: transparent;')
-
-        lang_row.addStretch()
+        arrow.setFont(ui_font(10.0, QFont.Bold))
+        arrow.setStyleSheet('color: #C46A00; background: transparent;')
+        lbl_zh = QLabel(tr('简体中文 ZH'))
+        lbl_zh.setFont(ui_font(9.0, QFont.Bold))
+        lbl_zh.setStyleSheet('color: #1D1D1F; background: transparent;')
         lang_row.addWidget(lbl_ja)
         lang_row.addWidget(arrow)
         lang_row.addWidget(lbl_zh)
-        lang_row.addStretch()
-        cl.addWidget(lang_bar)
+        self._top_tabs.right_layout.addWidget(lang_bar)
 
-        # ========== 模式卡片网格（双列垂直卡 + 通栏横向卡，疏密协调） ==========
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(10)
+        self._home_dict_btn = AnimatedSecondaryButton(tr('词库管理'), variant='outline', radius=8)
+        self._home_dict_btn.setFont(ui_font(9.0, QFont.Medium))
+        self._home_dict_btn.setFixedHeight(30)
+        self._home_dict_btn.clicked.connect(self._open_game_dict_from_home)
+        self._top_tabs.right_layout.addWidget(self._home_dict_btn)
 
-        self.card_fullscreen = AnimatedModeCard('fullscreen', tr('全屏翻译'), tr('翻译整个屏幕内容'), layout_style='vertical')
-        self.card_window = AnimatedModeCard('window', tr('应用窗口翻译'), tr('翻译指定窗口内容'), layout_style='vertical')
+        nav_lay.addWidget(self._top_tabs)
+        cl.addWidget(nav_wrap)
+
+        top_sep = QFrame()
+        top_sep.setFixedHeight(1)
+        top_sep.setStyleSheet('background: #EADAD3; border: none;')
+        cl.addWidget(top_sep)
+
+        # ========== 页面栈：主页双栏工作台 / 内嵌设置面板 ==========
+        self._page_stack = QStackedWidget()
+        self._home_cascade = CascadeEntranceController(self)
+        cl.addWidget(self._page_stack, 1)
+
+        # ---- 页面 0：主页（双栏工作台） ----
+        self._home_page = QWidget()
+        home_row = QHBoxLayout(self._home_page)
+        home_row.setContentsMargins(20, 14, 20, 16)
+        home_row.setSpacing(18)
+
+        # 左栏：模式卡片组 + 固定上下文操作栏 + 主 CTA 行
+        self._home_left = QWidget()
+        home_left_lay = QVBoxLayout(self._home_left)
+        home_left_lay.setContentsMargins(0, 0, 0, 0)
+        home_left_lay.setSpacing(10)
+
+        left_hdr = QHBoxLayout()
+        left_hdr.setSpacing(6)
+        sub = QLabel(tr('选择翻译模式'))
+        sub.setFont(ui_font(10.8, QFont.Bold))
+        sub.setStyleSheet('color: #1D1D1F;')
+        left_hdr.addWidget(sub)
+        sub_hint = QLabel(tr('支持全屏 / 窗口 / 选区'))
+        sub_hint.setFont(ui_font(9.2, QFont.Medium))
+        sub_hint.setStyleSheet('color: #8A827C;')
+        left_hdr.addWidget(sub_hint)
+        left_hdr.addStretch(1)
+        home_left_lay.addLayout(left_hdr)
+
+        self.card_fullscreen = AnimatedModeCard('fullscreen', tr('全屏翻译'), tr('翻译整个屏幕内容'), layout_style='horizontal')
+        self.card_window = AnimatedModeCard('window', tr('应用窗口翻译'), tr('翻译指定窗口内容'), layout_style='horizontal')
         self.card_region = AnimatedModeCard('region', tr('选取翻译'), tr('框选区域进行翻译'), layout_style='horizontal')
 
         self.card_fullscreen.clicked.connect(self._on_mode_selected)
         self.card_window.clicked.connect(self._on_mode_selected)
         self.card_region.clicked.connect(self._on_mode_selected)
 
-        grid.addWidget(self.card_fullscreen, 0, 0)
-        grid.addWidget(self.card_window, 0, 1)
-        grid.addWidget(self.card_region, 1, 0, 1, 2)
+        home_left_lay.addWidget(self.card_fullscreen)
+        home_left_lay.addWidget(self.card_window)
+        home_left_lay.addWidget(self.card_region)
 
-        cl.addLayout(grid)
-
-        # ========== 选取翻译 底部操作栏 ==========
-        self._action_bar_wrap = QWidget()
-        self._action_bar_wrap.setFixedHeight(30)
+        # 模式上下文栏（固定 44px 高度，三种模式均有内容，防止纵坐标跳变）
+        self._action_bar_wrap = QFrame()
+        self._action_bar_wrap.setObjectName('actionBar')
+        self._action_bar_wrap.setFixedHeight(44)
+        self._action_bar_wrap.setStyleSheet('''
+            QFrame#actionBar {
+                background: #F9ECE6;
+                border: 1px solid #EADAD3;
+                border-radius: 10px;
+            }
+        ''')
         action_bar = QHBoxLayout(self._action_bar_wrap)
-        action_bar.setContentsMargins(2, 0, 4, 0)
+        action_bar.setContentsMargins(12, 0, 10, 0)
         action_bar.setSpacing(8)
 
-        # 一句话模式开关
+        self._fs_mode_hint = QLabel(tr('自动全屏捕获当前主屏幕，适合全屏或无边框游戏'))
+        self._fs_mode_hint.setFont(ui_font(9.2, QFont.Medium))
+        self._fs_mode_hint.setStyleSheet('color: #57534E; background: transparent;')
+        self._fs_mode_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        action_bar.addWidget(self._fs_mode_hint, 1)
+
+        self._win_target_lbl = QLabel(tr('未绑定目标窗口，请点击右侧按钮选择'))
+        self._win_target_lbl.setFont(ui_font(9.2, QFont.Medium))
+        self._win_target_lbl.setStyleSheet('color: #57534E; background: transparent;')
+        self._win_target_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._win_target_lbl.hide()
+        action_bar.addWidget(self._win_target_lbl, 1)
+
         self.sentence_cb = AnimatedToggleSwitch(checked=config.get('sentence_mode', False))
         self.sentence_cb.setFixedSize(36, 20)
         self.sentence_cb.toggled.connect(lambda v: (
@@ -4513,84 +5377,165 @@ class SettingsWindow(QWidget):
         action_bar.addWidget(self.sentence_cb)
 
         self.sentence_lbl = QLabel(tr('一句话模式'))
-        self.sentence_lbl.setFont(ui_font(10.0, QFont.Medium))
-        self.sentence_lbl.setStyleSheet('color: #44403C; background: transparent;')
+        self.sentence_lbl.setFont(ui_font(9.6, QFont.Medium))
+        self.sentence_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
         action_bar.addWidget(self.sentence_lbl)
 
         self.sentence_hint = QLabel(tr('框内所有文本合并为一句翻译'))
-        self.sentence_hint.setFont(ui_font(9.5, QFont.Medium))
-        self.sentence_hint.setStyleSheet('color: #78716C; background: transparent;')
-        action_bar.addWidget(self.sentence_hint)
+        self.sentence_hint.setFont(ui_font(9.0, QFont.Medium))
+        self.sentence_hint.setStyleSheet('color: #8A827C; background: transparent;')
+        self.sentence_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        action_bar.addWidget(self.sentence_hint, 1)
 
-        action_bar.addStretch(1)
-
-        # 重新选框 / 重新选窗按钮（60fps 线框胶囊）
         self._reselect_slot = QWidget()
         slot_lay = QHBoxLayout(self._reselect_slot)
         slot_lay.setContentsMargins(0, 0, 0, 0)
         slot_lay.setSpacing(0)
 
-        self.btn_reselect_region = AnimatedSecondaryButton(tr('重新选框'), variant='outline', radius=13)
-        self.btn_reselect_region.setFont(ui_font(9.2, QFont.Bold))
-        self.btn_reselect_region.setFixedHeight(28)
+        self.btn_reselect_region = AnimatedSecondaryButton(tr('重新选框'), variant='outline', radius=8)
+        self.btn_reselect_region.setFont(ui_font(9.0, QFont.Bold))
+        self.btn_reselect_region.setFixedHeight(30)
         self.btn_reselect_region.clicked.connect(self.pick_region)
         slot_lay.addWidget(self.btn_reselect_region)
 
-        self.btn_reselect_window = AnimatedSecondaryButton(tr('重新选择窗口'), variant='outline', radius=13)
-        self.btn_reselect_window.setFont(ui_font(9.2, QFont.Bold))
-        self.btn_reselect_window.setFixedHeight(28)
+        self.btn_reselect_window = AnimatedSecondaryButton(tr('重新选择窗口'), variant='outline', radius=8)
+        self.btn_reselect_window.setFont(ui_font(9.0, QFont.Bold))
+        self.btn_reselect_window.setFixedHeight(30)
         self.btn_reselect_window.clicked.connect(self.pick_window)
         self.btn_reselect_window.hide()
         slot_lay.addWidget(self.btn_reselect_window)
 
-        action_bar.addWidget(self._reselect_slot)
-        cl.addWidget(self._action_bar_wrap)
+        action_bar.addWidget(self._reselect_slot, 0)
+        home_left_lay.addWidget(self._action_bar_wrap)
+        home_left_lay.addStretch(1)
+
+        cta_row = QHBoxLayout()
+        cta_row.setContentsMargins(0, 0, 0, 0)
+        cta_row.setSpacing(10)
+
+        self.btn_toggle = AnimatedPrimaryButton(tr('开始翻译'), variant='primary', radius=11)
+        self.btn_toggle.setFont(ui_font(11.5, QFont.Bold))
+        self.btn_toggle.setFixedHeight(46)
+        self.btn_toggle.clicked.connect(self.toggle_translation)
+        cta_row.addWidget(self.btn_toggle, 3)
+
+        self.btn_manual_once = AnimatedSecondaryButton(tr('单页翻译'), variant='outline', radius=11)
+        self.btn_manual_once.setFont(ui_font(10.0, QFont.Bold))
+        self.btn_manual_once.setFixedHeight(46)
+        self.btn_manual_once.setMinimumWidth(124)
+        self.btn_manual_once.clicked.connect(self.trigger_manual_page_translation)
+        cta_row.addWidget(self.btn_manual_once, 1)
+
+        home_left_lay.addLayout(cta_row)
         self._on_mode_selected('fullscreen', animate=False)
 
-        # ========== 开始翻译按钮（60fps 柔狐橙渐变主 CTA） ==========
-        self.btn_toggle = AnimatedPrimaryButton(tr('开始翻译'), variant='primary', radius=14)
-        self.btn_toggle.setFont(ui_font(12.0, QFont.Bold))
-        self.btn_toggle.setFixedHeight(50)
-        self.btn_toggle.clicked.connect(self.toggle_translation)
-        cl.addWidget(self.btn_toggle)
+        # 右栏：翻译模式卡 + 运行状态与延迟卡 + 全局快捷键卡
+        self._home_right = QWidget()
+        self._home_right.setMinimumWidth(316)
+        home_right_lay = QVBoxLayout(self._home_right)
+        home_right_lay.setContentsMargins(0, 0, 0, 0)
+        home_right_lay.setSpacing(12)
 
-        # ========== 状态条（内置 PulseStatusDot 呼吸灯 + 模型首字延迟） ==========
+        mode_card = QFrame()
+        mode_card.setObjectName('homeCard')
+        mode_card.setStyleSheet('''
+            QFrame#homeCard {
+                background: #F9ECE6;
+                border: 1px solid #EADAD3;
+                border-radius: 12px;
+            }
+        ''')
+        self._mode_card_box = mode_card
+        mc_lay = QVBoxLayout(mode_card)
+        mc_lay.setContentsMargins(14, 12, 14, 12)
+        mc_lay.setSpacing(8)
+
+        mc_top = QHBoxLayout()
+        mc_top.setSpacing(8)
+        mc_title = QLabel(tr('翻译模式'))
+        mc_title.setFont(ui_font(10.2, QFont.Bold))
+        mc_title.setStyleSheet('color: #1D1D1F; background: transparent;')
+        mc_top.addWidget(mc_title)
+        mc_top.addStretch(1)
+
+        self._translation_mode = config.get('translation_mode', 'online')
+        if self._translation_mode not in ('online', 'local'):
+            self._translation_mode = 'online'
+        self.trans_mode_seg = AnimatedSegmentedControl(
+            [('online', tr('网络翻译')), ('local', tr('本地翻译'))],
+            current_key=self._translation_mode,
+            height=30,
+            font_size=8.8,
+            radius=8.5,
+        )
+        self.trans_mode_seg.setFixedWidth(164)
+        self.trans_mode_seg.changed.connect(self._on_translation_mode_changed)
+        mc_top.addWidget(self.trans_mode_seg, 0, Qt.AlignVCenter)
+        mc_lay.addLayout(mc_top)
+
+        self._trans_mode_desc_lbl = QLabel('')
+        self._trans_mode_desc_lbl.setWordWrap(True)
+        self._trans_mode_desc_lbl.setFont(ui_font(9.0, QFont.Medium))
+        self._trans_mode_desc_lbl.setStyleSheet('color: #57534E; background: transparent;')
+        mc_lay.addWidget(self._trans_mode_desc_lbl)
+
+        self._trans_mode_tooltip = FoxoTooltipPopup(
+            title=tr('翻译模式说明'),
+            items=[
+                (
+                    'online',
+                    tr('网络翻译'),
+                    tr('优先命中游戏词库包、通用术语词典与本地缓存；未命中条目自动调用已配置的在线翻译 API，并将新译文写入本地缓存。'),
+                ),
+                (
+                    'local',
+                    tr('本地翻译'),
+                    tr('不调用任何网络 API，完全离线且零费用；仅使用游戏词库包、通用术语词典与本地缓存进行即时匹配，未命中条目保持原文不覆盖。'),
+                ),
+            ],
+            active_key=self._translation_mode,
+            active_badge_text=tr('当前使用'),
+        )
+        attach_hover_tooltip(self.trans_mode_seg, self._trans_mode_tooltip, delay_ms=150)
+        home_right_lay.addWidget(mode_card)
+
         status_frame = QFrame()
         status_frame.setObjectName('statusBar')
         status_frame.setStyleSheet('''
             QFrame#statusBar {
-                background: #F8F6F3;
+                background: #F9ECE6;
                 border-radius: 12px;
-                border: 1px solid #EAE6E1;
+                border: 1px solid #EADAD3;
             }
         ''')
+        self._status_card_box = status_frame
         sf_vbox = QVBoxLayout(status_frame)
-        sf_vbox.setContentsMargins(12, 7, 14, 7)
-        sf_vbox.setSpacing(5)
+        sf_vbox.setContentsMargins(14, 11, 14, 11)
+        sf_vbox.setSpacing(8)
 
         sf_lay = QHBoxLayout()
         sf_lay.setContentsMargins(0, 0, 0, 0)
-        sf_lay.setSpacing(6)
+        sf_lay.setSpacing(7)
 
         self.status_dot = PulseStatusDot()
         sf_lay.addWidget(self.status_dot)
 
         self.status_label = QLabel(tr('已停止'))
-        self.status_label.setFont(ui_font(9.5, QFont.Medium))
-        self.status_label.setStyleSheet('color: #44403C; background: transparent;')
+        self.status_label.setFont(ui_font(9.6, QFont.Medium))
+        self.status_label.setStyleSheet('color: #1D1D1F; background: transparent;')
         self.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         sf_lay.addWidget(self.status_label, 1)
 
-        sf_hint = QLabel('F6 开关 · F7 隐身 · F8 刷新')
-        sf_hint.setFont(ui_font(9.2, QFont.Medium))
-        sf_hint.setStyleSheet('color: #78716C; background: transparent;')
-        sf_hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        sf_lay.addWidget(sf_hint, 0)
+        self.sf_hint = QLabel('')
+        self.sf_hint.setFont(ui_font(8.6, QFont.Medium))
+        self.sf_hint.setStyleSheet('color: #8A827C; background: transparent;')
+        self.sf_hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        sf_lay.addWidget(self.sf_hint, 0)
         sf_vbox.addLayout(sf_lay)
 
         sf_sep = QFrame()
         sf_sep.setFixedHeight(1)
-        sf_sep.setStyleSheet('background: #EFECE7; border: none;')
+        sf_sep.setStyleSheet('background: #EADAD3; border: none;')
         sf_vbox.addWidget(sf_sep)
 
         sf_model_lay = QHBoxLayout()
@@ -4599,150 +5544,286 @@ class SettingsWindow(QWidget):
 
         self.model_info_label = QLabel('')
         self.model_info_label.setFont(ui_font(9.2, QFont.Medium))
-        self.model_info_label.setStyleSheet('color: #78716C; background: transparent;')
+        self.model_info_label.setStyleSheet('color: #57534E; background: transparent;')
         self.model_info_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         sf_model_lay.addWidget(self.model_info_label, 1)
 
         self.ttft_label = QLabel(tr('首字延迟 --'))
         self.ttft_label.setFont(ui_font(9.2, QFont.Bold))
-        self.ttft_label.setStyleSheet('color: #78716C; background: transparent;')
+        self.ttft_label.setStyleSheet('color: #8A827C; background: transparent;')
         self.ttft_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         sf_model_lay.addWidget(self.ttft_label, 0)
         sf_vbox.addLayout(sf_model_lay)
+        home_right_lay.addWidget(status_frame)
 
-        cl.addWidget(status_frame)
+        hotkey_card = QFrame()
+        hotkey_card.setObjectName('hotkeyCard')
+        hotkey_card.setStyleSheet('''
+            QFrame#hotkeyCard {
+                background: #F9ECE6;
+                border: 1px solid #EADAD3;
+                border-radius: 12px;
+            }
+        ''')
+        self._hotkey_card_box = hotkey_card
+        hk_vbox = QVBoxLayout(hotkey_card)
+        hk_vbox.setContentsMargins(14, 11, 14, 11)
+        hk_vbox.setSpacing(8)
 
-        # ========== 设置面板（叠加层，严丝合缝贴合容器内框保留外投影） ==========
-        self.settings_panel = SettingsPanel(container, on_back=self._hide_settings, logo_icon=self.logo_icon_tight)
+        hk_hdr = QHBoxLayout()
+        hk_hdr.setSpacing(6)
+        hk_title = QLabel(tr('全局快捷键'))
+        hk_title.setFont(ui_font(10.2, QFont.Bold))
+        hk_title.setStyleSheet('color: #1D1D1F; background: transparent;')
+        hk_hdr.addWidget(hk_title)
+        hk_hdr.addStretch(1)
+
+        self._hk_custom_btn = AnimatedSecondaryButton(tr('自定义'), variant='ghost', radius=7)
+        self._hk_custom_btn.setFont(ui_font(8.8, QFont.Medium))
+        self._hk_custom_btn.setFixedHeight(30)
+        self._hk_custom_btn.clicked.connect(self._open_hotkeys_settings)
+        hk_hdr.addWidget(self._hk_custom_btn)
+        hk_vbox.addLayout(hk_hdr)
+
+        hk_sep = QFrame()
+        hk_sep.setFixedHeight(1)
+        hk_sep.setStyleSheet('background: #EADAD3; border: none;')
+        hk_vbox.addWidget(hk_sep)
+
+        self._home_hotkey_badges = {}
+        for act_key, act_label in (
+            ('toggle_translate', tr('开始 / 停止自动翻译')),
+            ('manual_translate', tr('单页翻译 / 收起译文')),
+            ('toggle_overlay', tr('显示 / 隐藏覆盖层')),
+            ('force_refresh', tr('强制刷新画面')),
+        ):
+            r = QHBoxLayout()
+            r.setContentsMargins(0, 0, 0, 0)
+            r.setSpacing(8)
+            badge = QLabel('--')
+            badge.setFont(mono_font(8.6, QFont.Bold))
+            badge.setAlignment(Qt.AlignCenter)
+            badge.setMinimumWidth(52)
+            badge.setStyleSheet('''
+                color: #C46A00;
+                background: #FAEBDD;
+                border: 1px solid #F0C999;
+                border-radius: 6px;
+                padding: 2px 8px;
+            ''')
+            desc = QLabel(act_label)
+            desc.setFont(ui_font(9.2, QFont.Medium))
+            desc.setStyleSheet('color: #57534E; background: transparent;')
+            r.addWidget(badge, 0)
+            r.addWidget(desc, 1)
+            hk_vbox.addLayout(r)
+            self._home_hotkey_badges[act_key] = badge
+
+        home_right_lay.addWidget(hotkey_card)
+        home_right_lay.addStretch(1)
+
+        home_row.addWidget(self._home_left, 56)
+        home_row.addWidget(self._home_right, 44)
+
+        # ---- 页面 1：设置面板（内嵌于 QStackedWidget） ----
+        self.settings_panel = SettingsPanel(
+            self._page_stack,
+            on_back=self._hide_settings,
+            logo_icon=self.logo_icon_tight,
+            embedded=True,
+        )
         self.settings_panel.ai_latency.connect(self.on_ai_latency)
         self.settings_panel.update_install_requested.connect(self._on_apply_update_and_quit)
         self.settings_panel.update_available_noticed.connect(self._on_background_update_noticed)
-        self.settings_panel.setGeometry(self._panel_rect_for_size(self.width(), self.height()))
-        self.settings_panel.hide()
+        self.settings_panel.hotkeys_changed.connect(self._apply_hotkeys_from_config)
+        self.settings_panel.hotkey_capture_toggled.connect(self._on_hotkey_capture_toggled)
+        self.settings_panel.installEventFilter(self)
+
+        self._page_stack.addWidget(self._home_page)
+        self._page_stack.addWidget(self.settings_panel)
+        self._page_stack.setCurrentWidget(self._home_page)
+
+        self._update_trans_mode_desc()
         self._refresh_model_latency_bar()
+        self._refresh_hotkey_hints()
 
     def _panel_rect_for_size(self, w, h):
         sm = _RoundedShadowFrame.SHADOW_MARGIN
-        return QRect(sm, sm, max(100, w - 2 * sm), max(100, h - 2 * sm))
+        if hasattr(self, '_page_stack') and self._page_stack is not None:
+            sr = self._page_stack.rect()
+            if sr.width() > 100 and sr.height() > 100:
+                return sr
+        top_reserved = getattr(self, '_top_chrome_height', 87)
+        return QRect(0, 0, max(100, w - 2 * sm), max(100, h - 2 * sm - top_reserved))
+
+    def eventFilter(self, obj, event):
+        if (
+            obj is getattr(self, 'settings_panel', None)
+            and event.type() in (QEvent.Show, QEvent.ShowToParent)
+            and not getattr(self, '_syncing_page_stack', False)
+        ):
+            self._syncing_page_stack = True
+            try:
+                if hasattr(self, '_page_stack') and self._page_stack is not None:
+                    if self._page_stack.currentWidget() is not self.settings_panel:
+                        self._page_stack.setCurrentWidget(self.settings_panel)
+                if hasattr(self, '_top_tabs') and self._top_tabs is not None:
+                    if self._top_tabs.current_key() != 'settings':
+                        self._top_tabs.set_current('settings', animate=False)
+                if self.settings_panel._nav_indicator is not None:
+                    self.settings_panel._nav_indicator.sync_immediate()
+            finally:
+                self._syncing_page_stack = False
+        return super().eventFilter(obj, event)
+
+    def _switch_main_page(self, page_key: str):
+        if page_key == 'settings':
+            self._show_settings()
+        else:
+            self._hide_settings()
+
+    def _open_game_dict_from_home(self):
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            self.settings_panel._open_game_dict()
+
+    def _open_hotkeys_settings(self):
+        self._show_settings()
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            self.settings_panel._switch_tab('hotkeys')
 
     def showEvent(self, event):
         super().showEvent(event)
         if not self._first_show_animated:
             self._first_show_animated = True
             animate_window_open(self, rise_px=12)
+            if hasattr(self, '_home_cascade') and self._home_cascade is not None:
+                self._home_cascade.animate_targets(
+                    [
+                        getattr(self, 'card_fullscreen', None),
+                        getattr(self, 'card_window', None),
+                        getattr(self, 'card_region', None),
+                        getattr(self, '_action_bar_wrap', None),
+                        getattr(self, '_mode_card_box', None),
+                        getattr(self, '_status_card_box', None),
+                        getattr(self, '_hotkey_card_box', None),
+                    ],
+                    start_opacity=0.25,
+                )
 
     def _show_settings(self):
         self._stop_anim()
-        cur_geo = self.geometry()
-        tw, th = self._settings_size
-        # 以窗口中心对称平滑展开
-        cx, cy = cur_geo.center().x(), cur_geo.center().y()
-        target_geo = QRect(cx - tw // 2, cy - th // 2, tw, th)
-
-        # 面板从右侧微滑入 + 柔和淡入
-        final_panel_rect = self._panel_rect_for_size(tw, th)
-        start_panel_rect = QRect(final_panel_rect.x() + 42, final_panel_rect.y(),
-                                 final_panel_rect.width(), final_panel_rect.height())
-        self.settings_panel.setGeometry(start_panel_rect)
-        self.settings_panel.show()
-        self.settings_panel.raise_()
+        if hasattr(self, '_home_cascade') and self._home_cascade is not None:
+            self._home_cascade.cancel()
+        if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
+            self._trans_mode_tooltip.hide_popup()
+        self._syncing_page_stack = True
+        try:
+            if hasattr(self, '_top_tabs') and self._top_tabs is not None:
+                if self._top_tabs.current_key() != 'settings':
+                    self._top_tabs.set_current('settings', animate=True)
+            if hasattr(self, '_page_stack') and self._page_stack is not None:
+                animate_stack_page_transition(self._page_stack, self.settings_panel, direction=1, slide_px=28)
+        finally:
+            self._syncing_page_stack = False
         if self.settings_panel._nav_indicator is not None:
             self.settings_panel._nav_indicator.sync_immediate()
-
-        eff = QGraphicsOpacityEffect(self.settings_panel)
-        eff.setOpacity(0.0)
-        self.settings_panel.setGraphicsEffect(eff)
-
-        profile = current_motion_profile()
-        dur = max(220, profile.tab_ms)
-        ease = make_ease_out()
-
-        group = QParallelAnimationGroup(self)
-
-        win_anim = QPropertyAnimation(self, b'geometry', group)
-        win_anim.setDuration(dur)
-        win_anim.setStartValue(cur_geo)
-        win_anim.setEndValue(target_geo)
-        win_anim.setEasingCurve(ease)
-
-        slide_anim = QPropertyAnimation(self.settings_panel, b'geometry', group)
-        slide_anim.setDuration(dur)
-        slide_anim.setStartValue(start_panel_rect)
-        slide_anim.setEndValue(final_panel_rect)
-        slide_anim.setEasingCurve(ease)
-
-        fade_anim = QPropertyAnimation(eff, b'opacity', group)
-        fade_anim.setDuration(max(170, dur - 40))
-        fade_anim.setStartValue(0.0)
-        fade_anim.setEndValue(1.0)
-        fade_anim.setEasingCurve(ease)
-
-        group.addAnimation(win_anim)
-        group.addAnimation(slide_anim)
-        group.addAnimation(fade_anim)
-
-        def _done():
-            self.settings_panel.setGraphicsEffect(None)
-            self.settings_panel.setGeometry(self._panel_rect_for_size(self.width(), self.height()))
-            if self.settings_panel._nav_indicator is not None:
-                self.settings_panel._nav_indicator.sync_immediate()
-            self.settings_panel.setFocus()
-
-        group.finished.connect(_done)
-        self._setting_anim = group
-        group.start()
+        self.settings_panel.setFocus()
 
     def _hide_settings(self):
         self._stop_anim()
-        cur_geo = self.geometry()
-        tw, th = self._main_size
-        cx, cy = cur_geo.center().x(), cur_geo.center().y()
-        target_geo = QRect(cx - tw // 2, cy - th // 2, tw, th)
+        if hasattr(self, '_home_cascade') and self._home_cascade is not None:
+            self._home_cascade.cancel()
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            self.settings_panel.cancel_hotkey_recording()
+        self._syncing_page_stack = True
+        try:
+            if hasattr(self, '_top_tabs') and self._top_tabs is not None:
+                if self._top_tabs.current_key() != 'home':
+                    self._top_tabs.set_current('home', animate=True)
+            if hasattr(self, '_page_stack') and self._page_stack is not None:
+                animate_stack_page_transition(self._page_stack, self._home_page, direction=-1, slide_px=28)
+        finally:
+            self._syncing_page_stack = False
 
-        cur_panel_rect = self.settings_panel.geometry()
-        end_panel_rect = QRect(cur_panel_rect.x() + 36, cur_panel_rect.y(),
-                               cur_panel_rect.width(), cur_panel_rect.height())
+        mode_key = config.get('translation_mode', 'online')
+        if mode_key not in ('online', 'local'):
+            mode_key = 'online'
+        self._translation_mode = mode_key
+        if hasattr(self, 'trans_mode_seg') and self.trans_mode_seg is not None:
+            if self.trans_mode_seg.current_key() != mode_key:
+                self.trans_mode_seg.set_current(mode_key, animate=False)
+        if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
+            self._trans_mode_tooltip.set_active_key(mode_key)
+        self._update_trans_mode_desc()
+        self._refresh_hotkey_hints()
+        self._refresh_model_latency_bar()
 
-        eff = QGraphicsOpacityEffect(self.settings_panel)
-        eff.setOpacity(1.0)
-        self.settings_panel.setGraphicsEffect(eff)
+    def _update_trans_mode_desc(self):
+        if not hasattr(self, '_trans_mode_desc_lbl') or self._trans_mode_desc_lbl is None:
+            return
+        if getattr(self, '_translation_mode', 'online') == 'local':
+            self._trans_mode_desc_lbl.setText(
+                tr('完全离线且零费用：仅匹配游戏词库包、通用术语与本地缓存，未命中条目保持原文。')
+            )
+        else:
+            self._trans_mode_desc_lbl.setText(
+                tr('优先命中本地词库与缓存；未命中条目自动调用已配置的在线翻译源。')
+            )
 
-        profile = current_motion_profile()
-        dur = max(180, profile.tab_ms - 50)
-        ease = make_ease_out()
+    def set_translation_mode(self, mode_key, animate=True):
+        if mode_key not in ('online', 'local'):
+            mode_key = 'online'
+        self._translation_mode = mode_key
+        if hasattr(self, 'trans_mode_seg') and self.trans_mode_seg is not None:
+            if self.trans_mode_seg.current_key() != mode_key:
+                self.trans_mode_seg.set_current(mode_key, animate=animate)
+        config['translation_mode'] = mode_key
+        save_config(config)
+        if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
+            self._trans_mode_tooltip.set_active_key(mode_key)
+        self._update_trans_mode_desc()
+        self._refresh_model_latency_bar()
+        reset_dedup_state()
+        if self.running:
+            self.force_refresh_translation()
 
-        group = QParallelAnimationGroup(self)
+    def _on_translation_mode_changed(self, mode_key):
+        self.set_translation_mode(mode_key, animate=True)
 
-        win_anim = QPropertyAnimation(self, b'geometry', group)
-        win_anim.setDuration(dur + 15)
-        win_anim.setStartValue(cur_geo)
-        win_anim.setEndValue(target_geo)
-        win_anim.setEasingCurve(ease)
+    @staticmethod
+    def _hotkey_raw(action: str) -> str:
+        hk = (config.get('hotkeys') or {}).get(action, DEFAULT_HOTKEYS.get(action, ''))
+        return hk.strip() if isinstance(hk, str) else ''
 
-        slide_anim = QPropertyAnimation(self.settings_panel, b'geometry', group)
-        slide_anim.setDuration(max(150, dur - 20))
-        slide_anim.setStartValue(cur_panel_rect)
-        slide_anim.setEndValue(end_panel_rect)
-        slide_anim.setEasingCurve(QEasingCurve.InCubic)
+    def _hotkey_display(self, action: str) -> str:
+        raw = self._hotkey_raw(action)
+        return raw if raw else tr('未设置')
 
-        fade_anim = QPropertyAnimation(eff, b'opacity', group)
-        fade_anim.setDuration(max(140, dur - 35))
-        fade_anim.setStartValue(1.0)
-        fade_anim.setEndValue(0.0)
-        fade_anim.setEasingCurve(ease)
-
-        group.addAnimation(win_anim)
-        group.addAnimation(slide_anim)
-        group.addAnimation(fade_anim)
-
-        def _done():
-            self.settings_panel.setGraphicsEffect(None)
-            self.settings_panel.hide()
-            self._refresh_model_latency_bar()
-
-        group.finished.connect(_done)
-        self._setting_anim = group
-        group.start()
+    def _refresh_hotkey_hints(self):
+        k_toggle = self._hotkey_display('toggle_translate')
+        k_overlay = self._hotkey_display('toggle_overlay')
+        k_refresh = self._hotkey_display('force_refresh')
+        k_manual = self._hotkey_display('manual_translate')
+        badges = getattr(self, '_home_hotkey_badges', None)
+        if isinstance(badges, dict):
+            mapping = {
+                'toggle_translate': k_toggle,
+                'manual_translate': k_manual,
+                'toggle_overlay': k_overlay,
+                'force_refresh': k_refresh,
+            }
+            for act_key, lbl_widget in badges.items():
+                lbl_widget.setText(mapping.get(act_key, tr('未设置')))
+        if hasattr(self, 'sf_hint') and self.sf_hint is not None:
+            self.sf_hint.setText(tr('{toggle} 自动 · {overlay} 隐身 · {manual} 单页', toggle=k_toggle, overlay=k_overlay, manual=k_manual))
+            self.sf_hint.setToolTip(tr(
+                '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n显示/隐藏覆盖层：{overlay}\n强制刷新：{refresh}',
+                toggle=k_toggle,
+                manual=k_manual,
+                overlay=k_overlay,
+                refresh=k_refresh,
+            ))
+        self._sync_tray_menu_state()
 
     def _stop_anim(self):
         """停止当前动画并清理"""
@@ -4765,8 +5846,10 @@ class SettingsWindow(QWidget):
         self.card_region.set_selected(mode_key == 'region', animate=animate)
 
         if mode_key == 'region':
-            self.btn_reselect_region.show()
+            self._fs_mode_hint.hide()
+            self._win_target_lbl.hide()
             self.btn_reselect_window.hide()
+            self.btn_reselect_region.show()
             self.sentence_cb.show()
             self.sentence_lbl.show()
             self.sentence_hint.show()
@@ -4774,19 +5857,32 @@ class SettingsWindow(QWidget):
                 for w in (self.btn_reselect_region, self.sentence_cb, self.sentence_lbl, self.sentence_hint):
                     animate_widget_fade_in(w, 170)
         elif mode_key == 'window':
+            self._fs_mode_hint.hide()
             self.btn_reselect_region.hide()
-            self.btn_reselect_window.show()
             self.sentence_cb.hide()
             self.sentence_lbl.hide()
             self.sentence_hint.hide()
+            if getattr(self, 'target_hwnd', None) and getattr(self, '_bound_window_text', ''):
+                self._win_target_lbl.setText(self._bound_window_text)
+            elif getattr(self, 'target_hwnd', None):
+                self._win_target_lbl.setText(tr('已绑定目标窗口'))
+            else:
+                self._win_target_lbl.setText(tr('未绑定目标窗口，请点击右侧按钮选择'))
+            self._win_target_lbl.show()
+            self.btn_reselect_window.show()
             if animate and self.isVisible() and prev_mode != 'window':
+                animate_widget_fade_in(self._win_target_lbl, 170)
                 animate_widget_fade_in(self.btn_reselect_window, 170)
         else:
+            self._win_target_lbl.hide()
             self.btn_reselect_region.hide()
             self.btn_reselect_window.hide()
             self.sentence_cb.hide()
             self.sentence_lbl.hide()
             self.sentence_hint.hide()
+            self._fs_mode_hint.show()
+            if animate and self.isVisible() and prev_mode != 'fullscreen':
+                animate_widget_fade_in(self._fs_mode_hint, 170)
         # 选取翻译：未选过时立即弹出；已选过时再次点卡片也允许重选
         if mode_key == 'region':
             if not self.region:
@@ -4809,131 +5905,34 @@ class SettingsWindow(QWidget):
         self.status_label.setText(tr('已选区域: {w}×{h}  点击「开始翻译」', w=w, h=h))
 
     def pick_window(self):
-        from PySide6.QtWidgets import QListWidget, QListWidgetItem
         windows = enum_visible_windows()
         if not windows:
             _show_message_box(self, QMessageBox.Information, tr('提示'), tr('未找到可用窗口'))
             return
 
-        dlg = _WindowPickerDialog(parent=None, logo_icon=self.logo_icon)
+        dlg = _WindowPickerDialog(
+            parent=None,
+            logo_icon=self.logo_icon_tight,
+            windows=windows,
+            refresh_callback=enum_visible_windows,
+        )
         if self.testAttribute(Qt.WA_DontShowOnScreen):
             dlg.setAttribute(Qt.WA_DontShowOnScreen, True)
-        dlg.setStyleSheet(FOXO_INPUT_QSS + '\n' + FOXO_TABLE_QSS)
-
-        frame = FoxoRoundedWindowFrame(shadow_margin=18, border_radius=20)
-        outer = QVBoxLayout(dlg)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        outer.addWidget(frame)
-
-        sm = frame.SHADOW_MARGIN
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(sm + 20, sm + 16, sm + 20, sm + 18)
-        lay.setSpacing(10)
-
-        header = build_foxo_title_bar(
-            tr('选择应用窗口'),
-            subtitle=tr('双击或选中要翻译的游戏窗口'),
-            logo_icon=self.logo_icon_tight,
-            on_close=dlg.reject,
-            close_tooltip=tr('关闭'),
-        )
-        lay.addWidget(header)
-
-        sep = QFrame()
-        sep.setFixedHeight(1)
-        sep.setStyleSheet('background: #EAE6E1;')
-        lay.addWidget(sep)
-
-        search = QLineEdit()
-        search.setPlaceholderText(tr('输入关键词筛选窗口...'))
-        lay.addWidget(search)
-
-        lst = QListWidget()
-        lst.setFont(ui_font(10.0, QFont.Medium))
-        attach_smooth_scroll(lst)
-        lst_frame = RoundedTableFrame(lst)
-
-        def _populate(keyword=''):
-            lst.clear()
-            kw = keyword.strip().lower()
-            for hwnd, title in windows:
-                if not kw or kw in title.lower():
-                    item = QListWidgetItem(title)
-                    item.setData(Qt.UserRole, hwnd)
-                    lst.addItem(item)
-            if lst.count() > 0:
-                lst.setCurrentRow(0)
-
-        _populate()
-        search.textChanged.connect(_populate)
-        lay.addWidget(lst_frame, 1)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-        btn_cancel = AnimatedSecondaryButton(tr('取消'), variant='outline', radius=9)
-        btn_cancel.setFont(ui_font(9.8, QFont.Medium))
-        btn_cancel.setFixedHeight(36)
-        btn_cancel.clicked.connect(dlg.reject)
-
-        btn_ok = AnimatedPrimaryButton(tr('确定绑定'), variant='primary', radius=9)
-        btn_ok.setFont(ui_font(10.0, QFont.Bold))
-        btn_ok.setFixedHeight(36)
-        btn_ok.clicked.connect(dlg.accept)
-        lst.itemDoubleClicked.connect(lambda _it: dlg.accept())
-
-        btn_row.addStretch()
-        btn_row.addWidget(btn_cancel)
-        btn_row.addWidget(btn_ok)
-        lay.addLayout(btn_row)
 
         _center_dialog_on_parent(dlg, self)
         if dlg.exec() == QDialog.Accepted:
-            cur = lst.currentItem()
-            if cur is not None:
-                self.target_hwnd = cur.data(Qt.UserRole)
-                self.status_label.setText(tr('已绑定: {title}', title=cur.text()))
+            sel = dlg.selected_window()
+            if sel is not None:
+                hwnd, title = sel
+                self.target_hwnd = hwnd
+                self._bound_window_text = tr('已绑定：{title}', title=title)
+                if hasattr(self, '_win_target_lbl') and self._win_target_lbl is not None:
+                    self._win_target_lbl.setText(self._bound_window_text)
+                self.status_label.setText(tr('已绑定: {title}', title=title))
 
     def _is_in_drag_area(self, pos):
-        """判断点击位置是否在可拖动区域（标题栏）
-
-        可拖动区域：从窗口顶部到标题栏底部（不含设置按钮区域）。
-        通过排除可交互控件（按钮、卡片、输入框）来避免误拖动。
-        """
-        # 获取点击位置的子控件
-        child = self.childAt(pos)
-        if child is None:
-            # 点击在透明区域或 container 边距区，允许拖动
-            return True
-        # 排除交互控件：按钮、卡片、输入框、复选框、滑块
-        from PySide6.QtWidgets import (
-            QPushButton, QComboBox, QCheckBox, QSlider, QLineEdit,
-            QRadioButton, QScrollArea, QScrollBar
-        )
-        # 向上查找：可能是嵌套在 QLabel 里的图标等，需要检查父控件
-        current = child
-        while current is not None and current is not self:
-            if isinstance(current, (QPushButton, QComboBox, QCheckBox, QSlider,
-                                    QLineEdit, QRadioButton, QScrollArea, QScrollBar,
-                                    AnimatedModeCard, AnimatedPresetCard,
-                                    AnimatedSegmentedControl, AnimatedToggleSwitch)):
-                return False
-            current = current.parentWidget() if hasattr(current, 'parentWidget') else None
-        # 标题栏区域：logo + 标题 + 副标题（QLabel/QFrame）
-        # 检查是否在标题栏 Y 范围内（顶部 ~80px 以内，含阴影边距）
-        sm = 24  # SHADOW_MARGIN
-        title_area_bottom = sm + 14 + 48 + 14  # 阴影 + 上边距 + logo高度 + 下间距
-        if pos.y() <= title_area_bottom:
-            return True
-        # 其他非交互区域（如装饰分隔线、空白区）也允许拖动
-        # 排除 ModeCard（可点击卡片）
-        if isinstance(child, (ModeCard, AnimatedModeCard)):
-            return False
-        # QLabel 默认允许拖动（标题、副标题、装饰文字）
-        from PySide6.QtWidgets import QLabel, QFrame
-        if isinstance(child, (QLabel, QFrame)):
-            return True
-        return False
+        """判断点击位置是否在可拖动区域（标题栏、顶部导航空白处及非交互背景区域）"""
+        return is_window_drag_target(self, pos)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and self._is_in_drag_area(event.position().toPoint()):
@@ -4945,12 +5944,12 @@ class SettingsWindow(QWidget):
                     pass
                 self._win_motion_anim = None
                 self.setWindowOpacity(1.0)
-            self._drag_pos = event.globalPosition() - self.frameGeometry().topLeft()
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
 
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.LeftButton and self._drag_pos is not None:
-            self.move((event.globalPosition() - self._drag_pos).toPoint())
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
             event.accept()
 
     def mouseReleaseEvent(self, event):
@@ -4958,41 +5957,53 @@ class SettingsWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.settings_panel.isVisible() and not (
-            hasattr(self, '_setting_anim') and self._setting_anim is not None
-            and self._setting_anim.state() == QParallelAnimationGroup.Running
-        ):
-            self.settings_panel.setGeometry(self._panel_rect_for_size(self.width(), self.height()))
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            if self.settings_panel.isVisible() and self.settings_panel._nav_indicator is not None:
+                self.settings_panel._nav_indicator.sync_immediate()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_F6:
-            self.toggle_translation()
-        elif event.key() == Qt.Key_Escape:
+        if event.key() == Qt.Key_Escape:
             if self.settings_panel.isVisible():
                 self._hide_settings()
             elif self.running:
                 self.stop_translation()
+            elif getattr(self, '_manual_page_active', False):
+                self.trigger_manual_page_translation()
         super().keyPressEvent(event)
 
     def init_tray(self):
         self.tray = QSystemTrayIcon(self.logo_icon, self)
         self.tray.setToolTip(tr('Foxo - 实时游戏原地翻译'))
-        menu = FoxoTrayMenu(logo_icon=self.logo_icon_tight)
+        menu = FoxoTrayMenu(
+            logo_icon=self.logo_icon_tight,
+            on_header_click=self.restore_from_tray,
+        )
         self._tray_act_show = menu.add_item(
-            'window', tr('显示主窗口'), self.restore_from_tray, tone='normal',
+            'window', tr('显示主窗口'), self.toggle_main_window_visibility, tone='normal',
         )
         self._tray_act_toggle = menu.add_item(
-            'play', tr('开始翻译'), self.toggle_translation, shortcut='F6', tone='accent',
+            'play', tr('开始翻译'), self.toggle_translation,
+            shortcut=self._hotkey_raw('toggle_translate'), tone='accent',
+        )
+        self._tray_act_manual = menu.add_item(
+            'hotkey', tr('按键翻译本页'), self.trigger_manual_page_translation,
+            shortcut=self._hotkey_raw('manual_translate'), tone='normal',
         )
         self._tray_act_overlay = menu.add_item(
-            'eye_off', tr('隐藏覆盖层'), self.toggle_overlay_visibility, shortcut='F7', tone='normal',
+            'eye_off', tr('隐藏覆盖层'), self.toggle_overlay_visibility,
+            shortcut=self._hotkey_raw('toggle_overlay'), tone='normal',
         )
         self._tray_act_refresh = menu.add_item(
-            'refresh', tr('强制刷新画面'), self.force_refresh_translation, shortcut='F8', tone='normal',
+            'refresh', tr('强制刷新画面'), self.force_refresh_translation,
+            shortcut=self._hotkey_raw('force_refresh'), tone='normal',
+        )
+        menu.add_divider()
+        self._tray_act_settings = menu.add_item(
+            'settings', tr('打开设置'), self.open_settings_from_tray, tone='normal',
         )
         menu.add_divider()
         self._tray_act_quit = menu.add_item(
-            'quit', tr('退出'), self.close, tone='danger',
+            'quit', tr('退出'), self.quit_app, tone='danger',
         )
         menu.aboutToShow.connect(self._sync_tray_menu_state)
         self._tray_menu = menu
@@ -5004,63 +6015,197 @@ class SettingsWindow(QWidget):
     def _sync_tray_menu_state(self):
         if not hasattr(self, '_tray_menu') or self._tray_menu is None:
             return
+        if hasattr(self, '_tray_act_show') and self._tray_act_show is not None:
+            win_visible = self.isVisible() and not self.isMinimized()
+            self._tray_act_show.configure(
+                icon_kind='window_hide' if win_visible else 'window',
+                text=tr('隐藏主窗口') if win_visible else tr('显示主窗口'),
+            )
         running = bool(getattr(self, 'running', False))
+        manual_active = bool(getattr(self, '_manual_page_active', False))
+        active_any = running or manual_active
         ov = getattr(self, 'overlay', None)
-        hidden = bool(running and ov is not None and ov.is_user_hidden())
+        hidden = bool(active_any and ov is not None and ov.is_user_hidden())
 
         if not running:
-            self._tray_menu.set_status('idle', tr('已停止'))
+            if manual_active:
+                self._tray_menu.set_status('hidden' if hidden else 'running', tr('已隐身') if hidden else tr('单页翻译'))
+            else:
+                self._tray_menu.set_status('idle', tr('已停止'))
             self._tray_act_toggle.configure(
                 icon_kind='play', text=tr('开始翻译'), tone='accent',
+                shortcut=self._hotkey_raw('toggle_translate'),
             )
         elif hidden:
             self._tray_menu.set_status('hidden', tr('已隐身'))
             self._tray_act_toggle.configure(
                 icon_kind='stop', text=tr('停止翻译'), tone='danger_active',
+                shortcut=self._hotkey_raw('toggle_translate'),
             )
         else:
             self._tray_menu.set_status('running', tr('翻译中'))
             self._tray_act_toggle.configure(
                 icon_kind='stop', text=tr('停止翻译'), tone='danger_active',
+                shortcut=self._hotkey_raw('toggle_translate'),
             )
+
+        if hasattr(self, '_tray_act_manual') and self._tray_act_manual is not None:
+            if running:
+                self._tray_act_manual.configure(
+                    icon_kind='hotkey', text=tr('按键翻译本页'), tone='normal',
+                    enabled=False, shortcut=self._hotkey_raw('manual_translate'),
+                )
+            elif manual_active:
+                self._tray_act_manual.configure(
+                    icon_kind='stop', text=tr('关闭本页译文'), tone='danger_active',
+                    enabled=True, shortcut=self._hotkey_raw('manual_translate'),
+                )
+            else:
+                self._tray_act_manual.configure(
+                    icon_kind='hotkey', text=tr('按键翻译本页'), tone='normal',
+                    enabled=True, shortcut=self._hotkey_raw('manual_translate'),
+                )
 
         if hidden:
             self._tray_act_overlay.configure(
-                icon_kind='eye', text=tr('显示覆盖层'), enabled=running,
+                icon_kind='eye', text=tr('显示覆盖层'), enabled=active_any,
+                shortcut=self._hotkey_raw('toggle_overlay'),
             )
         else:
             self._tray_act_overlay.configure(
-                icon_kind='eye_off', text=tr('隐藏覆盖层'), enabled=running,
+                icon_kind='eye_off', text=tr('隐藏覆盖层'), enabled=active_any,
+                shortcut=self._hotkey_raw('toggle_overlay'),
             )
-        self._tray_act_refresh.configure(enabled=running)
+        self._tray_act_refresh.configure(
+            enabled=active_any,
+            shortcut=self._hotkey_raw('force_refresh'),
+        )
+        if hasattr(self, '_header_status_dot') and self._header_status_dot is not None:
+            if running:
+                self._header_status_dot.set_state(True, '#34C759' if not hidden else '#FF9500')
+            elif manual_active:
+                self._header_status_dot.set_state(True, '#FF9500')
+            else:
+                self._header_status_dot.set_state(False)
+        if hasattr(self, '_header_status_lbl') and self._header_status_lbl is not None:
+            if running:
+                self._header_status_lbl.setText(tr('已隐身') if hidden else tr('翻译中'))
+            elif manual_active:
+                self._header_status_lbl.setText(tr('已隐身') if hidden else tr('单页翻译'))
+            else:
+                self._header_status_lbl.setText(tr('已停止'))
+        if hasattr(self, 'btn_manual_once') and self.btn_manual_once is not None:
+            if running:
+                self.btn_manual_once.setEnabled(False)
+                self.btn_manual_once.setText(tr('单页翻译'))
+            elif manual_active:
+                self.btn_manual_once.setEnabled(True)
+                self.btn_manual_once.setText(tr('收起译文'))
+            else:
+                self.btn_manual_once.setEnabled(True)
+                self.btn_manual_once.setText(tr('单页翻译'))
 
     def toggle_overlay_visibility(self):
-        """F7 全局一键显示/隐藏覆盖层"""
-        if not self.running:
+        """全局一键显示/隐藏覆盖层"""
+        if not (self.running or getattr(self, '_manual_page_active', False)):
             return
         new_hidden = not self.overlay.is_user_hidden()
         self.overlay.set_user_hidden(new_hidden)
-        if not new_hidden:
-            # 恢复显示后立刻刷新一次当前画面
+        if not new_hidden and self.running:
+            # 自动翻译运行中恢复显示后立刻刷新一次当前画面
             self.force_refresh_translation()
+        self._sync_tray_menu_state()
 
     def force_refresh_translation(self):
-        """F8 立即强制刷新当前画面翻译（运行中抢占打断旧任务）"""
-        if not self.running:
+        """立即强制刷新当前画面翻译（运行中抢占打断旧任务）"""
+        if self.running:
+            if self.overlay.is_user_hidden():
+                self.overlay.set_user_hidden(False)
+            self._precheck_gen += 1
+            self._precheck_inflight = False
+            self._last_frame_hash = None
+            self._pending_change_frames = 0
+            self._last_dispatch_ts = 0.0
+            self._last_window_rect = None
+            if self.worker and self.worker.isRunning():
+                self._abort_active_worker()
+            self.dispatch_worker(force_refresh=True)
             return
-        if self.overlay.is_user_hidden():
-            self.overlay.set_user_hidden(False)
-        self._last_frame_hash = None
-        self._pending_change_frames = 0
-        self._last_dispatch_ts = 0.0
-        if self.worker and self.worker.isRunning():
+        if getattr(self, '_manual_page_active', False):
+            if self.overlay.is_user_hidden():
+                self.overlay.set_user_hidden(False)
+            if self.worker and self.worker.isRunning():
+                self._abort_active_worker()
+            reset_dedup_state()
+            self.dispatch_worker(force_refresh=True, single_shot=True)
+
+    def _check_manual_target_ready(self) -> bool:
+        if self.mode == 'window':
+            if not self.target_hwnd or not is_window_valid(self.target_hwnd):
+                msg = tr('请先选择要翻译的游戏窗口')
+                self.status_label.setText(msg)
+                if not self.isVisible() and hasattr(self, 'tray') and self.tray is not None:
+                    self.tray.showMessage(tr('Foxo'), msg, QSystemTrayIcon.Information, 2500)
+                return False
+        elif self.mode == 'region':
+            if not self.region:
+                msg = tr('请先框选要翻译的区域')
+                self.status_label.setText(msg)
+                if not self.isVisible() and hasattr(self, 'tray') and self.tray is not None:
+                    self.tray.showMessage(tr('Foxo'), msg, QSystemTrayIcon.Information, 2500)
+                return False
+        return True
+
+    def trigger_manual_page_translation(self):
+        """按键翻译（单页）：自动翻译运行期间失效；关闭自动翻译时激活（按一次仅译本页，再按关闭）"""
+        if self.running:
+            return
+
+        if getattr(self, '_manual_page_active', False):
+            self._manual_page_active = False
             self._abort_active_worker()
-        self.dispatch_worker(force_refresh=True)
+            self.overlay.clear_labels()
+            self.overlay.hide_overlay()
+            reset_dedup_state()
+            self.status_dot.set_state(False)
+            self.status_label.setText(tr('已关闭本页译文'))
+            self._sync_tray_menu_state()
+            return
+
+        if not self._check_manual_target_ready():
+            return
+
+        config['src_lang'] = 'ja'
+        config['dest_lang'] = 'zh-CN'
+        config['translation_source'] = self.settings_panel.current_provider
+        config['translation_mode'] = getattr(self, '_translation_mode', config.get('translation_mode', 'online'))
+        save_config(config)
+
+        if (config.get('translation_mode', 'online') != 'local'
+                and hasattr(self, 'settings_panel') and self.settings_panel.current_provider == 'ai'):
+            ai_cfg = config.get('ai') or {}
+            warmup_ai_connection(ai_cfg.get('base_url', ''), ai_cfg.get('api_key', ''))
+
+        if self.isVisible() and not self.settings_panel.isVisible() and self.mode == 'fullscreen':
+            self.hide()
+
+        self._manual_page_active = True
+        self._abort_active_worker()
+        self.overlay.clear_labels()
+        self.overlay.set_user_hidden(False)
+        if self.mode == 'fullscreen':
+            self.overlay.set_fullscreen()
+        reset_dedup_state()
+        self.status_dot.set_state(True, '#FF9500')
+        self.status_label.setText(tr('按键翻译本页中...'))
+        self._sync_tray_menu_state()
+        self.dispatch_worker(force_refresh=True, single_shot=True)
 
     def toggle_translation(self):
         config['src_lang'] = 'ja'
         config['dest_lang'] = 'zh-CN'
         config['translation_source'] = self.settings_panel.current_provider
+        config['translation_mode'] = getattr(self, '_translation_mode', config.get('translation_mode', 'online'))
         save_config(config)
         self._refresh_model_latency_bar()
 
@@ -5079,17 +6224,24 @@ class SettingsWindow(QWidget):
             self.start_translation()
 
     def start_translation(self):
-        if hasattr(self, 'settings_panel') and self.settings_panel.current_provider == 'ai':
+        if (config.get('translation_mode', 'online') != 'local'
+                and hasattr(self, 'settings_panel') and self.settings_panel.current_provider == 'ai'):
             ai_cfg = config.get('ai') or {}
             warmup_ai_connection(ai_cfg.get('base_url', ''), ai_cfg.get('api_key', ''))
+        if getattr(self, '_manual_page_active', False) or (self.worker and self.worker.isRunning()):
+            self._abort_active_worker()
+            self.overlay.clear_labels()
+            reset_dedup_state()
         self.running = True
+        self._manual_page_active = False
         self.btn_toggle.setText(tr('停止翻译'))
         self.btn_toggle.set_variant('danger', animate=True)
-        self.status_dot.set_state(True, '#10B981')
+        self.status_dot.set_state(True, '#34C759')
         self.status_label.setText(tr('准备中...'))
         if self.mode == 'fullscreen':
             self.overlay.set_fullscreen()
         self.hide()
+
         self.tray.showMessage(
             tr('Foxo'), tr('翻译已开始，设置窗口已隐藏\n右键托盘图标可恢复'),
             QSystemTrayIcon.Information, 3000
@@ -5097,20 +6249,24 @@ class SettingsWindow(QWidget):
         self._last_frame_hash = None
         self._pending_change_frames = 0  # 连续变化帧计数
         self._recheck_pending = False
+        self._precheck_gen += 1
+        self._precheck_inflight = False
         self._last_dispatch_ts = 0.0
+        self._last_window_rect = None
         self._dispatch_started_at = None
         self._last_process_ms = 500  # 上次处理耗时估计，用于动态间隔
 
         self._base_interval = self._compute_base_interval()
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.check_and_dispatch)
+        self.timer.timeout.connect(self._on_poll_timer)
         self.timer.start(self._base_interval)
-        self.check_and_dispatch()
+        self.check_and_dispatch(async_capture=True)
+        self._sync_tray_menu_state()
 
     def _compute_base_interval(self):
         if not config.get('dyn_interval', True):
             return 1000
-        if self.mode in ('region', 'window'):
+        if self.mode == 'region':
             raw = int(config.get('subtitle_interval_ms', 100))
         else:
             raw = int(config.get('fullscreen_interval_ms', 150))
@@ -5143,19 +6299,26 @@ class SettingsWindow(QWidget):
 
     def stop_translation(self):
         self.running = False
+        self._manual_page_active = False
+        self._precheck_gen += 1
+        self._precheck_inflight = False
         self.btn_toggle.setText(tr('开始翻译'))
         self.btn_toggle.set_variant('primary', animate=True)
         self.status_dot.set_state(False)
         self.status_label.setText(tr('已停止'))
-        if hasattr(self, 'timer'):
+        if getattr(self, 'timer', None) is not None:
             self.timer.stop()
         self._abort_active_worker()
+        self._last_frame_hash = None
+        self._pending_change_frames = 0
+        self._last_window_rect = None
         # 重置去重状态，避免下次启动时误判为"内容无变化"
         reset_dedup_state()
         self.overlay.hide_overlay()
         self.show()
         self.activateWindow()
         self.raise_()
+        self._sync_tray_menu_state()
 
     def _cleanup_worker(self, w):
         self._retiring_workers.discard(w)
@@ -5166,17 +6329,21 @@ class SettingsWindow(QWidget):
         except Exception:
             pass
 
-    def dispatch_worker(self, force_refresh=False, initial_frame=None):
+    def dispatch_worker(self, force_refresh=False, initial_frame=None, initial_rect=None, single_shot=False):
         if self.worker and self.worker.isRunning():
             return
         self._recheck_pending = False
         provider = self.settings_panel.current_provider
+        local_only = (config.get('translation_mode', 'online') == 'local')
         worker = TranslationWorker(
             'ja', 'zh-CN', mode=self.mode,
             target_hwnd=self.target_hwnd,
             region=self.region, provider=provider,
             force_refresh=force_refresh,
             initial_frame=initial_frame,
+            initial_rect=initial_rect,
+            local_only=local_only,
+            single_shot=single_shot,
         )
         self.worker = worker
         worker.result_ready.connect(self.on_result_ready)
@@ -5203,13 +6370,19 @@ class SettingsWindow(QWidget):
         self.overlay.prune_stale(keep_boxes)
 
     def on_recheck_needed(self):
+        self._precheck_gen += 1
+        self._precheck_inflight = False
         self._last_frame_hash = None
         self._pending_change_frames = 0
         self._last_dispatch_ts = 0.0
+        self._last_window_rect = None
         self._recheck_pending = True
 
     def _on_worker_finished(self):
         if self.worker is not None and self.worker.isRunning():
+            return
+        if not self.running:
+            self._recheck_pending = False
             return
         if self._recheck_pending and self.running and not self.overlay.is_user_hidden():
             self._recheck_pending = False
@@ -5219,16 +6392,17 @@ class SettingsWindow(QWidget):
                     self.timer.setInterval(self._base_interval)
                 except Exception:
                     pass
-            QTimer.singleShot(15, self.check_and_dispatch)
+            QTimer.singleShot(15, self._on_poll_timer)
         elif (self.running and config.get('dyn_interval', True)
               and hasattr(self, 'timer') and self.timer is not None
               and get_stable_text_frames() >= 3):
             try:
                 stable_ms = max(300, min(1000, int(config.get('stable_interval_ms', 550))))
-                if self.mode in ('region', 'window'):
-                    self.timer.setInterval(min(stable_ms, 220))
+                if self.mode == 'region':
+                    cap_ms = 150 if config.get('translation_mode', 'online') == 'local' else 220
+                    self.timer.setInterval(min(stable_ms, cap_ms))
                 else:
-                    # 全屏保持高频帧哈希检测以便切页零延迟响应，仅小幅波动走稳定期冷却限频
+                    # 全屏与窗口保持高频帧哈希检测以便切页零延迟响应，仅小幅波动走稳定期冷却限频
                     self.timer.setInterval(self._base_interval)
             except Exception:
                 pass
@@ -5236,80 +6410,226 @@ class SettingsWindow(QWidget):
     def on_result_ready(self, box, translated, style_info=None):
         self.overlay.add_result(box, translated, style_info=style_info)
 
-    def check_and_dispatch(self):
-        if not self.running:
-            return
-        if self.overlay.is_user_hidden():
-            return
-        if self.worker and self.worker.isRunning():
-            return
+    def _ensure_precheck_pool(self):
+        pool = getattr(self, '_precheck_pool', None)
+        if pool is None or getattr(pool, '_shutdown', False):
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='foxo-precheck')
+            self._precheck_pool = pool
+        return pool
 
-        import time
-        initial_frame = None
-        is_subtitle_mode = self.mode in ('region', 'window')
+    def _on_poll_timer(self):
+        self.check_and_dispatch(async_capture=True)
 
-        if self.mode == 'window' and self.target_hwnd:
-            if not is_window_valid(self.target_hwnd):
-                self.overlay.clear_labels()
-                reset_dedup_state()
-                return
-            _x, _y, w, h = get_window_rect(self.target_hwnd)
-            if w <= 0 or h <= 0:
-                self.overlay.clear_labels()
-                reset_dedup_state()
-                return
-
-        if not is_subtitle_mode and config.get('frame_hash', True):
-            img = None
-            if (_DXGI_AVAILABLE and _capture_fullscreen_dxgi is not None
-                    and config.get('capture_engine', 'dxgi') == 'dxgi'):
+    @staticmethod
+    def _capture_precheck_frame(mode, initial_rect, use_dxgi_pre, allow_unchanged):
+        """在独立线程或同步测试路径抓取预检帧并计算帧哈希（区分 DXGI 静止无新帧与异常回退）"""
+        img = None
+        if mode == 'window' and initial_rect is not None:
+            wx, wy, ww, wh = initial_rect
+            if use_dxgi_pre:
+                if _capture_region_dxgi_ex is not None:
+                    try:
+                        st, img = _capture_region_dxgi_ex(wx, wy, ww, wh)
+                        if st == 'unchanged' and allow_unchanged:
+                            return 'unchanged', None, None
+                        if st != 'ok':
+                            img = None
+                    except Exception:
+                        img = None
+                elif _capture_region_dxgi is not None:
+                    try:
+                        img = _capture_region_dxgi(wx, wy, ww, wh)
+                    except Exception:
+                        img = None
+            if img is None:
                 try:
-                    img = _capture_fullscreen_dxgi()
+                    img = capture_region(wx, wy, ww, wh)
                 except Exception:
-                    img = None
+                    return 'error', None, None
+        else:
+            if use_dxgi_pre:
+                if _capture_fullscreen_dxgi_ex is not None:
+                    try:
+                        st, img = _capture_fullscreen_dxgi_ex()
+                        if st == 'unchanged' and allow_unchanged:
+                            return 'unchanged', None, None
+                        if st != 'ok':
+                            img = None
+                    except Exception:
+                        img = None
+                elif _capture_fullscreen_dxgi is not None:
+                    try:
+                        img = _capture_fullscreen_dxgi()
+                    except Exception:
+                        img = None
             if img is None:
                 try:
                     img = capture_fullscreen()
                 except Exception:
-                    return
-            cur_hash = frame_hash(img)
-            if self._last_frame_hash is not None:
-                dist = frame_hash_distance(cur_hash, self._last_frame_hash)
-                local_dist = frame_hash_local_distance(cur_hash, self._last_frame_hash)
-                frame_thresh = int(config.get('frame_hash_threshold', 4))
-                local_thresh = max(frame_thresh + 2, 6)
-                if dist < frame_thresh and local_dist < local_thresh:
-                    self._pending_change_frames = 0
-                    return
-                # 页面关闭/切页/局部面板切换直接跳过确认帧与稳定期冷却，零延迟响应
-                scene_change_thresh = max(frame_thresh * 3, 12)
-                local_scene_thresh = max(frame_thresh * 4, 18)
-                if dist >= scene_change_thresh or local_dist >= local_scene_thresh:
-                    self._pending_change_frames = 0
-                else:
-                    if config.get('dyn_interval', True) and get_stable_text_frames() >= 3:
-                        stable_ms = max(300, min(1000, int(config.get('stable_interval_ms', 550))))
-                        if (time.monotonic() - getattr(self, '_last_dispatch_ts', 0.0)) * 1000.0 < stable_ms:
-                            return
-                    confirm_frames = int(config.get('frame_confirm_frames', 1))
-                    self._pending_change_frames += 1
-                    if self._pending_change_frames < confirm_frames:
-                        # 保持 _last_frame_hash 指向“上次已派发翻译的帧”，禁止在此覆盖导致单帧切页被吞掉
-                        return
-            self._last_frame_hash = cur_hash
+                    return 'error', None, None
+
+        if img is None:
+            return 'error', None, None
+        return 'ok', img, frame_hash(img)
+
+    def _apply_precheck_result(self, status, img, cur_hash, initial_rect):
+        """根据后台抓取的预检帧差决定跳过静止帧或派发翻译 Worker"""
+        window_rect_changed = (
+            self.mode == 'window'
+            and initial_rect is not None
+            and getattr(self, '_last_window_rect', None) != initial_rect
+        )
+        last_hash = getattr(self, '_last_frame_hash', None)
+        if status == 'unchanged' and not window_rect_changed and last_hash is not None:
             self._pending_change_frames = 0
-            initial_frame = img
+            return
+        if status != 'ok' or img is None or cur_hash is None:
+            return
+
+        if not window_rect_changed and last_hash is not None:
+            dist = frame_hash_distance(cur_hash, last_hash)
+            local_dist = frame_hash_local_distance(cur_hash, last_hash)
+            frame_thresh = int(config.get('frame_hash_threshold', 4))
+            local_thresh = max(frame_thresh + 2, 6)
+            if dist < frame_thresh and local_dist < local_thresh:
+                self._pending_change_frames = 0
+                return
+            # 页面关闭/切页/局部面板切换直接跳过确认帧与稳定期冷却，零延迟响应
+            scene_change_thresh = max(frame_thresh * 3, 12)
+            local_scene_thresh = max(frame_thresh * 4, 18)
+            if dist >= scene_change_thresh or local_dist >= local_scene_thresh:
+                self._pending_change_frames = 0
+            else:
+                if config.get('dyn_interval', True) and get_stable_text_frames() >= 3:
+                    stable_ms = max(300, min(1000, int(config.get('stable_interval_ms', 550))))
+                    eff_stable_ms = (
+                        min(stable_ms, 200)
+                        if config.get('translation_mode', 'online') == 'local'
+                        else stable_ms
+                    )
+                    if (time.monotonic() - getattr(self, '_last_dispatch_ts', 0.0)) * 1000.0 < eff_stable_ms:
+                        return
+                confirm_frames = int(config.get('frame_confirm_frames', 1))
+                self._pending_change_frames += 1
+                if self._pending_change_frames < confirm_frames:
+                    # 保持 _last_frame_hash 指向"上次已派发翻译的帧"，禁止在此覆盖导致单帧切页被吞掉
+                    return
+
+        self._last_frame_hash = cur_hash
+        self._last_window_rect = initial_rect
+        self._pending_change_frames = 0
+        self._last_dispatch_ts = time.monotonic()
+        self._dispatch_started_at = time.time()
+        self.dispatch_worker(initial_frame=img, initial_rect=initial_rect)
+
+    def _on_precheck_ready(self, gen, status, img, cur_hash, initial_rect):
+        self._precheck_inflight = False
+        if (gen != getattr(self, '_precheck_gen', 0)
+                or getattr(self, '_closing', False)
+                or not self.running
+                or self.overlay.is_user_hidden()
+                or (self.worker and self.worker.isRunning())):
+            return
+        self._apply_precheck_result(status, img, cur_hash, initial_rect)
+
+    def check_and_dispatch(self, async_capture=False):
+        if not self.running:
+            return
+        if self.overlay.is_user_hidden():
+            return
+
+        initial_rect = None
+        window_rect = None
+        is_subtitle_mode = (self.mode == 'region')
+
+        if self.mode == 'window' and self.target_hwnd:
+            valid = is_window_valid(self.target_hwnd)
+            fg_ok = is_window_foreground(self.target_hwnd) if valid else False
+            w = h = 0
+            if valid and fg_ok:
+                wx, wy, w, h = get_window_rect(self.target_hwnd)
+                window_rect = (wx, wy, w, h)
+            if not valid or not fg_ok or w <= 0 or h <= 0:
+                self._precheck_gen += 1
+                self._precheck_inflight = False
+                if self.worker and self.worker.isRunning():
+                    self._abort_active_worker()
+                self.overlay.clear_labels()
+                reset_dedup_state()
+                self._last_frame_hash = None
+                self._pending_change_frames = 0
+                self._last_window_rect = None
+                if hasattr(self, 'status_label'):
+                    if valid and not fg_ok:
+                        self.status_label.setText(tr('目标窗口未在前台，已暂停翻译'))
+                    else:
+                        self.status_label.setText(tr('目标窗口已最小化或关闭，等待恢复...'))
+                return
+
+        if self.worker and self.worker.isRunning():
+            return
+
+        if not is_subtitle_mode and config.get('frame_hash', True):
+            use_dxgi_pre = (_DXGI_AVAILABLE and config.get('capture_engine', 'dxgi') == 'dxgi')
+            if self.mode == 'window' and self.target_hwnd:
+                wx, wy, ww, wh = window_rect or get_window_rect(self.target_hwnd)
+                if ww <= 0 or wh <= 0:
+                    return
+                initial_rect = (wx, wy, ww, wh)
+            window_rect_changed = (
+                self.mode == 'window'
+                and initial_rect is not None
+                and getattr(self, '_last_window_rect', None) != initial_rect
+            )
+            allow_unchanged = (
+                not window_rect_changed
+                and getattr(self, '_last_frame_hash', None) is not None
+            )
+
+            if async_capture:
+                if getattr(self, '_precheck_inflight', False):
+                    return
+                self._precheck_inflight = True
+                gen = getattr(self, '_precheck_gen', 0)
+                mode_snap = self.mode
+                pool = self._ensure_precheck_pool()
+
+                def _bg_capture():
+                    st, im, ch = 'error', None, None
+                    try:
+                        st, im, ch = self._capture_precheck_frame(
+                            mode_snap, initial_rect, use_dxgi_pre, allow_unchanged
+                        )
+                    except Exception:
+                        st, im, ch = 'error', None, None
+                    finally:
+                        if not getattr(self, '_closing', False):
+                            try:
+                                self._precheck_ready.emit(gen, st, im, ch, initial_rect)
+                            except RuntimeError:
+                                pass
+
+                pool.submit(_bg_capture)
+                return
+
+            st, img, cur_hash = self._capture_precheck_frame(
+                self.mode, initial_rect, use_dxgi_pre, allow_unchanged
+            )
+            if st == 'error':
+                return
+            self._apply_precheck_result(st, img, cur_hash, initial_rect)
+            return
 
         # 记录开始时间，用于动态间隔与稳定期冷却调整
         self._last_dispatch_ts = time.monotonic()
         self._dispatch_started_at = time.time()
-        self.dispatch_worker(initial_frame=initial_frame)
+        self.dispatch_worker(initial_frame=None, initial_rect=None)
 
     def _update_interval(self, process_ms):
         """根据基础检测间隔与单次处理耗时动态调整轮询频率"""
         if not config.get('dyn_interval', True):
             return
-        if self.mode in ('region', 'window'):
+        if self.mode == 'region':
             base = int(config.get('subtitle_interval_ms', 100))
         else:
             base = int(config.get('fullscreen_interval_ms', 150))
@@ -5324,6 +6644,16 @@ class SettingsWindow(QWidget):
 
     def on_batch_done(self):
         self.overlay.finish_batch()
+        if getattr(self, '_manual_page_active', False):
+            if not self.overlay.labels:
+                self._manual_page_active = False
+                self.overlay.hide_overlay()
+                if not self.running:
+                    self.status_dot.set_state(False)
+            else:
+                k_manual = self._hotkey_display('manual_translate')
+                self.status_label.setText(tr('本页已翻译 · 再按 {key} 关闭', key=k_manual))
+            self._sync_tray_menu_state()
         # 计算本次处理耗时，更新动态间隔
         import time
         if getattr(self, '_dispatch_started_at', None) is not None:
@@ -5332,11 +6662,13 @@ class SettingsWindow(QWidget):
             self._update_interval(process_ms)
 
     def on_progress(self, done, total):
-        if self.running and total > 0:
+        if (self.running or getattr(self, '_manual_page_active', False)) and total > 0:
             pct = int(done * 100 / total)
             self.status_label.setText(tr('翻译进度 {done}/{total} ({pct}%)', done=done, total=total, pct=pct))
 
     def _current_model_display(self):
+        if config.get('translation_mode', 'online') == 'local':
+            return 'local', tr('本地翻译 · 词库与缓存')
         provider = self.settings_panel.current_provider if hasattr(self, 'settings_panel') else config.get('translation_source', 'ai')
         if provider == 'ai':
             model = ((config.get('ai') or {}).get('model', '') or '').strip()
@@ -5347,6 +6679,11 @@ class SettingsWindow(QWidget):
 
     def _refresh_model_latency_bar(self):
         if not hasattr(self, 'model_info_label') or not hasattr(self, 'ttft_label'):
+            return
+        if config.get('translation_mode', 'online') == 'local':
+            self.model_info_label.setText(tr('本地翻译 · 词库与缓存'))
+            self.ttft_label.setText(tr('离线模式 · 0 API'))
+            self.ttft_label.setStyleSheet('color: #1F8E3D; background: transparent;')
             return
         model_id, display_txt = self._current_model_display()
         self.model_info_label.setText(display_txt)
@@ -5361,7 +6698,7 @@ class SettingsWindow(QWidget):
             self._last_latency_model = model_id
             self._last_ttft_ms = None
             self.ttft_label.setText(tr('首字延迟 --'))
-            self.ttft_label.setStyleSheet('color: #78716C; background: transparent;')
+            self.ttft_label.setStyleSheet('color: #8A827C; background: transparent;')
             return
 
         ms = int(self._last_ttft_ms)
@@ -5369,11 +6706,11 @@ class SettingsWindow(QWidget):
         is_ai = (self.settings_panel.current_provider if hasattr(self, 'settings_panel') else config.get('translation_source', 'ai')) == 'ai'
         lbl_text = tr('首字延迟 {val}', val=val_txt) if is_ai else tr('响应延迟 {val}', val=val_txt)
         if ms < 1000:
-            color = '#059669'
+            color = '#1F8E3D'
         elif ms <= 2500:
-            color = '#DC7B45'
+            color = '#C46A00'
         else:
-            color = '#D94B4B'
+            color = '#D70015'
         self.ttft_label.setText(lbl_text)
         self.ttft_label.setStyleSheet(f'color: {color}; background: transparent;')
 
@@ -5389,7 +6726,14 @@ class SettingsWindow(QWidget):
         import time
         msg = str(err or '')
         self.status_label.setText(tr('错误: {err}', err=msg))
-        if (self.running and not self.isVisible()
+        was_manual_active = bool(getattr(self, '_manual_page_active', False))
+        if was_manual_active and not self.overlay.labels:
+            self._manual_page_active = False
+            self.overlay.hide_overlay()
+            if not self.running:
+                self.status_dot.set_state(False)
+            self._sync_tray_menu_state()
+        if ((self.running or was_manual_active) and not self.isVisible()
                 and hasattr(self, 'tray') and self.tray is not None):
             last_msg, last_ts = getattr(self, '_last_error_toast', ('', 0.0))
             now = time.monotonic()
@@ -5400,19 +6744,39 @@ class SettingsWindow(QWidget):
                     QSystemTrayIcon.Warning, 5000,
                 )
 
+    def toggle_main_window_visibility(self):
+        if self.isVisible() and not self.isMinimized():
+            self.minimize_to_tray()
+        else:
+            self.restore_from_tray()
+
+    def open_settings_from_tray(self):
+        self.restore_from_tray()
+        self._show_settings()
+
     def minimize_to_tray(self):
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            self.settings_panel.cancel_hotkey_recording()
+        if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
+            self._trans_mode_tooltip.hide_popup()
+
         def _after():
-            self.tray.showMessage(tr('Foxo'), tr('已最小化到托盘'),
-                                  QSystemTrayIcon.Information, 2000)
+            self._sync_tray_menu_state()
+            if hasattr(self, 'tray') and self.tray is not None:
+                self.tray.showMessage(tr('Foxo'), tr('已最小化到托盘'),
+                                      QSystemTrayIcon.Information, 2000)
         animate_window_hide(self, drop_px=10, on_finished=_after)
 
     def restore_from_tray(self, reason=None):
         if reason == QSystemTrayIcon.Context:
             return
+        was_visible = self.isVisible() and not self.isMinimized()
         self.showNormal()
         self.activateWindow()
         self.raise_()
-        animate_window_open(self, rise_px=10)
+        if not was_visible:
+            animate_window_open(self, rise_px=10)
+        self._sync_tray_menu_state()
 
     def _maybe_auto_check_update(self):
         if getattr(self, '_closing', False):
@@ -5435,6 +6799,14 @@ class SettingsWindow(QWidget):
                 5000,
             )
 
+    def quit_app(self):
+        from PySide6.QtWidgets import QApplication
+        self._force_quit = True
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
     def _on_apply_update_and_quit(self, bat_path):
         from PySide6.QtWidgets import QApplication
         try:
@@ -5449,6 +6821,7 @@ class SettingsWindow(QWidget):
                 QMessageBox.Ok,
             )
             return
+        self._force_quit = True
         self.close()
         app = QApplication.instance()
         if app is not None:
@@ -5456,9 +6829,15 @@ class SettingsWindow(QWidget):
 
     def closeEvent(self, event):
         from PySide6.QtWidgets import QApplication
+        if not getattr(self, '_force_quit', False) and event.spontaneous():
+            event.ignore()
+            self.minimize_to_tray()
+            return
         self._closing = True
         if hasattr(self, '_auto_update_timer') and self._auto_update_timer is not None:
             self._auto_update_timer.stop()
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            self.settings_panel.cancel_hotkey_recording()
         if hasattr(self, '_hotkey_mgr') and self._hotkey_mgr is not None:
             self._hotkey_mgr.unregister_all(QApplication.instance())
         self.stop_translation()
@@ -5480,7 +6859,16 @@ class SettingsWindow(QWidget):
         save_config(config)
         if hasattr(self, '_tray_menu') and self._tray_menu is not None:
             self._tray_menu.close()
+        if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
+            self._trans_mode_tooltip.hide_popup()
+            self._trans_mode_tooltip.close()
         self.tray.hide()
         self.overlay.close()
+        if getattr(self, '_precheck_pool', None) is not None:
+            try:
+                self._precheck_pool.shutdown(wait=False)
+            except Exception:
+                pass
+            self._precheck_pool = None
         translate_pool.shutdown(wait=False)
         event.accept()

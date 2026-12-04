@@ -125,6 +125,77 @@ class TestGamePackMatching(unittest.TestCase):
         self.assertIsNone(miss)
         self.assertLess(elapsed_miss, 0.05)
 
+    def test_set_bonus_prefix_and_truncated_prefix_completion(self):
+        demo = GamePack('set_trunc_demo', {
+            'meta': {'id': 'set_trunc_demo'},
+            'terms': {
+                '旅路の錬磨': '行旅磨锋',
+                '［支援］': '［赋予］',
+            },
+            'entries': [
+                {
+                    'category': 'equipment',
+                    'title': '2件套攻击',
+                    'src': '攻撃力が{0}%上昇する。',
+                    'dst': '攻击力提高{0}%。',
+                },
+                {
+                    'category': 'equipment',
+                    'title': '4件套星鸣',
+                    'src': '装着者が星響スキルを発動した後、チーム全体の与える全属性ダメージが{0}%増加する（効果時間：{1}秒）。',
+                    'dst': '携带者施放星鸣技后，使全队造成的全属性伤害提高{0}%，持续{1}秒。',
+                },
+                {
+                    'category': 'anima',
+                    'title': '歧义A',
+                    'src': '装着者のHPが{0}%未満の時、攻撃力が{1}%上昇する（効果時間：{2}秒）。',
+                    'dst': '携带者生命值低于{0}%时，攻击力提高{1}%，持续{2}秒。',
+                },
+                {
+                    'category': 'anima',
+                    'title': '歧义B',
+                    'src': '装着者のHPが{0}%未満の時、回復効果が{1}%上昇する（効果時間：{2}秒）。',
+                    'dst': '携带者生命值低于{0}%时，治疗效果提高{1}%，持续{2}秒。',
+                },
+                {
+                    'category': 'anima',
+                    'title': '静态故事',
+                    'src': 'この渓谷の風景は、ガーデナーの故郷とはまるで違っていた。けれど、その緑を守り続ければよい。',
+                    'dst': '这座山谷的风景与守护者的故乡截然不同，但只要守住那抹绿意便已足够。',
+                },
+            ],
+        })
+
+        # 套装前缀剥离与多段套装合并
+        self.assertEqual(demo.match('• 2点セット：攻撃力が10%上昇す\nる。'), '2件套：攻击力提高10%。')
+        self.assertEqual(
+            demo.match('旅路の錬磨\n• 2点セット：攻撃力が10%上昇す\nる。\n• 4点セット：装着者が星響スキルを\n発動した後、チーム全体の与える全\n属性ダメージが25%増加する（効果\n時間：30秒）。'),
+            '行旅磨锋\n2件套：攻击力提高10%。\n4件套：携带者施放星鸣技后，使全队造成的全属性伤害提高25%，持续30秒。',
+        )
+        # 全角/半角方括号归一化
+        self.assertEqual(demo.match('［支援］'), '［赋予］')
+        self.assertEqual(demo.match('[支援]'), '［赋予］')
+
+        # 截断长文本前缀补全（含未露出尾部占位符替换为省略号、带套装前缀截断与静态故事首行截断）
+        self.assertEqual(
+            demo.match('• 4点セット：装着者が星響スキルを発動した後、チーム全体の与える全属性ダメージが25%増加す'),
+            '4件套：携带者施放星鸣技后，使全队造成的全属性伤害提高25%，持续…秒。',
+        )
+        self.assertEqual(
+            demo.match('この谷の風景はガーデナーの故郷とはまるで違'),
+            '这座山谷的风景与守护者的故乡截然不同，但只要守住那抹绿意便已足够。',
+        )
+
+        # 防误配：歧义前半句、无数值前半句、过短截断与 allow_fuzzy=False 均不得命中
+        self.assertIsNone(demo.match('装着者のHPが50%未満の時、味方全体が回復'))
+        self.assertIsNone(demo.match('装着者が星響スキルを発動した後、チーム全体の'))
+        self.assertIsNone(demo.match('この渓谷の風景'))
+        self.assertIsNone(demo.match('この谷の風景はガーデナーの故郷とはまるで違', allow_fuzzy=False))
+
+        # 全角百分号 / WinRT 紧凑数值空格归一化不误配固定点数，空格分隔的双独立数值保持分离
+        self.assertEqual(demo.match('• 2点セット：攻撃力が10％上昇す'), '2件套：攻击力提高10%。')
+        self.assertEqual(demo.match('・2点セット:攻撃力が1 0 %上昇する。'), '2件套：攻击力提高10%。')
+
 
 class TestAzurPromiliaBuiltinPack(unittest.TestCase):
     def test_builtin_azur_promilia_loaded_and_wired(self):
@@ -214,7 +285,7 @@ class TestAzurPromiliaBuiltinPack(unittest.TestCase):
             self.assertNotIn('<br', src)
             self.assertNotIn('<span', dst)
             self.assertNotIn('<br', dst)
-            self.assertNotIn('？', src)
+            self.assertNotRegex(src, r'？[%％秒回点层]|^？$')
             # 用示例数值替换占位符后应能精确命中
             sample_src = src
             for idx in range(12):
@@ -276,6 +347,435 @@ class TestAzurPromiliaBuiltinPack(unittest.TestCase):
         self.assertEqual(collision_pack.match('バフ'), '增益')
         self.assertEqual(collision_pack.match('パフ'), '泡芙')
         self.assertIsNone(collision_pack.match('ハフ'))
+
+    def test_azur_promilia_jp_wiki_equipment_anima_kibo_dish_completion(self):
+        pack_manager.reload()
+        pack = pack_manager.get_pack('azur_promilia')
+        self.assertIsNotNone(pack)
+        self.assertGreaterEqual(len(pack.terms), 500)
+        self.assertGreaterEqual(len(pack.entries), 380)
+        self.assertGreaterEqual(len(pack.terms) + len(pack.entries), 2100)
+
+        cats = {}
+        for e in pack.entries:
+            c = e.get('category', '')
+            cats[c] = cats.get(c, 0) + 1
+        self.assertGreaterEqual(cats.get('equipment', 0), 15)
+        self.assertGreaterEqual(cats.get('kibo', 0), 50)
+        self.assertGreaterEqual(cats.get('anima', 0), 130)
+
+        # 武器 / 装备 / 套装名直替
+        self.assertEqual(pack.match('不滅の炎光'), '不熄的炎光')
+        self.assertEqual(pack.match('潮鳴の声'), '潮鸣之声')
+        self.assertEqual(pack.match('秘刃の破勢'), '藏锋破势')
+        self.assertEqual(pack.match('残影の彼岸花'), '彼岸之影')
+
+        # 套装效果动态数值模板直替
+        self.assertEqual(
+            pack.match('装着者が会心ダメージを与えた時、自身の会心ダメージが5.0%上昇する（20秒間：最大8スタック）。'),
+            '携带者每次造成暴击伤害时，自身暴击伤害提高5.0%，持续20秒，至多可叠加8层。',
+        )
+
+        # 新增灵子名称与正式版效果直替
+        self.assertEqual(pack.match('千朔の夢'), '一梦千约')
+        self.assertEqual(
+            pack.match('装着者が闇属性ダメージを与えた後、チーム全体の攻撃力が12.0%上昇する（最大5スタック、効果時間：20秒、クールタイム：2.8秒）。'),
+            '携带者造成暗属性伤害后，使全队攻击力提高12.0%，持续20秒，至多可叠加5层，冷却2.8秒。',
+        )
+
+        # 奇波名、特性名与特性效果直替
+        self.assertEqual(pack.match('ナイトフォール'), '怯影之翼')
+        self.assertEqual(pack.match('豪奢な毛皮'), '华贵皮毛')
+        self.assertEqual(
+            pack.match('行動制御効果を受けない。キボ特殊スキルを発動した後、味方全員の会心ダメージが9.5%増加し、EX会心率が9.5%上昇する（効果時間：20秒）。'),
+            '不受控制效果影响。施放奇波特技后友方全体造成的暴击伤害提高9.5%，超限会心率提高9.5%，持续20秒。',
+        )
+
+        # 素材与分级料理直替
+        self.assertEqual(pack.match('獣霊の角'), '兽灵之角')
+        self.assertEqual(pack.match('逸品の弾けるどっきりコーン'), '完美惊奇爆谷')
+
+    def test_azur_promilia_full_equipment_flavor_affix_kibo_farm_completion(self):
+        pack_manager.reload()
+        pack = pack_manager.get_pack('azur_promilia')
+        self.assertIsNotNone(pack)
+        self.assertGreaterEqual(
+            tuple(int(p) for p in pack.meta.get('version', '0.0.0').split('.')),
+            (1, 4, 0),
+        )
+        self.assertGreaterEqual(len(pack.terms), 500)
+        self.assertGreaterEqual(len(pack.entries), 605)
+        self.assertGreaterEqual(len(pack.terms) + len(pack.entries), 2100)
+
+        cats = {}
+        for e in pack.entries:
+            c = e.get('category', '')
+            cats[c] = cats.get(c, 0) + 1
+        self.assertGreaterEqual(cats.get('equipment', 0), 180)
+        self.assertGreaterEqual(cats.get('skill', 0), 210)
+
+        # 1~4 星与补齐 5 星装备名称直替
+        self.assertEqual(pack.match('見習いハンターの短刀'), '见习猎人短刀')
+        self.assertEqual(pack.match('森の守り手の刃'), '巡林者之刃')
+        self.assertEqual(pack.match('斥候のダガー'), '卓行先锋之匕')
+        self.assertEqual(pack.match('先駆けの旗'), '先驱之旗')
+        self.assertEqual(pack.match('閃光の空隙'), '裂隙')
+        self.assertEqual(pack.match('星降る腕輪'), '碎星')
+
+        # 1~5 星装备背景风味文直替（含自然日文问号与多行段落）
+        self.assertEqual(
+            pack.match('木を削って作った短刀。殺傷能力はほとんどない。見習いハンターには、よい練習道具となっている。'),
+            '一把以木材削制的短刀，虽然基本没有什么杀伤能力，但形貌已全，对于见习猎人来说是很好的练习工具。',
+        )
+        self.assertEqual(
+            pack.match('翡翠の羽'),
+            '翠华响',
+        )
+        jade_feather_flavor = (
+            'ある職人が、偶然に一羽のカワセミを手に入れた。その羽の色を愛し、心を込めて育てはじめる。餌も住まいも、いつも自分のものより上等なものを与えたという。\n'
+            'だが、「いずれその翡翠の羽を飾りにして、高値で売るつもりなのか」と戯れに尋ねられた。彼はふと、みずからの心を疑いはじめる。「自分が本当に愛しているのはカワセミではなく、その美しい羽なのか？」その迷いを拭えずにいたある日、鳥籠の戸を閉め忘れ、カワセミは飛び去ってしまう。\n'
+            '胸にはぽっかりと穴が空いた。だが同時に、どこか楽になっている自分にも気づいていた。\n'
+            '数日が過ぎ、部屋を掃いていると、机の下から二枚の翡翠の羽が出てきた。色は昔と変わらず鮮やかなままだった。職人はその羽で一対の耳飾りを仕立て、音なき響きをそこに託したという。'
+        )
+        self.assertIn('以作无声之响', pack.match(jade_feather_flavor) or '')
+
+        # 装备单件词条动态数值模板回填（含跨位占位符与高阶双句词条）
+        self.assertEqual(
+            pack.match('装着者がチャージ攻撃を行った時、自身のEX強度が55上昇する（最大4スタック、効果時間：15秒）。最大までスタックすると、EX会心率が10%上昇する。'),
+            '重击时，自身超限强度增加55点，至多可叠加4层，叠满后，自身超限会心率提高10%，持续15秒。',
+        )
+        self.assertEqual(
+            pack.match('攻撃力が460上昇する。装着者がダメージを与えた時、自身の与ダメージが1.2%増加する（最大10スタック、効果時間：15秒）。'),
+            '攻击力增加460点。携带者造成伤害时，自身造成的伤害提高1.2%，持续15秒，至多可叠加10层。',
+        )
+        self.assertEqual(
+            pack.match('HP上限が3050上昇する。装着者のHPが20%未満の時、自身のHP上限の10%分のシールドを獲得する（クールタイム：20秒）。'),
+            '生命值增加3050点。携带者生命值低于20%时，获得自身生命值上限10%的护盾，冷却20秒。',
+        )
+
+        # 刻印 / EX 术语与效果直替
+        self.assertEqual(pack.match('火の刻印'), '火印记')
+        self.assertEqual(pack.match('氷EX'), '冰超限')
+        self.assertEqual(
+            pack.match('光の刻印の数に応じて5秒ごとに次の攻撃に少量の光属性EXダメージが1回追加'),
+            '根据光印记数量，每5秒使下次攻击附加1次少量光属性超限伤害。',
+        )
+        self.assertEqual(
+            pack.match('敵に火属性EXダメージを1回与え、一定時間、継続して火属性EX小ダメージを与える'),
+            '对敌人造成1次火属性超限伤害，一定时间内持续造成火属性超限小伤害。',
+        )
+
+        # 新补齐奇波、牧场素材、工艺品、农园设施、商店道具与道具说明文直替
+        self.assertEqual(pack.match('アマルテイア'), '阿玛尔蒂亚')
+        self.assertEqual(pack.match('シュネルフ'), '迅狼')
+        self.assertEqual(pack.match('アザレイ'), '阿兹莱霆')
+        self.assertEqual(pack.match('不動のコア'), '恒定核心')
+        self.assertEqual(pack.match('彫刻の宝石箱'), '雕花首饰盒')
+        self.assertEqual(pack.match('果樹園'), '林果园')
+        self.assertEqual(pack.match('無垢な痕跡'), '纯粹忆痕')
+        self.assertEqual(pack.match('一般的な原木。農園での加工に使える。'), '基础的原木，能够用于家园加工。')
+
+    def test_azur_promilia_kibo_factors_fruits_and_home_talents(self):
+        pack_manager.reload()
+        pack = pack_manager.get_pack('azur_promilia')
+        self.assertIsNotNone(pack)
+        self.assertGreaterEqual(
+            tuple(int(p) for p in pack.meta.get('version', '0.0.0').split('.')),
+            (1, 5, 0),
+        )
+        self.assertGreaterEqual(len(pack.terms), 500)
+        self.assertGreaterEqual(len(pack.entries), 740)
+        self.assertGreaterEqual(len(pack.terms) + len(pack.entries), 2150)
+
+        # 游戏内「因子詳細」界面术语、因子名与动态数值效果直替
+        self.assertEqual(pack.match('因子詳細'), '因子详情')
+        self.assertEqual(pack.match('天性'), '天性')
+        self.assertEqual(pack.match('質素・卓越'), '节俭·卓越')
+        self.assertEqual(pack.match('友好・普通'), '友好·普通')
+        self.assertEqual(pack.match('強壮・普通'), '健壮·普通')
+        self.assertEqual(pack.match('慎重・普通'), '谨慎·普通')
+        self.assertEqual(
+            pack.match('キボスキルを発動した後、自身のエネルギーをエネルギー上限の1.2%回復する。'),
+            '施放奇波技能后，自身恢复能量上限1.2%的能量。',
+        )
+        self.assertEqual(
+            pack.match('自身の回復効果が10%上昇する。'),
+            '自身造成的治疗效果提高10%。',
+        )
+        self.assertEqual(
+            pack.match('自身の攻撃力が75上昇し、HPが200増加する。'),
+            '自身攻击力提高75点，生命值提高200点。',
+        )
+        self.assertEqual(
+            pack.match('自身の被ダメージが4.2%減少する。'),
+            '自身受到的伤害降低4.2%。',
+        )
+
+        # 1~2 星负面、5 星先天与 6 星彩虹因子（含奇波对决限制与多占位符）
+        self.assertEqual(pack.match('精神衰弱'), '心理阴影')
+        self.assertEqual(pack.match('無鉄砲'), '鲁莽')
+        self.assertEqual(pack.match('戦闘開始後、防御力が45低下する（効果時間：15秒）。'), '战斗开始后，防御力降低45点，持续15秒。')
+        self.assertEqual(pack.match('防御力が45低下する。'), '防御力降低45点。')
+        self.assertEqual(pack.match('超伝導体'), '超导体')
+        self.assertEqual(pack.match('剛力無双'), '无坚不摧')
+        self.assertEqual(
+            pack.match('自身のHPが50%未満の時、回復効果が40%上昇する。'),
+            '自身生命值低于50%时，造成的治疗效果提高40%。',
+        )
+        self.assertEqual(pack.match('迅速果断'), '干脆利落')
+        self.assertEqual(
+            pack.match('自身のスキルのクールタイム効率が10%、エネルギー回復効率が11%上昇する。エネルギー回復効率上昇の効果はキボファイトでは適用されない。'),
+            '自身技能冷却效率提高10%，能量恢复效率提高11%。能量恢复效率提高的效果在奇波对决中不生效。',
+        )
+        self.assertEqual(
+            pack.match('自身がキボ特殊スキルまたはキボスキルを発動した時、30%の確率で自身のEX強度が55%上昇し、会心ダメージが55%増加する（効果時間：10秒）。'),
+            '自身施放奇波特技或奇波技能时，有30%概率使自身超限强度提高55%，暴击伤害提高55%，持续10秒。',
+        )
+        self.assertEqual(pack.match('自身の会心ダメージが30%増加する。'), '自身造成的暴击伤害提高30%。')
+        self.assertEqual(pack.match('自身の防御貫通が21%上昇する。'), '自身防御穿透提高21%。')
+
+        # 因子之果（含正式版差异命名）与家园设施/天赋
+        self.assertEqual(pack.match('勤勉の実'), '实干之果')
+        self.assertEqual(pack.match('洞察の実'), '洞察之果')
+        self.assertEqual(pack.match('慎重の実'), '谨慎之果')
+        self.assertEqual(pack.match('精錬所'), '熔炼铺')
+        self.assertEqual(pack.match('採鉱場'), '采矿场')
+        self.assertEqual(pack.match('畑仕事パイオニア'), '农耕先锋')
+        self.assertEqual(pack.match('小食の頼れる味方'), '节食能手')
+        self.assertEqual(pack.match('闇元素の達人'), '暗元素达人')
+        self.assertEqual(pack.match('孵化促進'), '孵化促进')
+        self.assertEqual(
+            pack.match('果樹園に派遣時、伐採成功時に10%の確率で産出量2倍。'),
+            '派遣至林果园时，伐木成功时有10%概率产出量变为2倍。',
+        )
+        self.assertEqual(
+            pack.match('元素祭壇の光元素産出量が20%の確率で2倍になる。'),
+            '元素祭坛的光元素产出量有20%概率变为2倍。',
+        )
+        self.assertEqual(
+            pack.match('溶鉱炉、精錬所に派遣時、加工完了後に10%の確率で基本素材を1つ返還。'),
+            '派遣至熔炉、熔炼铺时，加工完成后有10%概率返还1个基础材料。',
+        )
+        self.assertEqual(pack.match('すべてのキボのタマゴの孵化時間-600秒。'), '所有奇波之蛋的孵化时间-600秒。')
+
+    def test_azur_promilia_equipment_set_anima_role_and_truncated_descriptions(self):
+        pack_manager.reload()
+        pack = pack_manager.get_pack('azur_promilia')
+        self.assertIsNotNone(pack)
+        self.assertGreaterEqual(
+            tuple(int(p) for p in pack.meta.get('version', '0.0.0').split('.')),
+            (1, 5, 1),
+        )
+        self.assertGreaterEqual(len(pack.terms), 500)
+        self.assertGreaterEqual(len(pack.entries), 745)
+        self.assertGreaterEqual(len(pack.terms) + len(pack.entries), 2200)
+
+        # 实机套装效果前缀剥离、多行合并与 2 件套完整句式直替
+        self.assertEqual(pack.match('旅路の錬磨'), '行旅磨锋')
+        self.assertEqual(pack.match('• 2点セット：攻撃力が10%上昇す\nる。'), '2件套：攻击力提高10%。')
+        self.assertEqual(
+            pack.match('• 4点セット：装着者が星響スキルを\n発動した後、チーム全体の与える全\n属性ダメージが25%増加する（効果\n時間：30秒）。'),
+            '4件套：携带者施放星鸣技后，使全队造成的全属性伤害提高25%，持续30秒。',
+        )
+        self.assertEqual(
+            pack.match('旅路の錬磨\n• 2点セット：攻撃力が10%上昇す\nる。\n• 4点セット：装着者が星響スキルを\n発動した後、チーム全体の与える全\n属性ダメージが25%増加する（効果\n時間：30秒）。'),
+            '行旅磨锋\n2件套：攻击力提高10%。\n4件套：携带者施放星鸣技后，使全队造成的全属性伤害提高25%，持续30秒。',
+        )
+        self.assertEqual(pack.match('2点セット：会心率が8%上昇する。'), '2件套：暴击率提高8%。')
+        self.assertEqual(pack.match('2点セット：回復効果が24%上昇する。'), '2件套：造成的治疗效果提高24%。')
+
+        # 灵子职业限定横幅（全角/半角方括号与换行）
+        self.assertEqual(pack.match('以下の効果は［支援］に適用されま\nす。'), '以下效果适用于［赋予］。')
+        self.assertEqual(pack.match('以下の効果は[支援]に適用されます。'), '以下效果适用于［赋予］。')
+        self.assertEqual(pack.match('以下の効果は［猛攻］に適用されます。'), '以下效果适用于［猛攻］。')
+        self.assertEqual(pack.match('以下の効果は［爆発］に適用されます。'), '以下效果适用于［爆发］。')
+        self.assertEqual(pack.match('以下の効果は［破壊］に適用されます。'), '以下效果适用于［破坏］。')
+        self.assertEqual(pack.match('以下の効果は［増幅］に適用されます。'), '以下效果适用于［增幅］。')
+
+        # 滚动视口截断长文本前缀补全并展示后文
+        self.assertEqual(
+            pack.match('木の刻印または風の刻印を獲得した後6秒以内に装着者がチャージ攻撃を行った場合、チーム全体の攻撃力が18%上昇する（効果'),
+            '携带者获得木或风印记后6秒内，施放重击时，使全队攻击力提高18%，持续…秒。',
+        )
+        self.assertEqual(
+            pack.match('木の刻印または風の刻印を獲得した後6秒以内に装着者がチャージ攻撃を行った場合、チーム全体の攻撃力が18%ト昇する'),
+            '携带者获得木或风印记后6秒内，施放重击时，使全队攻击力提高18%，持续…秒。',
+        )
+        self.assertEqual(
+            pack.match('この谷の風景はガーデナーの故郷とはまるで違'),
+            '这座山谷的风景与守护者的故乡截然不同。然而，只要坚守那抹绿意——一定能与这片土地共迎新生。她如此相信着。',
+        )
+        self.assertEqual(
+            pack.match('• 4点セット：装着者が星響スキルを発動した後、チーム全体の与える全属性ダメージが25%増加す'),
+            '4件套：携带者施放星鸣技后，使全队造成的全属性伤害提高25%，持续…秒。',
+        )
+
+        # 防误配负面用例与全角百分号/腰斩乱码兜底
+        self.assertEqual(pack.match('2点セット：攻撃力が10％上昇す'), '2件套：攻击力提高10%。')
+        self.assertEqual(
+            pack.match('装着者が氷属性ダメーヅを与えた後、チーム全体のEX強度が6％上昇する(効果時間：12秒)'),
+            '携带者造成冰属性伤害后，使全队超限强度提高6%，持续12秒。',
+        )
+        self.assertEqual(
+            pack.match('木の刻印または風の刻印を獲得した後6秒以内に装着者がチャ-ジ攻撃を行った場合、手一/い全イ木のサ1がIRト昱オる(物里'),
+            '携带者获得木或风印记后6秒内，施放重击时，使全队攻击力提高…%，持续…秒。',
+        )
+        self.assertEqual(
+            pack.match('木の刻印または風の刻印を獲得した後6秒ソ内に装着者がチヤ一シ攻撃を行つた場合、千一ム全休のや戦ナが18ツ卜豆する(か里'),
+            '携带者获得木或风印记后6秒内，施放重击时，使全队攻击力提高…%，持续…秒。',
+        )
+        self.assertIsNone(pack.match('自身のHPが50%未満の時、'))
+        self.assertIsNone(pack.match('装着者が通常攻撃またはチャージ攻撃を行った'))
+        self.assertIsNone(pack.match('木の刻印または'))
+        self.assertIsNone(pack.match('この谷の風景はガーデナーの故郷とはまるで違', allow_fuzzy=False))
+
+    def test_azur_promilia_food_effects_and_pruned_ai_terms(self):
+        pack_manager.reload()
+        pack = pack_manager.get_pack('azur_promilia')
+        self.assertIsNotNone(pack)
+        ver = tuple(int(x) for x in str(pack.meta.get('version', '0')).split('.') if x.isdigit())
+        self.assertGreaterEqual(ver, (1, 6, 2))
+        self.assertGreaterEqual(len(pack.terms), 450)
+        self.assertLessEqual(len(pack.terms), 550)
+        self.assertGreaterEqual(len(pack.entries), 1770)
+
+        # AI 提示词仅保留核心角色/奇波/游戏设定，不注入食物/技能/装备/灵子/因子/家园天赋/因子之果/食材素材工艺品名
+        for keep_term in ('アビィ', 'フィフィ', 'EXダメージ', 'フレンド'):
+            self.assertIn(keep_term, pack.terms)
+            self.assertTrue(pack.match(keep_term))
+
+        for entry_only_name, expected_cn in [
+            ('上質なコーンクラッカー', '优质玉米煎饼'),
+            ('コーンクラッカー', '玉米煎饼'),
+            ('疾風の矢', '疾风之箭'),
+            ('見習いハンターの短刀', '见习猎人短刀'),
+            ('新生', '新生'),
+            ('質素・卓越', '节俭·卓越'),
+            ('畑仕事パイオニア', '农耕先锋'),
+            ('金麦', '金麦'),
+            ('機敏の実', '机敏之果'),
+            ('勤勉の実', '实干之果'),
+            ('獣霊の角', '兽灵之角'),
+            ('彫刻の宝石箱', '雕花首饰盒'),
+            ('織物工房', '纺织铺'),
+            ('塩', '盐'),
+        ]:
+            self.assertNotIn(entry_only_name, pack.terms)
+            self.assertEqual(pack.match(entry_only_name), expected_cn)
+
+        # 烹饪界面 UI 与食物效果动态数值模板直替
+        self.assertEqual(pack.match('リストに追加'), '加入列表')
+        self.assertEqual(pack.match('作成'), '制作')
+        self.assertEqual(pack.match('所持数：0'), '持有数量：0')
+        self.assertEqual(pack.match('販売価格：110'), '出售价格：110')
+        self.assertEqual(pack.match('ランクアップ確率：無'), '升阶概率：无')
+        self.assertEqual(pack.match('低品質食材を優先'), '优先使用低品质食材')
+
+        self.assertEqual(pack.match('キボの満腹度+30'), '奇波饱食度+30')
+        self.assertEqual(
+            pack.match('チーム全体の防御力30上昇（効果時間：325秒）'),
+            '全队防御力提高30点，持续325秒',
+        )
+        self.assertEqual(
+            pack.match('チーム全体の攻撃力90上昇（効果時間：350秒）'),
+            '全队攻击力提高90点，持续350秒',
+        )
+        self.assertEqual(
+            pack.match('チーム全体の回復効果8%上昇（効果時間：375秒）'),
+            '全队治疗效果提高8%，持续375秒',
+        )
+        self.assertEqual(
+            pack.match('チーム全体の会心率6%上昇（効果時間：400秒）'),
+            '全队暴击率提高6%，持续400秒',
+        )
+        self.assertEqual(
+            pack.match('チーム全体のEX強度100上昇（効果時間：325秒）'),
+            '全队超限强度提高100点，持续325秒',
+        )
+        self.assertEqual(
+            pack.match('チーム全体のブレイク値340上昇（効果時間：350秒）'),
+            '全队破韧值提高340点，持续350秒',
+        )
+        self.assertEqual(
+            pack.match('チーム全体の火属性ダメージ10%上昇（効果時間：300秒）'),
+            '全队火属性伤害提高10%，持续300秒',
+        )
+        self.assertEqual(
+            pack.match('野生のキボのHPが1%未満にならない（効果時間：35秒）'),
+            '野生奇波生命值不会低于1%，持续35秒',
+        )
+        self.assertEqual(
+            pack.match('スターリンク成功率が少し上昇（効果時間：60秒）'),
+            '星结成功率小幅提升，持续60秒',
+        )
+        self.assertEqual(
+            pack.match('ほどほどの厚みがあるコーンクラッカーで、ふんわりとした食感。'),
+            '有一定厚度的玉米煎饼，质地松软。',
+        )
+        self.assertEqual(pack.match('友愛団子'), '友爱团子')
+        self.assertEqual(pack.match('逸品の幸運の蒸しパン'), '完美幸运甜糕')
+
+    def test_azur_promilia_equipment_detail_screen_and_enhance_suffix(self):
+        """装备详情页（武器强化等级/稀有度/属性/词条/无套装提示）应全量本地直替且竖排短词条不误合"""
+        from foxo.worker import _merge_lines_into_paragraphs
+
+        pack_manager.reload()
+        pack = pack_manager.get_pack('azur_promilia')
+        self.assertIsNotNone(pack)
+
+        # 武器强化等级 +N / 全角 ＋N
+        self.assertEqual(pack.match('雲嘯風吟+10'), '云啸风吟+10')
+        self.assertEqual(pack.match('雲嘯風吟+ 10'), '云啸风吟+10')
+        self.assertEqual(pack.match('雲嘯風吟＋15'), '云啸风吟+15')
+
+        # 稀有度标签
+        self.assertEqual(pack.match('レア'), '稀有')
+        self.assertEqual(pack.match('エピック'), '史诗')
+        self.assertEqual(pack.match('レジェンド'), '传奇')
+
+        # 主/副属性、OCR 容错与数值/等级后缀拼接
+        self.assertEqual(pack.match('風属性ダメージ増幅'), '风属性伤害增幅')
+        self.assertEqual(pack.match('風属性ダメーヅ増幅'), '风属性伤害增幅')
+        self.assertEqual(pack.match('風属性ダメージ増幅 +24.3%'), '风属性伤害增幅+24.3%')
+        self.assertEqual(pack.match('攻撃'), '攻击')
+        self.assertEqual(pack.match('攻撃+20.2%'), '攻击+20.2%')
+        self.assertEqual(pack.match('EX強度'), '超限强度')
+        self.assertEqual(pack.match('EX強度 Lv.2'), '超限强度 Lv.2')
+
+        # 装备词条与概述描述
+        for src, dst in (
+            ('累勢', '累势'),
+            ('強襲', '强袭'),
+            ('貫撃', '贯击'),
+            ('猛撃', '猛击'),
+            ('剛貫', '刚贯'),
+            ('堅守', '坚守'),
+            ('生息', '生息'),
+            ('星移・EX', '星移·超限'),
+            ('星移・勁貫', '星移·劲贯'),
+            ('攻撃力が上昇し、ダメージを与えた時にダメージ増幅が上昇する。', '攻击力提高，造成伤害时伤害增幅提高。'),
+            ('スキルと星極スキルのダメージ増幅率。', '星鸣技和星决技的伤害增幅率。'),
+            ('通常攻撃とチャージ攻撃のダメージ増幅率。', '普攻和重击的伤害增幅率。'),
+        ):
+            self.assertEqual(pack.match(src), dst)
+
+        # 无套装提示（含 OCR 浊点误识か）
+        self.assertEqual(pack.match('この装備にはセット効果がありません'), '该装备没有套装效果')
+        self.assertEqual(pack.match('この装備にはセット効果かありません'), '该装备没有套装效果')
+
+        # 竖排短词条保持独立，不破坏下方折行段落合并
+        lines = [
+            ([[132, 264], [183, 264], [183, 289], [132, 289]], '累勢'),
+            ([[136, 308], [183, 308], [183, 331], [136, 331]], '強襲'),
+            ([[132, 351], [183, 351], [183, 376], [132, 376]], '貫撃'),
+            ([[48, 403], [372, 403], [372, 425], [48, 425]], 'この装備にはセット効果があり'),
+            ([[46, 432], [118, 432], [118, 457], [46, 457]], 'ません'),
+        ]
+        merged = _merge_lines_into_paragraphs(lines)
+        self.assertEqual(
+            [m[1] for m in merged],
+            ['累勢', '強襲', '貫撃', 'この装備にはセット効果がありません'],
+        )
 
 
 class TestGamePackCrudAndReferences(unittest.TestCase):
@@ -486,6 +986,94 @@ class TestGameDictDialogOffscreen(unittest.TestCase):
                     config.pop('active_game_pack', None)
                 else:
                     config['active_game_pack'] = orig_active
+
+
+class TestTemplateReorderAndPruning(unittest.TestCase):
+    def test_build_dst_template_reordered_numbers(self):
+        pack = GamePack(
+            'reorder_demo',
+            {
+                'meta': {'id': 'reorder_demo', 'name': 'Reorder Demo'},
+                'terms': {},
+                'entries': [
+                    {
+                        'category': 'skill',
+                        'src': '5秒間、攻撃力120%アップ。',
+                        'dst': '攻击力提升120%，持续5秒。',
+                    }
+                ],
+            },
+        )
+        self.assertEqual(pack.match('8秒間、攻撃力150%アップ。'), '攻击力提升150%，持续8秒。')
+
+    def test_fuzzy_negative_cache_skips_repeat_scan_and_resets_on_rebuild(self):
+        from unittest.mock import patch
+
+        pack = GamePack(
+            'neg_cache_demo',
+            {
+                'meta': {'id': 'neg_cache_demo', 'name': 'Neg Cache Demo'},
+                'terms': {},
+                'entries': [
+                    {
+                        'category': 'skill',
+                        'src': '装備者の攻撃力が20%上昇し、スキル発動時に追加効果を発動する。',
+                        'dst': '装备者攻击力提升20%，并在释放技能时触发额外效果。',
+                    }
+                ],
+            },
+        )
+        unmatched = 'このクエストは指定された条件を達成するまで進行できない長い未収録文章です。'
+        with patch.object(pack, '_match_fuzzy_and_prefix', wraps=pack._match_fuzzy_and_prefix) as mock_scan:
+            self.assertIsNone(pack.match_entry(unmatched))
+            self.assertIsNone(pack.match_entry(unmatched))
+            self.assertEqual(mock_scan.call_count, 1)
+
+            # 重建索引必须清空负缓存
+            pack._build_index()
+            self.assertIsNone(pack.match_entry(unmatched))
+            self.assertEqual(mock_scan.call_count, 2)
+
+    def test_rapidfuzz_and_difflib_fallback_parity(self):
+        import foxo.game_pack as gp_mod
+
+        pack = GamePack(
+            'rf_parity_demo',
+            {
+                'meta': {'id': 'rf_parity_demo', 'name': 'RF Parity Demo'},
+                'terms': {},
+                'entries': [
+                    {
+                        'category': 'skill',
+                        'src': '装備者の攻撃力が20%上昇し、スキル発動時に追加効果を発動する。',
+                        'dst': '装备者攻击力提升20%，并在释放技能时触发额外效果。',
+                    },
+                    {
+                        'category': 'skill',
+                        'src': '戦闘開始時、味方全体の会心率が15%上昇して10秒間持続する。',
+                        'dst': '战斗开始时，我方全体暴击率提升15%，持续10秒。',
+                    },
+                ],
+            },
+        )
+        fuzzy_q = '装備者の攻撃力が35%上昇し、スキル発動時に追加効果を発動する'
+        prefix_q = '戦闘開始時、味方全体の会心率が22%上昇して'
+
+        orig_flag = gp_mod._HAS_RAPIDFUZZ
+        try:
+            self.assertTrue(orig_flag)
+            pack._build_index()
+            rf_fuzzy = pack.match(fuzzy_q)
+            rf_prefix = pack.match(prefix_q)
+            self.assertEqual(rf_fuzzy, '装备者攻击力提升35%，并在释放技能时触发额外效果。')
+            self.assertEqual(rf_prefix, '战斗开始时，我方全体暴击率提升22%，持续…秒。')
+
+            gp_mod._HAS_RAPIDFUZZ = False
+            pack._build_index()
+            self.assertEqual(pack.match(fuzzy_q), rf_fuzzy)
+            self.assertEqual(pack.match(prefix_q), rf_prefix)
+        finally:
+            gp_mod._HAS_RAPIDFUZZ = orig_flag
 
 
 if __name__ == '__main__':
