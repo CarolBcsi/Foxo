@@ -4,7 +4,7 @@
 
 <br/>
 
-**简体中文** &nbsp;·&nbsp; [English](README_EN.md) &nbsp;&nbsp;|&nbsp;&nbsp; [界面预览](#界面预览) &nbsp;·&nbsp; [核心能力](#核心能力) &nbsp;·&nbsp; [工作原理](#工作原理与安全边界) &nbsp;·&nbsp; [快速开始](#快速开始) &nbsp;·&nbsp; [全局热键](#全局热键) &nbsp;·&nbsp; [AI 与词库包](#ai-翻译源与游戏词库包) &nbsp;·&nbsp; [开发与打包](#项目结构与开发打包)
+**简体中文** &nbsp;·&nbsp; [English](README_EN.md) &nbsp;&nbsp;|&nbsp;&nbsp; [界面预览](#界面预览) &nbsp;·&nbsp; [核心能力](#核心能力) &nbsp;·&nbsp; [使用方式](#使用方式) &nbsp;·&nbsp; [工作原理](#工作原理与安全边界) &nbsp;·&nbsp; [全局热键](#全局热键) &nbsp;·&nbsp; [AI 与词库包](#ai-翻译源与游戏词库包) &nbsp;·&nbsp; [开发与打包](#项目结构与开发打包)
 
 <br/>
 
@@ -73,6 +73,28 @@
   <img src=".github/assets/divider.svg" alt="" width="100%">
 </div>
 
+## 使用方式
+
+- **直接下载最新版**：[**点击下载 Foxo.exe（Releases 最新版本）**](https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo.exe) &nbsp;·&nbsp; [查看 Releases 发布页](https://github.com/miaoyu2233/Foxo/releases/latest)
+- **新手图文教程**：[**Foxo 在线使用教程（GitHub Pages）**](https://miaoyu2233.github.io/Foxo/)
+
+### 单文件便携版（`Foxo.exe`）
+
+- `Foxo.exe` 为单文件绿色便携程序，已随包内置 DirectML 显卡加速运行库与 PP-OCRv5 Mobile（FP16 / FP32）识别模型及词典，**无需配置 Python 或运行环境**，下载后双击即可直接运行。
+- 首次启动会自动将内置的 `data/**/*.json` 种子词典与游戏词库包复制到 `Foxo.exe` 同级 `data/` 目录（绝不覆盖用户已有修改），`config.json` 与 `translate_cache.db` 保存在程序同级目录。
+- 设置页 **关于** 分页支持 GitHub 官方源与国内镜像源自动回退检查更新与一键替换升级。
+
+### 游戏内推荐配置流程
+
+1. 将目标游戏设为 **无边框窗口化（Borderless Windowed）**（独占全屏下系统级悬浮窗无法置顶显示）。
+2. 启动 `Foxo.exe` 后，直接在主页右上角切换为 **本地翻译**（离线模式）即可免配置翻译大部分界面、技能、装备与词库内容；如需翻译剧情对话等全部内容，切换回 **网络翻译**，在 **设置 -> 翻译源** 点选快捷预设（如 **百炼 Qwen-Flash**）并填入 API Key 即可（详见 [在线使用教程](https://miaoyu2233.github.io/Foxo/)）。
+3. 在 **主页** 确认翻译方向（`日语 JA -> 简体中文 ZH`），选择 **应用窗口翻译**（自带搜索弹窗一键绑定窗口）、**全屏翻译** 或 **选取翻译**（可开启 **一句话模式** 合并整框字幕）。
+4. 点击 **开始翻译** 或通过 `F6` / `F7` / `F8` / `F9` 控制；关闭窗口时默认缩小至系统托盘继续运行，可通过托盘菜单完全退出。
+
+<div align="center">
+  <img src=".github/assets/divider.svg" alt="" width="100%">
+</div>
+
 ## 工作原理与安全边界
 
 <div align="center">
@@ -84,51 +106,6 @@
 | **零注入与无焦点穿透 (`WS_EX_TRANSPARENT \| WS_EX_NOACTIVATE`)** | `foxo/capture.py` / `foxo/ui/overlay.py` | 全程作为独立外部窗口运行，绝不注入 DLL、绝不读写目标进程内存、绝不修改游戏文件或挂钩渲染管线；覆盖层完全鼠标穿透且永不抢占游戏焦点，零注入更安全。 |
 | **原生截屏隔离 (`WDA_EXCLUDEFROMCAPTURE`)** | `foxo/capture.py` / `foxo/dxgi_capture.py` | Windows 10 (2004+) / 11 原生显示亲和性隔离：玩家屏幕可见清晰中文译文，DXGI / mss 每次采集到的仍是纯净原版游戏画面，彻底避免译文遮挡原文导致的闪烁循环。 |
 | **前台门控与后台全异步** | `foxo/capture.py` / `foxo/worker.py` / `foxo/ui/overlay.py` | 截图、SIMD 脏矩形合并、OCR 与网络 IO 全部留在后台线程；应用窗口模式通过 `GetForegroundWindow` 与 DWM 可见边界裁剪实现切出自动清屏暂停、切回自动恢复，高 DPI 多屏按物理像素 DPR 双向换算并使用 WCAG 对比度字色与批绘合并刷新。 |
-
-<div align="center">
-  <img src=".github/assets/divider.svg" alt="" width="100%">
-</div>
-
-## 快速开始
-
-### 运行环境
-
-- **操作系统**：Windows 10 (2004+) / Windows 11
-- **Python**：3.9 及以上版本（源码运行）
-- **OCR 后端与显卡加速（可选）**：
-  - 安装 `onnxruntime-directml>=1.19.0` 并启用默认内置或按需下载的 PP-OCRv5 Mobile 模型（FP16 + FP32 存放于 `models/ocr/`），即可启用 DirectML GPU 加速与 `cp932` 日文精准识别；
-  - 或在 Windows「设置 -> 时间和语言 -> 语言和区域」确认已安装 **日语** 语言包，以启用零显存占用的原生 WinRT OCR；未就绪时自动回退至 CPU RapidOCR。
-
-### 方式一：从源码运行
-
-```bash
-# 1. 创建并激活虚拟环境
-python -m venv .venv
-.venv\Scripts\activate
-
-# 2. 安装核心依赖（已包含 PySide6、dxcam、rapidfuzz、rapidocr 等）
-pip install -r requirements.txt
-
-# （可选）启用 DirectML GPU 显卡加速 RapidOCR（支持 NVIDIA / AMD / Intel）
-pip install "onnxruntime-directml>=1.19.0"
-# 或以可编辑模式安装 gpu 扩展组：pip install -e ".[gpu]"
-
-# 3. 启动 Foxo（或直接双击根目录 run_foxo.bat）
-python -m foxo
-```
-
-### 方式二：单文件便携版（`Foxo.exe`）
-
-- 通过 `pyinstaller foxo.spec --clean --noconfirm` 构建的 `dist/Foxo.exe` 为单文件绿色程序，已随包内置 DirectML 运行库与 PP-OCRv5 Mobile（FP16 / FP32）模型及词典，普通用户双击即可直接运行，无需安装 Python 或再联网下载 `models/ocr/`。
-- 首次启动会自动将内置的 `data/**/*.json` 种子词典与游戏词库包复制到 `Foxo.exe` 同级 `data/` 目录（绝不覆盖用户已有修改），`config.json` 与 `translate_cache.db` 保存在程序同级目录。
-- 设置页 **关于** 分页支持 GitHub 官方源与国内镜像源自动回退检查更新与一键替换升级。
-
-### 游戏内推荐配置流程
-
-1. 将目标游戏设为 **无边框窗口化（Borderless Windowed）**（独占全屏下系统级悬浮窗无法置顶显示）。
-2. 打开顶部 **设置 -> 翻译源**，选择 **AI 智能翻译** 并在 **快捷预设** 中点选常用服务（如 **百炼 Qwen-Flash** 或 **DeepSeek Flash**），填入 API Key；也可切换 **免配置免费体验**、连接本地 **Ollama**，或直接在主页切换为 **本地翻译** 纯离线运行。
-3. 在 **主页** 确认翻译方向（`日语 JA -> 简体中文 ZH`），选择 **全屏翻译**、**应用窗口翻译**（自带搜索弹窗一键绑定窗口）或 **选取翻译**（可开启 **一句话模式** 合并整框字幕）。
-4. 点击 **开始翻译** 或通过 `F6` / `F7` / `F8` / `F9` 控制；关闭窗口时默认缩小至系统托盘继续运行，可通过托盘菜单完全退出。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -240,6 +217,8 @@ Foxo/
 │   │   └── azur_promilia.json   # 《蓝色星原：旅谣》日服专有名词与直替词库包 (v1.6.2)
 │   └── references/
 │       └── azur_promilia.json   # 《蓝色星原：旅谣》BWIKI 官方中文参考库 (1,758 条)
+├── docs/
+│   └── index.html               # GitHub Pages 单页新手使用教程
 ├── models/                      # 预置及按需下载的 PP-OCRv5 Mobile FP16/FP32 模型目录
 ├── assets/                      # 程序运行期图标、字体与翻译源标识资源
 ├── tests/                       # pytest 单元测试与 OCR 基准调优脚本

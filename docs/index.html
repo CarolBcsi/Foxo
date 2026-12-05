@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Foxo 使用教程 - 零注入实时游戏 UI 翻译工具</title>
+  <meta name="description" content="Foxo 便携版下载安装、离线本地翻译与阿里云百炼 Qwen API 配置单页教程。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='2' y='2' width='96' height='96' rx='24' fill='%23FFF4F0'/%3E%3Crect x='6.8' y='6.8' width='86.4' height='86.4' rx='21.5' ry='21.5' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M 24.4 43.6 L 24.4 26.0 Q 24.4 22.4 28.0 22.4 L 42.4 22.4 M 24.4 33.2 L 39.4 33.2' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='56.8' y='22.4' width='20.0' height='21.2' rx='10.0' ry='10.0' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M 24.0 56.8 L 42.4 77.2 M 42.4 56.8 L 24.0 77.2' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='56.8' y='56.4' width='20.0' height='21.2' rx='10.0' ry='10.0' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #FFF4F0;
+      --surface: #F9ECE6;
+      --elevated: #FDF8F5;
+      --hover: #F3E3DC;
+      --border: #EADAD3;
+      --border-strong: #DECBC2;
+      --ink: #1D1D1F;
+      --ink-secondary: #57534E;
+      --ink-muted: #8A827C;
+      --accent: #FF9500;
+      --accent-dark: #C46A00;
+      --accent-soft: #FAEBDD;
+      --accent-border: #F0C999;
+      --success: #21833B;
+      --success-bg: #ECF7EE;
+      --success-border: #B7E4C1;
+      --mono: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+      --sans: "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: 84px;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent-dark);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.88em;
+      background: var(--hover);
+      color: var(--ink);
+      padding: 2px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+
+    kbd {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink);
+      background: var(--elevated);
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      border-radius: 6px;
+      padding: 1px 8px;
+    }
+
+    /* 顶部粘性导航栏 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 244, 240, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 16px;
+      text-decoration: none;
+    }
+
+    .brand:hover {
+      text-decoration: none;
+    }
+
+    .brand-icon {
+      width: 32px;
+      height: 32px;
+      flex-shrink: 0;
+    }
+
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-dark);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links a {
+      color: var(--ink-secondary);
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 10px;
+      transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    .nav-links a:hover {
+      background: var(--hover);
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    /* 主内容容器 */
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    /* Hero 卡片 */
+    .hero {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 32px;
+      margin-bottom: 24px;
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+
+    .hero-logo-box {
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .hero h1 {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.3;
+    }
+
+    .hero-subtitle {
+      color: var(--ink-secondary);
+      font-size: 14.5px;
+      margin-top: 2px;
+    }
+
+    .hero-desc {
+      color: var(--ink-secondary);
+      margin-bottom: 22px;
+      max-width: 780px;
+    }
+
+    .hero-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.98);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #FFFFFF;
+    }
+
+    .btn-primary:hover {
+      background: #EB8900;
+      text-decoration: none;
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover {
+      background: var(--hover);
+      text-decoration: none;
+    }
+
+    .hero-tags {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 20px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-secondary);
+    }
+
+    .tag-accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-dark);
+    }
+
+    .tag-success {
+      background: var(--success-bg);
+      border-color: var(--success-border);
+      color: var(--success);
+    }
+
+    /* 章节卡片 */
+    .section-card {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px;
+      margin-bottom: 20px;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+
+    .step-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3px 11px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-dark);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .section-header h2 {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .section-card p {
+      color: var(--ink-secondary);
+      margin-bottom: 12px;
+    }
+
+    .section-card p:last-child {
+      margin-bottom: 0;
+    }
+
+    /* 列表与小卡片网格 */
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 16px;
+    }
+
+    .sub-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+
+    .sub-card h3 {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 6px;
+    }
+
+    .sub-card p {
+      font-size: 13.8px;
+      color: var(--ink-secondary);
+      margin-bottom: 0;
+    }
+
+    /* 提示框 */
+    .callout {
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin: 16px 0;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .callout-accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .callout-success {
+      background: var(--success-bg);
+      border-color: var(--success-border);
+    }
+
+    .callout-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 6px;
+    }
+
+    .callout-accent .callout-title {
+      color: var(--accent-dark);
+    }
+
+    .callout-success .callout-title {
+      color: var(--success);
+    }
+
+    .callout p {
+      font-size: 14px;
+      color: var(--ink-secondary);
+      margin-bottom: 6px;
+    }
+
+    .callout p:last-child {
+      margin-bottom: 0;
+    }
+
+    /* 有序步骤列表 */
+    .steps-list {
+      list-style: none;
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .step-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+
+    .step-body strong {
+      color: var(--ink);
+    }
+
+    .step-body {
+      font-size: 14.2px;
+      color: var(--ink-secondary);
+      flex: 1;
+      min-width: 0;
+    }
+
+    /* 参数复制面板 */
+    .copy-box {
+      margin-top: 14px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .copy-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .copy-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .copy-label {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink-muted);
+      min-width: 72px;
+    }
+
+    .copy-value {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--ink);
+      word-break: break-all;
+    }
+
+    .copy-btn {
+      padding: 4px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--elevated);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .copy-btn:hover {
+      background: var(--hover);
+    }
+
+    .copy-btn.copied {
+      background: var(--success-bg);
+      border-color: var(--success-border);
+      color: var(--success);
+    }
+
+    /* 表格 */
+    .table-wrap {
+      overflow-x: auto;
+      margin-top: 14px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 14px;
+    }
+
+    th, td {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      font-weight: 700;
+      color: var(--ink);
+      background: var(--hover);
+      font-size: 13px;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    td {
+      color: var(--ink-secondary);
+    }
+
+    /* FAQ */
+    .faq-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .faq-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+
+    .faq-q {
+      font-weight: 700;
+      color: var(--ink);
+      margin-bottom: 4px;
+      font-size: 14.5px;
+    }
+
+    .faq-a {
+      font-size: 13.8px;
+      color: var(--ink-secondary);
+    }
+
+    .footer {
+      text-align: center;
+      color: var(--ink-muted);
+      font-size: 13px;
+      margin-top: 28px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+    }
+
+    @media (max-width: 700px) {
+      .hero, .section-card {
+        padding: 20px;
+      }
+
+      .info-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .hero h1 {
+        font-size: 22px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <svg class="brand-icon" viewBox="0 0 100 100" aria-hidden="true">
+          <rect x="6.8" y="6.8" width="86.4" height="86.4" rx="21.5" ry="21.5" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M 24.4 43.6 L 24.4 26.0 Q 24.4 22.4 28.0 22.4 L 42.4 22.4 M 24.4 33.2 L 39.4 33.2" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+          <rect x="56.8" y="22.4" width="20.0" height="21.2" rx="10.0" ry="10.0" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M 24.0 56.8 L 42.4 77.2 M 42.4 56.8 L 24.0 77.2" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+          <rect x="56.8" y="56.4" width="20.0" height="21.2" rx="10.0" ry="10.0" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>Foxo 使用教程</span>
+        <span class="version-pill">v0.3.0</span>
+      </a>
+      <nav class="nav-links" aria-label="页面导航">
+        <a href="#install">下载安装</a>
+        <a href="#offline">离线模式</a>
+        <a href="#api">配置 API</a>
+        <a href="#tips">快捷键与提示</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <section class="hero">
+      <div class="hero-top">
+        <div class="hero-logo-box">
+          <svg width="38" height="38" viewBox="0 0 100 100" aria-hidden="true">
+            <rect x="6.8" y="6.8" width="86.4" height="86.4" rx="21.5" ry="21.5" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 24.4 43.6 L 24.4 26.0 Q 24.4 22.4 28.0 22.4 L 42.4 22.4 M 24.4 33.2 L 39.4 33.2" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="56.8" y="22.4" width="20.0" height="21.2" rx="10.0" ry="10.0" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 24.0 56.8 L 42.4 77.2 M 42.4 56.8 L 24.0 77.2" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="56.8" y="56.4" width="20.0" height="21.2" rx="10.0" ry="10.0" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <h1>Foxo 新手上手教程</h1>
+          <div class="hero-subtitle">Windows 10 / 11 零注入实时游戏 UI 原地覆盖翻译工具</div>
+        </div>
+      </div>
+
+      <p class="hero-desc">
+        下载单个绿色便携程序 <code>Foxo.exe</code> 即可开箱使用，无需配置 Python 环境或额外下载模型。启动后可先用<strong>离线模式</strong>零费用翻译大部分游戏界面与词库内容；如需翻译剧情对话等全部文本，再填入 AI API 即可。
+      </p>
+
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo.exe">直接下载最新 Foxo.exe</a>
+        <a class="btn btn-secondary" href="https://github.com/miaoyu2233/Foxo/releases/latest" target="_blank" rel="noopener">查看 Releases 发布页</a>
+        <a class="btn btn-secondary" href="https://github.com/miaoyu2233/Foxo" target="_blank" rel="noopener">GitHub 项目主页</a>
+      </div>
+
+      <div class="hero-tags">
+        <span class="tag tag-accent">单文件绿色便携</span>
+        <span class="tag tag-success">离线模式零费用可用</span>
+        <span class="tag">自带 DirectML + PP-OCRv5 模型</span>
+        <span class="tag">支持无边框窗口化游戏</span>
+      </div>
+    </section>
+
+    <section id="install" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 01</span>
+        <h2>下载并安装 Foxo.exe</h2>
+      </div>
+      <p>
+        点击上方按钮从 GitHub Releases 下载最新版本的 <code>Foxo.exe</code>。程序已内置 DirectML 显卡加速运行库与日文 PP-OCRv5 识别模型，<strong>无需配置运行环境</strong>。
+      </p>
+
+      <div class="info-grid">
+        <div class="sub-card">
+          <h3>1. 放到独立文件夹</h3>
+          <p>建议在磁盘新建一个单独目录（例如 <code>D:\Foxo\</code>），将下载好的 <code>Foxo.exe</code> 放进去再双击运行，避免配置与缓存文件散落在桌面。</p>
+        </div>
+        <div class="sub-card">
+          <h3>2. 首次启动自动初始化</h3>
+          <p>首次打开会自动在同级目录生成 <code>data/</code> 词库、<code>config.json</code> 配置与本地缓存数据库。之后在设置页「关于」中支持直接检查并更新版本。</p>
+        </div>
+      </div>
+
+      <div class="callout callout-accent">
+        <div class="callout-title">重要前提：游戏画面设置</div>
+        <p>请先将目标游戏的显示模式设为<strong>无边框窗口化（Borderless Windowed）</strong>或窗口模式。独占全屏下，Windows 系统级透明悬浮窗无法覆盖在游戏画面之上。</p>
+      </div>
+    </section>
+
+    <section id="offline" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 02</span>
+        <h2>使用离线模式翻译大部分内容（免费）</h2>
+      </div>
+      <p>
+        打开 Foxo 后，<strong>无需填写任何 API Key</strong>，直接把主页右上角的模式切换到<strong>本地翻译</strong>（离线模式），就能立刻开始翻译大部分日常内容，全程不联网、零费用、0ms 词库直替。
+      </p>
+
+      <div class="info-grid">
+        <div class="sub-card">
+          <h3>离线模式已经包含什么</h3>
+          <p>内置通用游戏 UI 词典与《蓝色星原：旅谣》v1.6.2 专属词库包（528 条核心术语 + 1,777 条技能、灵子、装备词条、料理、奇波特性与因子、家园天赋直替），并自动匹配本地缓存过的历史译文。</p>
+        </div>
+        <div class="sub-card">
+          <h3>什么时候需要继续配置 API</h3>
+          <p>离线模式下，未命中词库或缓存的文本（如长段主线剧情、支线对话、活动公告或版本新增文本）会保持原样不遮挡。如果你希望<strong>翻译游戏内的全部内容</strong>，请按下面第三步接入 AI API。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="api" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 03</span>
+        <h2>需要翻译全部内容？接入 AI API（以 Qwen 为例）</h2>
+      </div>
+      <p>
+        在主页右上角保持或切换回<strong>网络翻译</strong>后，填入支持 OpenAI 兼容接口的 AI Key，即可由词库 0ms 直替 + 本地缓存命中 + AI 补全其余全部生肉文本。
+      </p>
+
+      <div class="callout callout-success">
+        <div class="callout-title">费用说明（以阿里云百炼 Qwen API 为例）</div>
+        <p><strong>首次游玩阶段：</strong>使用百炼 <code>qwen-flash</code> 时，每小时大概只消耗 <strong>0.04 ~ 0.06 元</strong>，新账号通常还带有免费试用额度。</p>
+        <p><strong>后续日常游玩：</strong>Foxo 会将每次翻译结果自动写入本地 SQLite 缓存，并配合词库直替与服务端 Prompt Cache。等大部分常见界面、按钮、菜单和日常文本都翻译缓存完毕后，<strong>后续日常游玩几乎不消耗任何金额</strong>。</p>
+      </div>
+
+      <ol class="steps-list">
+        <li class="step-item">
+          <span class="step-num">1</span>
+          <div class="step-body">
+            <strong>获取 Qwen API Key：</strong>打开 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener">阿里云百炼控制台</a> 并登录，开通模型调用权限后，进入右上角或左侧的 <strong>API-KEY 管理</strong>，新建并复制一条密钥（格式为 <code>sk-你的密钥</code>）。
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">2</span>
+          <div class="step-body">
+            <strong>进入 Foxo 翻译源设置：</strong>点击软件顶部 <strong>设置</strong> 选项卡，左侧默认打开 <strong>翻译源</strong> 页面，确认当前翻译源选择为 <strong>AI 翻译</strong>。
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">3</span>
+          <div class="step-body">
+            <strong>选择快捷预设：</strong>展开 <strong>快捷预设（一键填充接口与模型）</strong>，点击 <strong>百炼 Qwen-Flash</strong>，软件会自动填好接口地址与模型名，无需手敲。
+            <div class="copy-box">
+              <div class="copy-row">
+                <div class="copy-meta">
+                  <span class="copy-label">接口地址</span>
+                  <code class="copy-value" id="val-url">https://dashscope.aliyuncs.com/compatible-mode/v1</code>
+                </div>
+                <button class="copy-btn" type="button" data-copy-target="val-url">复制</button>
+              </div>
+              <div class="copy-row">
+                <div class="copy-meta">
+                  <span class="copy-label">默认模型</span>
+                  <code class="copy-value" id="val-model">qwen-flash</code>
+                </div>
+                <button class="copy-btn" type="button" data-copy-target="val-model">复制</button>
+              </div>
+            </div>
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">4</span>
+          <div class="step-body">
+            <strong>填入 API Key 并测试连通：</strong>将复制好的密钥粘贴进下方的 <strong>API Key</strong> 输入框，点击页面底部 <strong>测试日译中效果</strong>。弹窗正常输出中文译文后，配置即完成。
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">5</span>
+          <div class="step-body">
+            <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。（软件同样内置 DeepSeek、豆包、本地 Ollama 等预设，填法相同。）
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section id="tips" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 04</span>
+        <h2>翻译模式、全局热键与常见问题</h2>
+      </div>
+      <p>
+        在主页左侧可按使用习惯选择三种抓取模式：日常推荐<strong>应用窗口翻译</strong>（点击弹窗绑定游戏窗口，切出游戏会自动清屏暂停，切回自动恢复）；需要整屏覆盖可选<strong>全屏翻译</strong>；只想译对话字幕框可选<strong>选取翻译</strong>并开启<strong>一句话模式</strong>。
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>默认热键</th>
+              <th>功能</th>
+              <th>使用场景说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><kbd>F6</kbd></td>
+              <td>开始 / 停止自动翻译</td>
+              <td>游戏内直接开关持续识别；自动翻译运行时 F9 自动锁定防误触</td>
+            </tr>
+            <tr>
+              <td><kbd>F7</kbd></td>
+              <td>显示 / 隐藏覆盖层</td>
+              <td>仅隐藏屏幕上的译文标签，不中断后台识别，跑图或截图时一键隐身</td>
+            </tr>
+            <tr>
+              <td><kbd>F8</kbd></td>
+              <td>强制刷新画面</td>
+              <td>立刻丢弃旧请求并对当前游戏画面重新识别与翻译一次</td>
+            </tr>
+            <tr>
+              <td><kbd>F9</kbd></td>
+              <td>单页按键翻译</td>
+              <td>关闭自动翻译时可用：按一次仅译当前画面，再按一次收起本页译文</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="faq-list">
+        <div class="faq-item">
+          <div class="faq-q">游戏内按 F6 / F7 / F8 / F9 没有反应？</div>
+          <div class="faq-a">部分游戏以管理员权限运行，普通权限程序无法捕获其前台热键。在 Foxo 主页、设置「快捷键」页或右键右下角托盘菜单中点击「以管理员身份重启」即可解决。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">游戏画面里看不到译文，或者切换窗口后找不到程序？</div>
+          <div class="faq-a">请确认游戏处于「无边框窗口化」而非独占全屏。另外点击主窗口右上角关闭按钮时，Foxo 默认会缩小到右下角系统托盘继续运行，右键托盘图标可恢复窗口或彻底退出。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">后续想完全不花钱怎么办？</div>
+          <div class="faq-a">用网络翻译跑过一轮常用菜单、图鉴和装备后，常用句子已经全部写入本地缓存。之后随时在主页切回「本地翻译」，依然可以继续秒出已经缓存和词库覆盖的所有内容。</div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      Foxo · MIT License · <a href="https://github.com/miaoyu2233/Foxo" target="_blank" rel="noopener">miaoyu2233/Foxo</a> · <a href="https://github.com/miaoyu2233/Foxo/releases/latest" target="_blank" rel="noopener">Releases 下载</a>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll('[data-copy-target]');
+      function fallbackCopy(text) {
+        var area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        try {
+          document.execCommand('copy');
+        } finally {
+          document.body.removeChild(area);
+        }
+      }
+      function markCopied(btn) {
+        var original = btn.getAttribute('data-label') || btn.textContent;
+        btn.setAttribute('data-label', original);
+        btn.textContent = '已复制';
+        btn.classList.add('copied');
+        clearTimeout(btn._copyTimer);
+        btn._copyTimer = setTimeout(function () {
+          btn.textContent = original;
+          btn.classList.remove('copied');
+        }, 1500);
+      }
+      for (var i = 0; i < buttons.length; i++) {
+        buttons[i].addEventListener('click', function () {
+          var btn = this;
+          var targetId = btn.getAttribute('data-copy-target');
+          var el = document.getElementById(targetId);
+          if (!el) return;
+          var text = el.textContent.trim();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () {
+              markCopied(btn);
+            }, function () {
+              fallbackCopy(text);
+              markCopied(btn);
+            });
+          } else {
+            fallbackCopy(text);
+            markCopied(btn);
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
