@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.2.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.2.0">
+<img src="https://img.shields.io/badge/Version-v0.3.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.3.0">
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-21833B?style=flat-square&labelColor=1D1D1F" alt="MIT License"></a>
 
 </div>
@@ -48,21 +48,21 @@
 | 模块 | 默认参数 | 说明 |
 | :--- | :--- | :--- |
 | **OCR 识别分辨率** | 全屏 `1280 px` / 字幕 `896 px` | 保留小字描边细节；RapidOCR `unclip_ratio=15/14` 配合边框收紧，贴合原字尺寸 |
-| **显卡加速与 FP16 模型** | `DirectML GPU FP16` + `japan_PP-OCRv4` | 自动优先走半精度 GPU 6 桶定形推理与框级脏区跳过，未就绪时无缝回退 WinRT |
+| **显卡加速与 FP16 模型** | `DirectML GPU FP16` + `PP-OCRv5 Mobile` | 自动优先走半精度 GPU 6 桶定形推理、`cp932` 日文字符过滤与框级脏区跳过，未就绪时无缝回退 WinRT |
 | **轮询与前景门控** | 全屏 `150 ms` / 字幕 `100 ms` / 稳定 `500 ms` | DXGI 静止帧免回退 + OpenCV SIMD 脏矩形，应用窗口失焦自动清屏暂停、切回恢复 |
 | **AI 自适应流式并发** | `8` 最大并发 · 短词 `6` 条/片 | 长句快车道 + 静态系统提示词前缀共享 **Prompt Cache**，高首字延迟自动合并单批 |
 | **专属词库包** | 默认启用 `azur_promilia`（`v1.6.2`，`86%` 阈值） | `528` 条 AI 核心术语 + `1,777` 条技能/灵子/装备/料理/奇波/家园天赋 0ms 本地直替 |
 
 ### DirectML FP16 显卡加速与混合 OCR 引擎
 
-- **半精度 GPU 6 桶定形推理 (`ocr_directml_fp16=True`)**：随包预置 `japan_PP-OCRv4_rec_mobile_fp16.onnx`（体积缩减约 `49%`，异常时自动回退 FP32；检测模型保持 FP32 确保小字检出率）。识别阶段按行宽分组进入 `6` 个预热定长桶（窄行 `8x` `320/512/640`、宽行 `4x` `896/1152/1536`）并复用预分配张量，同时结合固定形状检测与脏矩形跳过未变化的旧文本框，大幅降低切屏延迟。
-- **智能路由与开箱内置 (`ocr_engine='auto'`)**：检测到 `DirectML` GPU（兼容 NVIDIA / AMD / Intel 独显与核显）与本地日文模型就绪时自动优先启用 RapidOCR GPU（`enable_mem_pattern=False` + 线程安全推理）；未就绪时自动回退零显存占用的 Windows 原生 WinRT OCR（支持大图条带防漏检）或 CPU RapidOCR。单文件 `Foxo.exe` 已完整内置模型与词典，无需额外下载即可直接运行；源码用户也可在 **设置 -> 性能** 一键拉取至 `models/ocr/`。
+- **半精度 GPU 6 桶定形推理 (`ocr_directml_fp16=True`)**：随包预置 `ch_PP-OCRv5_rec_mobile_fp16.onnx`（体积缩减约 `49%`，异常时自动回退 FP32；`ch_PP-OCRv5_det_mobile.onnx` 检测模型保持 FP32 确保小字检出率）。识别阶段按行宽分组进入 `6` 个预热定长桶（窄行 `8x` `320/512/640`、宽行 `4x` `896/1152/1536`）并复用预分配张量，配合日文模式 `cp932` CTC 解码过滤非日文简体误识字符、同行碎片合并与脏矩形跳过，大幅提升描边小字准确率并降低切屏延迟。
+- **智能路由与开箱内置 (`ocr_engine='auto'`)**：检测到 `DirectML` GPU（兼容 NVIDIA / AMD / Intel 独显与核显）与本地 PP-OCRv5 模型就绪时自动优先启用 RapidOCR GPU（`enable_mem_pattern=False` + 线程安全推理，保留 v4 回退）；未就绪时自动回退零显存占用的 Windows 原生 WinRT OCR（支持大图条带防漏检）或 CPU RapidOCR。单文件 `Foxo.exe` 已完整内置模型与词典，无需额外下载即可直接运行；源码用户也可在 **设置 -> 性能** 一键拉取至 `models/ocr/`。
 
 ### 网络 / 本地双模式、高速缓存与词库引擎
 
 - **网络 / 本地双模式 (`translation_mode`)**：主页右上角支持一键切换 **网络翻译** 与 **本地翻译**。本地模式不校验、不调用任何在线 API，完全离线利用游戏词库包、通用词典与本地持久化缓存进行匹配，未命中条目保持原文不遮挡。
 - **2048 条 L1 内存 LRU + SQLite WAL 持久缓存**：热点读取直接命中内存 `OrderedDict`（零 SQLite 事务开销），配合 `last_used_at` 延迟批量写回、AI/MT `tier` 隔离与真 LRU 淘汰；可在 **设置 -> 性能** 查看实际磁盘占用并执行 `VACUUM` 空间回收。
-- **`rapidfuzz` C++ SIMD 加速与抗锯齿文本净化**：词库模糊/前缀匹配及跨帧文本留存校验均优先启用 `rapidfuzz.distance.Indel`（相对纯 Python 提速约 `53x`，并保留 `SequenceMatcher` 兜底）；`ocr_winrt.py` 剥离行首 UI 图标误识，`worker.py` 隔离 `所持数：0` / `キボの満腹度+30` 等独立属性行、续行合并短尾描述并拦截 `0000000` / 长 HUD UID 噪点。
+- **`rapidfuzz` C++ SIMD 加速与抗锯齿文本净化**：词库模糊/前缀匹配及跨帧文本留存校验均优先启用 `rapidfuzz.distance.Indel`（相对纯 Python 提速约 `53x`，并保留 `SequenceMatcher` 兜底）；`ocr_winrt.py` 剥离行首 UI 图标误识，`worker.py` 隔离独立属性行、合并同行片段与左边缘锚定对齐、延迟几何符号清理以保留任务 `◆` 分隔，并拦截 `0000000` / 长 HUD UID 噪点。
 
 ### AI 自适应并发、极简扁平界面与覆盖层体验
 
@@ -96,7 +96,7 @@
 - **操作系统**：Windows 10 (2004+) / Windows 11
 - **Python**：3.9 及以上版本（源码运行）
 - **OCR 后端与显卡加速（可选）**：
-  - 安装 `onnxruntime-directml>=1.19.0` 并启用默认内置或按需下载的日文 PP-OCRv4 模型（FP16 + FP32 存放于 `models/ocr/`），即可启用 DirectML GPU 加速与抗描边日文识别；
+  - 安装 `onnxruntime-directml>=1.19.0` 并启用默认内置或按需下载的 PP-OCRv5 Mobile 模型（FP16 + FP32 存放于 `models/ocr/`），即可启用 DirectML GPU 加速与 `cp932` 日文精准识别；
   - 或在 Windows「设置 -> 时间和语言 -> 语言和区域」确认已安装 **日语** 语言包，以启用零显存占用的原生 WinRT OCR；未就绪时自动回退至 CPU RapidOCR。
 
 ### 方式一：从源码运行
@@ -119,7 +119,7 @@ python -m foxo
 
 ### 方式二：单文件便携版（`Foxo.exe`）
 
-- 通过 `pyinstaller foxo.spec --clean --noconfirm` 构建的 `dist/Foxo.exe` 为单文件绿色程序，已随包内置 DirectML 运行库与日文 PP-OCRv4（FP16 / FP32）模型及词典，普通用户双击即可直接运行，无需安装 Python 或再联网下载 `models/ocr/`。
+- 通过 `pyinstaller foxo.spec --clean --noconfirm` 构建的 `dist/Foxo.exe` 为单文件绿色程序，已随包内置 DirectML 运行库与 PP-OCRv5 Mobile（FP16 / FP32）模型及词典，普通用户双击即可直接运行，无需安装 Python 或再联网下载 `models/ocr/`。
 - 首次启动会自动将内置的 `data/**/*.json` 种子词典与游戏词库包复制到 `Foxo.exe` 同级 `data/` 目录（绝不覆盖用户已有修改），`config.json` 与 `translate_cache.db` 保存在程序同级目录。
 - 设置页 **关于** 分页支持 GitHub 官方源与国内镜像源自动回退检查更新与一键替换升级。
 
@@ -216,7 +216,7 @@ Foxo/
 │   ├── hotkey.py                # 可自定义全局热键 (F6-F9) 解析、冲突检测与录制挂起恢复
 │   ├── ocr_winrt.py             # Windows 原生 WinRT OCR 常驻事件循环与行首图标剥离
 │   ├── ocr_advanced.py          # RapidOCR 多尺度识别、DirectML 线程安全与时空滤波
-│   ├── ocr_models.py            # DirectML FP16/FP32 检测与日文 PP-OCRv4 模型解析与镜像下载
+│   ├── ocr_models.py            # DirectML FP16/FP32 检测与 PP-OCRv5 模型解析与镜像下载
 │   ├── color_sampler.py         # 原位边缘底色中位数采样、内角补采与 WCAG 高对比字色计算
 │   ├── game_pack.py             # rapidfuzz 加速三级词库直替引擎、截断补全与参考库加载
 │   ├── translation.py           # 多源翻译、静态+动态词表、TTFT 自适应并发与 Socket 强关取消
@@ -240,7 +240,7 @@ Foxo/
 │   │   └── azur_promilia.json   # 《蓝色星原：旅谣》日服专有名词与直替词库包 (v1.6.2)
 │   └── references/
 │       └── azur_promilia.json   # 《蓝色星原：旅谣》BWIKI 官方中文参考库 (1,758 条)
-├── models/                      # 预置及按需下载的日文 PP-OCRv4 FP16/FP32 模型目录
+├── models/                      # 预置及按需下载的 PP-OCRv5 Mobile FP16/FP32 模型目录
 ├── assets/                      # 程序运行期图标、字体与翻译源标识资源
 ├── tests/                       # pytest 单元测试与 OCR 基准调优脚本
 ├── foxo.spec                    # PyInstaller 单文件打包配置（含预置模型与 JSON 词库）

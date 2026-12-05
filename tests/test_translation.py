@@ -718,12 +718,23 @@ class TestTranslationLayerOptimizations(unittest.TestCase):
         matched = _get_relevant_glossary(['attack button ATK +15%'], glossary=g)
         self.assertEqual(matched, [('atk', '攻击力')])
 
+    def test_relevant_glossary_tolerates_kana_dakuten_and_lookalike_typos(self):
+        from foxo.translation import _get_relevant_glossary
+
+        g = {'キボ': '奇波', 'アニマ': '灵子', '星源の庭': '星源之庭'}
+        matched = _get_relevant_glossary(
+            ['キポを呼び戻す', '報酬として選る★5ア二マ'], glossary=g
+        )
+        self.assertEqual(matched, [('アニマ', '灵子'), ('キボ', '奇波')])
+
     def test_static_system_prompt_and_per_chunk_user_glossary(self):
         from foxo.translation import build_ai_static_system_prompt
 
         sys_p = build_ai_static_system_prompt('ja', 'zh-CN', is_batch=True)
         self.assertNotIn('Glossary:', sys_p)
         self.assertIn('JSON', sys_p)
+        self.assertIn('leading OCR icon noise', sys_p)
+        self.assertIn('省イベント', sys_p)
 
         ok_resp = MagicMock()
         ok_resp.status_code = 200

@@ -1075,6 +1075,36 @@ class TestTemplateReorderAndPruning(unittest.TestCase):
         finally:
             gp_mod._HAS_RAPIDFUZZ = orig_flag
 
+    def test_leading_icon_noise_stripping_exact_only_and_prefix_guard(self):
+        """行首 UI 图标误识单字仅在剥离后精确命中词库/词典时生效，且保护合法修饰前缀"""
+        from foxo.game_pack import strip_leading_icon_noise_candidate
+        from foxo.translation import lookup_glossary_exact, lookup_glossary_fast
+
+        pack_manager.reload()
+        pack = pack_manager.get_pack('azur_promilia')
+        self.assertIsNotNone(pack)
+
+        # 游戏词库包中「頑強・普通」被图标误识为「参頑強・普通」时应 0ms 精确直替
+        self.assertEqual(pack.match('参頑強・普通'), '顽强·普通')
+        self.assertEqual(lookup_glossary_exact('参頑強・普通'), '顽强·普通')
+
+        # 通用词典中「イベント -> 活动」被误识为「省イベント」「コイベント」「当イベント」「本イベント」时应 0ms 直替
+        self.assertEqual(lookup_glossary_exact('省イベント'), '活动')
+        self.assertEqual(lookup_glossary_fast('コイベント'), '活动')
+        self.assertEqual(lookup_glossary_exact('当イベント'), '活动')
+        self.assertEqual(lookup_glossary_fast('本イベント'), '活动')
+        # 2字短词如「本編」「本部」不会因剥离误配
+        self.assertIsNone(strip_leading_icon_noise_candidate('本部'))
+
+        # 合法前缀保护：不能把「新」「総」「大」「未」误当图标剥离
+        for protected in ('新イベント', '総攻撃力', '大回復', '未所持', '前攻撃'):
+            self.assertIsNone(strip_leading_icon_noise_candidate(protected))
+            self.assertIsNone(lookup_glossary_fast(protected))
+
+        # 过短文本与未命中模糊句不触发图标剥离
+        self.assertIsNone(strip_leading_icon_noise_candidate('省イベ'))
+        self.assertIsNone(pack.match('省頑強・普'))
+
 
 if __name__ == '__main__':
     unittest.main()

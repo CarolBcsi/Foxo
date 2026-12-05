@@ -22,7 +22,7 @@
     <text x="16" y="72" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="11.5" fill="#57534E">DirectML FP16 6-bucket + box reuse,</text>
     <text x="16" y="90" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="11.5" fill="#57534E">WinRT fallback &amp; HUD noise clean</text>
     <rect x="16" y="104" width="174" height="20" rx="6" fill="#F9ECE6" stroke="#EADAD3" stroke-width="0.9"/>
-    <text x="103" y="117.5" text-anchor="middle" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="10.5" font-weight="600" fill="#57534E">PP-OCRv4 FP16 · Box Reuse</text>
+    <text x="103" y="117.5" text-anchor="middle" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="10.5" font-weight="600" fill="#57534E">PP-OCRv5 FP16 · cp932 Filter</text>
   </g>
 
   <path d="M 471 90 H 487 M 482 85 L 488 90 L 482 95" fill="none" stroke="#FF9500" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>

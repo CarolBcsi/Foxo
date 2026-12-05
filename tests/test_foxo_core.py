@@ -384,11 +384,11 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
         app.processEvents()
         try:
             from foxo.ui.motion import AnimatedScrollBar
-            from foxo.ui.widgets import _AppleComboItemDelegate
+            from foxo.ui.widgets import _FlatComboItemDelegate
             view = combo.view()
             self.assertEqual(view.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
             self.assertIsInstance(view.verticalScrollBar(), AnimatedScrollBar)
-            self.assertIsInstance(view.itemDelegate(), _AppleComboItemDelegate)
+            self.assertIsInstance(view.itemDelegate(), _FlatComboItemDelegate)
             container = view.parentWidget()
             img = container.grab().toImage()
             corner = img.pixelColor(0, 0)
@@ -491,9 +491,9 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
                 self.assertEqual(config['ai']['model'], 'custom/my-model')
                 self.assertEqual(panel._ai_preset_toggle_btn.title_text(), '自定义配置')
 
-                # 拉取官方列表后：下拉填充模型且不覆盖用户已输入的自定义模型名，并应用 Apple 补全样式
+                # 拉取官方列表后：下拉填充模型且不覆盖用户已输入的自定义模型名，并应用扁平补全样式
                 from foxo.ui.motion import AnimatedScrollBar
-                from foxo.ui.widgets import _AppleComboItemDelegate
+                from foxo.ui.widgets import _FlatComboItemDelegate
                 panel._apply_fetched_models(['anthropic/claude-3.5-haiku', 'openai/gpt-4o-mini'])
                 items = [
                     panel._ai_model_combo.itemText(i)
@@ -506,7 +506,7 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
                 comp_pop = comp.popup()
                 self.assertEqual(comp_pop.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
                 self.assertIsInstance(comp_pop.verticalScrollBar(), AnimatedScrollBar)
-                self.assertIsInstance(comp_pop.itemDelegate(), _AppleComboItemDelegate)
+                self.assertIsInstance(comp_pop.itemDelegate(), _FlatComboItemDelegate)
         finally:
             if panel is not None:
                 panel.close()
@@ -550,14 +550,14 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
                             f'Tab {tab} content frame crushed vertically: {cf.height()} < {cf.minimumSizeHint().height()}',
                         )
                         if tab == 'provider':
-                            from foxo.ui.settings_window import _ApplePresetRowDelegate
+                            from foxo.ui.settings_window import _FlatPresetRowDelegate
                             self.assertTrue(win.settings_panel._ai_preset_panel.isHidden())
                             win.settings_panel._set_ai_presets_expanded(True, animate=False)
                             app.processEvents()
                             self.assertFalse(win.settings_panel._ai_preset_panel.isHidden())
                             pt = win.settings_panel._ai_preset_table
                             self.assertGreater(pt.height(), 0)
-                            self.assertIsInstance(pt.itemDelegate(), _ApplePresetRowDelegate)
+                            self.assertIsInstance(pt.itemDelegate(), _FlatPresetRowDelegate)
                             self.assertFalse(pt.horizontalHeader().isVisible())
                             self.assertTrue(pt.isColumnHidden(1))
                             self.assertTrue(pt.isColumnHidden(2))
@@ -2138,6 +2138,13 @@ class TestSpeedInterruptAndStability(unittest.TestCase):
         self.assertEqual(_clean_ocr_text('0設定', 'ja'), '設定')
         self.assertEqual(_clean_ocr_text('4衣装', 'ja'), '衣装')
         self.assertEqual(_clean_ocr_text('・,ヘッドアクセサリー', 'ja'), 'ヘッドアクセサリー')
+        self.assertEqual(_clean_ocr_text('-イベント', 'ja'), 'イベント')
+        self.assertEqual(_clean_ocr_text(':イベント', 'ja'), 'イベント')
+        self.assertEqual(_clean_ocr_text('：イベント', 'ja'), 'イベント')
+        self.assertEqual(_clean_ocr_text('"イベント', 'ja'), 'イベント')
+        self.assertEqual(_clean_ocr_text('●イベント', 'ja'), 'イベント')
+        self.assertEqual(_clean_ocr_text('*農園本部', 'ja'), '農園本部')
+        self.assertEqual(_clean_ocr_text('＊農園本部', 'ja'), '農園本部')
         self.assertEqual(_clean_ocr_text('報酬を獲得てきます9', 'ja'), '報酬を獲得てきます。')
         self.assertEqual(_clean_ocr_text('…続いて', 'ja'), '…続いて')
 
@@ -2145,11 +2152,90 @@ class TestSpeedInterruptAndStability(unittest.TestCase):
             '1回観測',
             '7日間ログインボーナス',
             '2セット効果',
+            '• 2点セット：攻撃力+10%',
+            '"イベント"詳細',
             '5種類の異なるキボ',
             '◆農園本部◆',
             '01キボ小屋',
         ]:
             self.assertEqual(_clean_ocr_text(kept, 'ja'), kept)
+
+    def test_ja_ctc_filter_blocks_simplified_chinese_in_jp_mode(self):
+        """PP-OCRv5 日文识别应通过 CTC 掩码屏蔽纯简体字（如 术/值），切至 zh-CN 时正常保留"""
+        import numpy as np
+        from foxo.config import config
+        from foxo.worker import _LangFilteredCTCDecode
+
+        class _DummyDecode:
+            def __init__(self, chars):
+                self.character = chars
+
+            def __call__(self, preds, return_word_box=False, **_kw):
+                idx = preds.argmax(axis=2)[0]
+                return [(''.join(self.character[int(i)] for i in idx if i > 0), 0.99)]
+
+        chars = ['blank'] + [f'x{i}' for i in range(10000)] + ['术', 'ボ', '值', '偵']
+        idx_shu = chars.index('术')
+        idx_bo = chars.index('ボ')
+        idx_zhi = chars.index('值')
+        idx_zhen = chars.index('偵')
+
+        preds = np.zeros((1, 2, len(chars)), dtype=np.float32)
+        preds[0, 0, idx_shu] = 0.95
+        preds[0, 0, idx_bo] = 0.80
+        preds[0, 1, idx_zhi] = 0.92
+        preds[0, 1, idx_zhen] = 0.78
+
+        decoder = _LangFilteredCTCDecode(_DummyDecode(chars))
+        orig_src = config.get('src_lang')
+        try:
+            config['src_lang'] = 'ja'
+            self.assertEqual(decoder(preds)[0][0], 'ボ偵')
+
+            config['src_lang'] = 'zh-CN'
+            self.assertEqual(decoder(preds)[0][0], '术值')
+        finally:
+            config['src_lang'] = orig_src
+
+    def test_merge_same_row_fragments_and_task_subitem_isolation(self):
+        """同行碎片（如 る(19/20)）应先拼合再过滤，任务标题与缩进/圆点子目标不得误合并"""
+        from foxo.worker import (
+            _clean_ocr_text,
+            _merge_same_row_fragments,
+            _merge_lines_into_paragraphs,
+            _strip_leading_geom_icon,
+        )
+
+        raw = [
+            ([[49.0, 0.0], [238.0, 0.0], [238.0, 26.0], [49.0, 27.0]], '作業用のキボを派遣'),
+            ([[66.0, 28.0], [408.0, 28.0], [408.0, 56.0], [66.0, 56.0]], '農園本部に作業用のキボを20体派遣す'),
+            ([[395.0, 30.0], [495.0, 29.0], [495.0, 55.0], [395.0, 56.0]], 'る(19/20)'),
+            ([[700.0, 28.0], [820.0, 28.0], [820.0, 56.0], [700.0, 56.0]], '右欄項目'),
+        ]
+        row_merged = _merge_same_row_fragments(raw, 'ja')
+        self.assertEqual(
+            [t for _, t in row_merged],
+            ['作業用のキボを派遣', '農園本部に作業用のキボを20体派遣する(19/20)', '右欄項目'],
+        )
+        para_merged = _merge_lines_into_paragraphs(row_merged)
+        self.assertEqual(
+            [t for _, t, _ in para_merged],
+            ['作業用のキボを派遣', '農園本部に作業用のキボを20体派遣する(19/20)', '右欄項目'],
+        )
+
+        # 带 ◆ 子目标在段落合并期间保留符号防误粘连，合并后再剥离单侧 ◆，对称 ◆農園本部◆ 保持完整
+        bullet_lines = [
+            ([[49.0, 0.0], [300.0, 0.0], [300.0, 26.0], [49.0, 26.0]],
+             _clean_ocr_text('作業用のキボを派遣・三', 'ja', strip_leading_geom=False)),
+            ([[49.0, 28.0], [495.0, 28.0], [495.0, 56.0], [49.0, 56.0]],
+             _clean_ocr_text('◆農園本部に作業用のキボを20体派遣する(19/20)', 'ja', strip_leading_geom=False)),
+        ]
+        bullet_merged = _merge_lines_into_paragraphs(bullet_lines)
+        self.assertEqual(
+            [_strip_leading_geom_icon(t) for _, t, _ in bullet_merged],
+            ['作業用のキボを派遣・三', '農園本部に作業用のキボを20体派遣する(19/20)'],
+        )
+        self.assertEqual(_strip_leading_geom_icon('◆農園本部◆'), '◆農園本部◆')
 
     def test_ocr_garbage_filter_rejects_zero_runs_hud_uid_and_single_char_noise(self):
         """连续 0000000、HUD 长 UID 及单字夹杂噪点应被拦截，合法含数字游戏词条须放行"""
@@ -2410,8 +2496,11 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
 
                 self.assertTrue(os.path.isfile(p_onnx))
                 self.assertTrue(os.path.isfile(p_dict))
+                self.assertEqual(os.path.basename(p_onnx), ocr_models.PPOCR_V5_REC_ONNX_NAME)
+                self.assertEqual(os.path.basename(p_dict), ocr_models.PPOCR_V5_DICT_NAME)
                 self.assertFalse(os.path.exists(p_onnx + '.tmp'))
                 self.assertTrue(ocr_models.is_japan_rec_model_ready())
+                self.assertEqual(ocr_models.get_active_ocr_model_version(), 'v5')
                 self.assertEqual(ocr_models.get_japan_rec_model_paths(), (p_onnx, p_dict))
 
     def test_ocr_models_resolves_from_bundle_dir_and_prefers_user_dir(self):
@@ -2423,6 +2512,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
         with tempfile.TemporaryDirectory() as user_dir, tempfile.TemporaryDirectory() as bundle_root:
             bundle_ocr_dir = os.path.join(bundle_root, 'models', 'ocr')
             os.makedirs(bundle_ocr_dir, exist_ok=True)
+            # 内置仅放 v4 模型时可正常回退识别为 v4
             bundle_onnx = os.path.join(bundle_ocr_dir, ocr_models.JAPAN_REC_ONNX_NAME)
             bundle_dict = os.path.join(bundle_ocr_dir, ocr_models.JAPAN_REC_DICT_NAME)
             with open(bundle_onnx, 'wb') as f:
@@ -2433,16 +2523,18 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
             with patch.object(ocr_models._config_mod, 'OCR_MODELS_DIR', user_dir), \
                  patch.object(ocr_models._config_mod, 'BUNDLE_DIR', bundle_root):
                 self.assertTrue(ocr_models.is_japan_rec_model_ready())
+                self.assertEqual(ocr_models.get_active_ocr_model_version(), 'v4')
                 self.assertEqual(ocr_models.get_japan_rec_model_paths(), (bundle_onnx, bundle_dict))
 
-                # 用户目录写入自定义模型后应优先于内置 BUNDLE_DIR
-                user_onnx = os.path.join(user_dir, ocr_models.JAPAN_REC_ONNX_NAME)
-                user_dict = os.path.join(user_dir, ocr_models.JAPAN_REC_DICT_NAME)
+                # 用户目录写入 PP-OCRv5 模型后应优先于内置 v4
+                user_onnx = os.path.join(user_dir, ocr_models.PPOCR_V5_REC_ONNX_NAME)
+                user_dict = os.path.join(user_dir, ocr_models.PPOCR_V5_DICT_NAME)
                 with open(user_onnx, 'wb') as f:
                     f.write(b'U' * (ocr_models.JAPAN_REC_MIN_BYTES + 16))
                 with open(user_dict, 'w', encoding='utf-8') as f:
                     f.write('え\nお\n')
 
+                self.assertEqual(ocr_models.get_active_ocr_model_version(), 'v5')
                 self.assertEqual(ocr_models.get_japan_rec_model_paths(), (user_onnx, user_dict))
 
     def test_foxo_spec_bundles_ocr_models_and_excludes_cache_db(self):
@@ -2452,8 +2544,12 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
         with open(spec_path, 'r', encoding='utf-8') as f:
             spec_text = f.read()
 
-        self.assertIn('japan_PP-OCRv4_rec_mobile.onnx', spec_text)
-        self.assertIn('japan_dict.txt', spec_text)
+        self.assertIn('ch_PP-OCRv5_rec_mobile.onnx', spec_text)
+        self.assertIn('ch_PP-OCRv5_det_mobile.onnx', spec_text)
+        self.assertIn('ppocrv5_dict.txt', spec_text)
+        self.assertIn('_RAPIDOCR_EXCLUDED_V4_MODELS', spec_text)
+        self.assertIn('ch_PP-OCRv4_det_infer.onnx', spec_text)
+        self.assertIn('ch_PP-OCRv4_rec_infer.onnx', spec_text)
         self.assertIn('ocr_model_files', spec_text)
         self.assertIn("if _fname.endswith('.json'):", spec_text)
 
@@ -2512,12 +2608,14 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
             config['ocr_rapid_jp_model'] = True
             with patch.object(rapidocr_onnxruntime, 'RapidOCR', side_effect=_fake_rapid), \
                  patch.object(worker_mod, 'is_directml_available', return_value=True), \
+                 patch.object(worker_mod, 'get_v5_det_model_path', return_value='/tmp/v5_det.onnx'), \
                  patch.object(worker_mod, 'get_japan_rec_model_paths', return_value=('/tmp/jp.onnx', '/tmp/jp.txt')):
                 m1 = worker_mod._get_ocr()
                 m2 = worker_mod._get_ocr()
                 self.assertIs(m1, m2)
                 self.assertEqual(len(calls), 1)
                 self.assertIs(calls[0]['use_cls'], False)
+                self.assertEqual(calls[0]['det_model_path'], '/tmp/v5_det.onnx')
                 self.assertEqual(calls[0]['rec_model_path'], '/tmp/jp.onnx')
                 self.assertEqual(calls[0]['rec_keys_path'], '/tmp/jp.txt')
                 self.assertEqual(m1.text_rec.rec_batch_num, 8)
@@ -2528,6 +2626,40 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
                 self.assertIsNot(m3, m1)
                 self.assertEqual(len(calls), 2)
                 self.assertEqual(m3.text_rec.rec_batch_num, 32)
+        finally:
+            worker_mod.reset_ocr_engine()
+            config['use_directml'] = orig_dml
+            config['ocr_rapid_jp_model'] = orig_jp
+
+    def test_get_ocr_forces_v5_when_bundled_v4_excluded(self):
+        from unittest.mock import MagicMock, patch
+        import rapidocr_onnxruntime
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        orig_dml = config.get('use_directml')
+        orig_jp = config.get('ocr_rapid_jp_model')
+        calls = []
+
+        def _fake_rapid(**kwargs):
+            calls.append(dict(kwargs))
+            m = MagicMock()
+            m.text_rec = MagicMock()
+            return m
+
+        try:
+            worker_mod.reset_ocr_engine()
+            config['use_directml'] = False
+            config['ocr_rapid_jp_model'] = False
+            with patch.object(rapidocr_onnxruntime, 'RapidOCR', side_effect=_fake_rapid), \
+                 patch.object(worker_mod, '_has_bundled_rapidocr_v4_models', return_value=False), \
+                 patch.object(worker_mod, 'get_v5_det_model_path', return_value='/tmp/v5_det.onnx'), \
+                 patch.object(worker_mod, 'get_japan_rec_model_paths', return_value=('/tmp/v5_rec.onnx', '/tmp/v5_dict.txt')):
+                worker_mod._get_ocr()
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0].get('det_model_path'), '/tmp/v5_det.onnx')
+                self.assertEqual(calls[0].get('rec_model_path'), '/tmp/v5_rec.onnx')
+                self.assertEqual(calls[0].get('rec_keys_path'), '/tmp/v5_dict.txt')
         finally:
             worker_mod.reset_ocr_engine()
             config['use_directml'] = orig_dml
@@ -2866,6 +2998,167 @@ class TestWindowModeFocusAndQualityParity(unittest.TestCase):
         with patch.object(capture_mod, 'is_window_valid', return_value=False):
             self.assertFalse(capture_mod.is_window_foreground(100))
 
+    def test_is_window_foreground_handles_same_pid_ime_null_fg_and_own_window(self):
+        import ctypes
+        from ctypes import wintypes
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from foxo import capture as capture_mod
+
+        # Z 序（由顶到底）：[ime, foxo, other, target, fg_sibling]
+        state = {
+            'fg': 200,
+            'own_pid': 9999,
+            'pids': {100: 5000, 200: 5000, 300: 7000, 400: 8000, 500: 9999},
+            'titles': {100: 'Game', 200: 'GameRenderer', 300: '', 400: 'Browser', 500: 'Foxo'},
+            'classes': {100: 'UnityWndClass', 200: 'UnityRender', 300: 'IME', 400: 'Chrome_WidgetWin_1', 500: 'Qt6QWindowIcon'},
+            'rects': {
+                100: (0, 0, 1920, 1080),
+                200: (0, 0, 1920, 1080),
+                300: (20, 20, 120, 40),
+                400: (0, 0, 1920, 1080),
+                500: (2000, 100, 900, 636),
+            },
+            'visible': {100: True, 200: True, 300: True, 400: True, 500: True},
+            'iconic': {100: False, 200: False, 300: False, 400: False, 500: False},
+            'ex_styles': {100: 0, 200: 0, 300: capture_mod.WS_EX_TOOLWINDOW, 400: 0, 500: 0},
+            'z_order': [300, 500, 100, 200],
+            'owners': {},
+            'children': set(),
+        }
+
+        def _get_ancestor(h, flags):
+            return capture_mod._hwnd_to_int(h)
+
+        def _get_window(h, cmd):
+            hi = capture_mod._hwnd_to_int(h)
+            if cmd == capture_mod.GW_OWNER:
+                return state['owners'].get(hi, 0)
+            if cmd == capture_mod.GW_HWNDPREV:
+                z = state['z_order']
+                if hi in z:
+                    idx = z.index(hi)
+                    return z[idx - 1] if idx > 0 else 0
+            return 0
+
+        def _get_pid(h, p_ptr):
+            hi = capture_mod._hwnd_to_int(h)
+            pid = state['pids'].get(hi, 0)
+            ctypes.cast(p_ptr, ctypes.POINTER(wintypes.DWORD)).contents.value = pid
+            return 1
+
+        def _get_title_len(h):
+            return len(state['titles'].get(capture_mod._hwnd_to_int(h), ''))
+
+        def _get_title(h, buf, _n):
+            t = state['titles'].get(capture_mod._hwnd_to_int(h), '')
+            buf.value = t
+            return len(t)
+
+        def _get_cls(h, buf, _n):
+            c = state['classes'].get(capture_mod._hwnd_to_int(h), '')
+            buf.value = c
+            return len(c)
+
+        fake_user32 = SimpleNamespace(
+            GetForegroundWindow=lambda: state['fg'],
+            GetAncestor=_get_ancestor,
+            GetWindow=_get_window,
+            IsChild=lambda a, b: (capture_mod._hwnd_to_int(a), capture_mod._hwnd_to_int(b)) in state['children'],
+            GetWindowThreadProcessId=_get_pid,
+            GetWindowTextLengthW=_get_title_len,
+            GetWindowTextW=_get_title,
+            GetClassNameW=_get_cls,
+            IsWindowVisible=lambda h: state['visible'].get(capture_mod._hwnd_to_int(h), False),
+            IsIconic=lambda h: state['iconic'].get(capture_mod._hwnd_to_int(h), False),
+            GetWindowLongW=lambda h, _idx: state['ex_styles'].get(capture_mod._hwnd_to_int(h), 0),
+        )
+
+        with patch.object(capture_mod, 'user32', fake_user32), \
+             patch.object(capture_mod, 'is_window_valid', return_value=True), \
+             patch.object(capture_mod, '_is_window_cloaked', return_value=False), \
+             patch.object(capture_mod, 'get_window_rect', side_effect=lambda h: state['rects'].get(int(h), (0, 0, 0, 0))), \
+             patch('foxo.capture.os.getpid', return_value=state['own_pid']):
+            # 1) 同进程渲染/子窗口获焦：视为在前台
+            self.assertTrue(capture_mod.is_window_foreground(100))
+
+            # 2) GW_OWNER / IsChild 关联窗口获焦：视为在前台
+            state['fg'] = 400
+            state['owners'][100] = 400
+            self.assertTrue(capture_mod.is_window_foreground(100))
+            state['owners'].clear()
+            state['children'].add((400, 100))
+            self.assertTrue(capture_mod.is_window_foreground(100))
+            state['children'].clear()
+
+            # 3) IME 输入法窗口在前台且目标未被其他正常窗遮挡：视为在前台
+            state['fg'] = 300
+            self.assertTrue(capture_mod.is_window_foreground(100))
+
+            # 若有第三方全屏浏览器窗在 Z 序上方遮挡目标窗，IME 在前台时也应返回 False
+            state['z_order'] = [300, 400, 100]
+            self.assertFalse(capture_mod.is_window_foreground(100))
+
+            # 4) GetForegroundWindow 返回 0 时：无遮挡返回 True，有遮挡返回 False
+            state['fg'] = 0
+            self.assertFalse(capture_mod.is_window_foreground(100))
+            state['z_order'] = [300, 100]
+            self.assertTrue(capture_mod.is_window_foreground(100))
+
+            # 5) Foxo 自身窗口在前台：在副屏未遮挡目标时返回 True，遮挡目标时返回 False
+            state['fg'] = 500
+            state['z_order'] = [500, 100]
+            self.assertTrue(capture_mod.is_window_foreground(100))
+            state['rects'][500] = (100, 100, 900, 636)
+            self.assertFalse(capture_mod.is_window_foreground(100))
+
+    def test_enum_visible_windows_filters_cloaked_own_pid_and_toolwindows(self):
+        import ctypes
+        from ctypes import wintypes
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from foxo import capture as capture_mod
+
+        entries = {
+            10: {'pid': 9999, 'cloaked': False, 'ex': 0, 'title': 'Foxo Helper'},
+            20: {'pid': 2000, 'cloaked': True, 'ex': 0, 'title': 'Hidden UWP Game'},
+            30: {'pid': 3000, 'cloaked': False, 'ex': capture_mod.WS_EX_TOOLWINDOW, 'title': 'Game Overlay Tool'},
+            40: {'pid': 4000, 'cloaked': False, 'ex': 0, 'title': 'Real Game Window'},
+        }
+
+        def _enum_windows(cb, _lparam):
+            for h in entries:
+                cb(h, 0)
+            return 1
+
+        def _get_pid(h, p_ptr):
+            hi = capture_mod._hwnd_to_int(h)
+            ctypes.cast(p_ptr, ctypes.POINTER(wintypes.DWORD)).contents.value = entries[hi]['pid']
+            return 1
+
+        def _get_title(h, buf, _n):
+            t = entries[capture_mod._hwnd_to_int(h)]['title']
+            buf.value = t
+            return len(t)
+
+        fake_user32 = SimpleNamespace(
+            EnumWindows=_enum_windows,
+            IsWindowVisible=lambda _h: True,
+            IsIconic=lambda _h: False,
+            GetWindowThreadProcessId=_get_pid,
+            GetWindowLongW=lambda h, _idx: entries[capture_mod._hwnd_to_int(h)]['ex'],
+            GetWindowTextLengthW=lambda h: len(entries[capture_mod._hwnd_to_int(h)]['title']),
+            GetWindowTextW=_get_title,
+        )
+
+        with patch.object(capture_mod, 'user32', fake_user32), \
+             patch.object(capture_mod, '_is_window_cloaked', side_effect=lambda h: entries[int(h)]['cloaked']), \
+             patch.object(capture_mod, 'get_window_rect', return_value=(0, 0, 1280, 720)), \
+             patch('foxo.capture.os.getpid', return_value=9999):
+            wins = capture_mod.enum_visible_windows()
+
+        self.assertEqual(wins, [(40, 'Real Game Window')])
+
     def test_get_window_rect_uses_dwm_bounds_and_clips_maximized_overhang(self):
         import ctypes
         from ctypes import wintypes
@@ -3020,6 +3313,23 @@ class TestWindowModeFocusAndQualityParity(unittest.TestCase):
         mock_cap.assert_not_called()
         self.assertEqual(len(ocr_inputs), 1)
         self.assertIs(ocr_inputs[0], frame)
+
+        # 3) single_shot=True 在 window 模式下即使 is_window_foreground 返回 False 也允许完成本次单页翻译
+        worker_mod.reset_dedup_state()
+        w_single = worker_mod.TranslationWorker(
+            'ja', 'zh-CN', mode='window', target_hwnd=12345,
+            initial_frame=frame, initial_rect=(10, 20, 640, 360),
+            single_shot=True,
+        )
+        single_ocr_inputs = []
+        with patch.object(worker_mod, 'is_window_valid', return_value=True), \
+             patch.object(worker_mod, 'is_window_foreground', return_value=False), \
+             patch.object(worker_mod, 'get_window_rect', return_value=(10, 20, 640, 360)), \
+             patch.object(worker_mod, '_HAS_DXGI', False), \
+             patch.object(worker_mod, '_run_ocr_on_image', side_effect=lambda im, *_a, **_kw: (single_ocr_inputs.append(im), ([], 1.0))[1]), \
+             patch.object(w_single, '_safe_capture_region', return_value=frame):
+            w_single.run()
+        self.assertEqual(len(single_ocr_inputs), 1)
         worker_mod.reset_dedup_state()
 
     def test_settings_window_pauses_inactive_window_and_uses_frame_hash(self):
@@ -3414,8 +3724,8 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                 win.close()
                 app.processEvents()
 
-    def test_apple_flat_design_system_and_rich_motion_widgets(self):
-        """全界面应采用统一 Apple 扁平层次（无 #FFFFFF 孤岛与旧橙色卡片底），并支持增强微交互动效"""
+    def test_flat_design_system_and_rich_motion_widgets(self):
+        """全界面应采用统一暖瓷扁平层次（无 #FFFFFF 孤岛与旧橙色卡片底），并支持增强微交互动效"""
         import glob
         import os
         from unittest.mock import patch
@@ -3535,8 +3845,8 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                 win.close()
                 app.processEvents()
 
-    def test_window_picker_dialog_apple_flat_and_interactions(self):
-        """选择应用窗口弹窗应采用 Apple 扁平设计：无原生水平滚动条、自绘圆角行、平滑检索与刷新"""
+    def test_window_picker_dialog_flat_and_interactions(self):
+        """选择应用窗口弹窗应采用暖瓷扁平设计：无原生水平滚动条、自绘圆角行、平滑检索与刷新"""
         from unittest.mock import patch
         from PySide6.QtCore import Qt, QEvent
         from PySide6.QtGui import QKeyEvent
@@ -3544,10 +3854,10 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
         from foxo.i18n import get_language, set_language, tr
         from foxo.ui.motion import AnimatedScrollBar
         from foxo.ui.settings_window import (
-            _AppleWindowRowDelegate,
+            _FlatWindowRowDelegate,
             _WindowPickerDialog,
         )
-        from foxo.ui.widgets import AppleSearchBar
+        from foxo.ui.widgets import FoxoSearchBar
 
         app = QApplication.instance() or QApplication([])
         long_title = 'ExpGiftia/azur-promilia-optimizer-cn: ' + '很长的游戏窗口标题测试' * 6
@@ -3571,8 +3881,8 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
             self.assertEqual(dlg.window_list.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
             self.assertIsInstance(dlg.window_list.verticalScrollBar(), AnimatedScrollBar)
             self.assertIsInstance(dlg.window_list.horizontalScrollBar(), AnimatedScrollBar)
-            self.assertIsInstance(dlg.window_list.itemDelegate(), _AppleWindowRowDelegate)
-            self.assertIsInstance(dlg.search_bar, AppleSearchBar)
+            self.assertIsInstance(dlg.window_list.itemDelegate(), _FlatWindowRowDelegate)
+            self.assertIsInstance(dlg.search_bar, FoxoSearchBar)
             self.assertEqual(dlg.refresh_btn._kind, 'refresh')
             self.assertEqual(dlg.window_list.count(), 3)
             self.assertEqual(dlg.window_list.currentRow(), 0)

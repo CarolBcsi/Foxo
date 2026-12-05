@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.2.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.2.0">
+<img src="https://img.shields.io/badge/Version-v0.3.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.3.0">
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-21833B?style=flat-square&labelColor=1D1D1F" alt="MIT License"></a>
 
 </div>
@@ -48,26 +48,26 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 | Component | Default Setting | Behavior |
 | :--- | :--- | :--- |
 | **OCR Resolution** | Fullscreen `1280 px` / Subtitle `896 px` | Crisp small outlined text; `unclip_ratio=15/14` + box tightening match native glyph height |
-| **GPU & FP16 JP OCR** | `DirectML GPU FP16` + `japan_PP-OCRv4` | Auto-prioritizes 6-bucket FP16 GPU recognition + box-level dirty-rect reuse; falls back cleanly to WinRT |
+| **GPU & FP16 JP OCR** | `DirectML GPU FP16` + `PP-OCRv5 Mobile` | Auto-prioritizes 6-bucket FP16 GPU recognition, `cp932` CTC filter & box reuse; falls back cleanly to WinRT |
 | **Cadence & Focus Gate** | Fullscreen `150 ms` / Subtitle `100 ms` / Stable `500 ms` | DXGI unchanged skip + OpenCV SIMD dirty rects; auto-pauses & clears when target window loses focus |
 | **Adaptive Streaming AI** | `8` max concurrent · `6` short items/chunk | Express lane + static system prefix sharing **Prompt Cache**, auto-merging batches under high TTFT |
 | **Game Pack** | `azur_promilia` (`v1.6.2`, `86%` fuzzy threshold) | `528` AI core terms + `1,777` skill/anima/gear/dish/kibo/talent direct replacements resolved at 0ms |
 
 ### DirectML FP16 GPU Acceleration & Hybrid OCR
 
-- **FP16 6-Bucket Fixed-Shape Inference (`ocr_directml_fp16=True`)**: Ships with `japan_PP-OCRv4_rec_mobile_fp16.onnx` (~`49%` smaller, auto-falling back to FP32 if needed while keeping `det` in FP32 for recall). Recognized text lines are grouped into `6` pre-warmed fixed-shape buckets (narrow `8x` `320/512/640`, wide `4x` `896/1152/1536`) with preallocated tensor buffers and box-level dirty-rect skipping to eliminate stalls across menu changes.
-- **Smart Routing & Bundled Models (`ocr_engine='auto'`)**: Automatically prioritizes RapidOCR DirectML GPU (NVIDIA / AMD / Intel) when available, falling back seamlessly to zero-VRAM Windows WinRT OCR (with large-frame tiling) or CPU RapidOCR. The standalone `Foxo.exe` pre-bundles DirectML and the Japanese PP-OCRv4 FP16/FP32 weights; source users can also pull weights in **Settings -> Performance**.
+- **FP16 6-Bucket Fixed-Shape Inference (`ocr_directml_fp16=True`)**: Ships with `ch_PP-OCRv5_rec_mobile_fp16.onnx` (~`49%` smaller, auto-falling back to FP32 if needed while keeping `ch_PP-OCRv5_det_mobile.onnx` in FP32 for recall). Recognized text lines are grouped into `6` pre-warmed fixed-shape buckets (narrow `8x` `320/512/640`, wide `4x` `896/1152/1536`) with preallocated tensor buffers, `cp932` CTC character filtering in Japanese mode, same-row fragment merging, and box-level dirty-rect skipping to boost outlined text accuracy and eliminate menu stalls.
+- **Smart Routing & Bundled Models (`ocr_engine='auto'`)**: Automatically prioritizes RapidOCR DirectML GPU (NVIDIA / AMD / Intel) with local PP-OCRv5 weights (keeping v4 fallback), falling back seamlessly to zero-VRAM Windows WinRT OCR (with large-frame tiling) or CPU RapidOCR. The standalone `Foxo.exe` pre-bundles DirectML and the PP-OCRv5 Mobile FP16/FP32 weights; source users can also pull weights in **Settings -> Performance**.
 
 ### Online / Offline Dual Mode, L1+WAL Cache & `rapidfuzz` Packs
 
 - **Online / Offline Local Mode (`translation_mode`)**: Switch instantly on the Home bar. **Local** mode makes zero network API calls and resolves text strictly via the active game pack, general dictionary, and local cache (leaving misses untouched).
 - **2,048-Entry Memory L1 LRU + SQLite WAL Cache**: Hot lookups resolve directly from an in-memory `OrderedDict` with deferred `last_used_at` batch writeback, AI/MT `tier` isolation, and true LRU eviction; inspect real disk usage and run `VACUUM` cleanup under **Settings -> Performance**.
-- **`rapidfuzz` C++ SIMD & Noise Cleaning**: Fuzzy/prefix matching and cross-frame retention checks use `rapidfuzz.distance.Indel` (~`53x` faster than pure Python, with `SequenceMatcher` fallback); `ocr_winrt.py` trims leading UI icon misreads while `worker.py` isolates standalone stat lines, joins short trailing continuations, and blocks `0000000` / long HUD UID artifacts.
+- **`rapidfuzz` C++ SIMD & Noise Cleaning**: Fuzzy/prefix matching and cross-frame retention checks use `rapidfuzz.distance.Indel` (~`53x` faster than pure Python, with `SequenceMatcher` fallback); `ocr_winrt.py` trims leading UI icon misreads while `worker.py` isolates standalone stat lines, merges same-row fragments with left-edge alignment anchoring, preserves quest `◆` bullets, and blocks `0000000` / long HUD UID artifacts.
 
 ### Adaptive Streaming AI, Flat Single-Window UI & Tray Residency
 
 - **Adaptive AI Concurrency & Live Benchmark**: Deterministic cross-screen System Prompt prefixes maximize server **Prompt Cache** hits while per-chunk single-pass regex injects only relevant terms, with automatic `response_format=json_object` fallback and in-flight HTTP socket preemption on scene cuts. Click **Test JP -> ZH** to benchmark live `TTFT`, `tok/s`, and duration.
-- **Flat `900x636` Single-Window UI & Tray Minimize**: Built on a pure flat warm porcelain canvas (`#FFF4F0`), layered surfaces (`#F9ECE6` / `#FDF8F5`), System Orange (`#FF9500`) accents, and a flat `FO / XO` vector mark. Top tabs slide smoothly between the Home workbench and Settings; includes a searchable Apple-style Window Picker and minimizes to the Windows system tray on close.
+- **Flat `900x636` Single-Window UI & Tray Minimize**: Built on a pure flat warm porcelain canvas (`#FFF4F0`), layered surfaces (`#F9ECE6` / `#FDF8F5`), System Orange (`#FF9500`) accents, and a flat `FO / XO` vector mark. Top tabs slide smoothly between the Home workbench and Settings; includes a searchable flat Window Picker and minimizes to the Windows system tray on close.
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -96,7 +96,7 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 - **OS**: Windows 10 (2004+) / Windows 11
 - **Python**: 3.9+ (when running from source)
 - **OCR & Optional GPU Acceleration**:
-  - Install `onnxruntime-directml>=1.19.0` with the bundled or downloaded Japanese PP-OCRv4 models (`models/ocr/`) for GPU-accelerated stylized-font OCR;
+  - Install `onnxruntime-directml>=1.19.0` with the bundled or downloaded PP-OCRv5 Mobile models (`models/ocr/`) for GPU-accelerated stylized-font OCR and `cp932` character filtering;
   - Or install the Windows **Japanese** language pack to enable native VRAM-free WinRT OCR; otherwise Foxo falls back automatically to CPU RapidOCR.
 
 ### Run from Source
@@ -119,7 +119,7 @@ python -m foxo
 
 ### Portable Single-File Executable (`Foxo.exe`)
 
-- Building with `pyinstaller foxo.spec --clean --noconfirm` produces a standalone `dist/Foxo.exe` with DirectML and the Japanese PP-OCRv4 (FP16 / FP32) models and dictionary pre-bundled — double-click `Foxo.exe` to run immediately without Python or extra downloads.
+- Building with `pyinstaller foxo.spec --clean --noconfirm` produces a standalone `dist/Foxo.exe` with DirectML and the PP-OCRv5 Mobile (FP16 / FP32) models and dictionary pre-bundled — double-click `Foxo.exe` to run immediately without Python or extra downloads.
 - On first launch, built-in `data/**/*.json` dictionaries and game packs are seeded beside `Foxo.exe` without overwriting user modifications; `config.json` and `translate_cache.db` stay portable in the executable folder.
 - The **About** page supports checking and installing updates from GitHub official releases with automatic mirror fallback.
 
@@ -216,7 +216,7 @@ Foxo/
 │   ├── hotkey.py                # Customizable global hotkeys (F6-F9), conflict check & suspend/resume
 │   ├── ocr_winrt.py             # Persistent WinRT OCR loop & leading icon token trimming
 │   ├── ocr_advanced.py          # Multi-scale RapidOCR, DirectML safety & temporal filter
-│   ├── ocr_models.py            # DirectML FP16/FP32 detection & JP PP-OCRv4 mirror downloader
+│   ├── ocr_models.py            # DirectML FP16/FP32 detection & PP-OCRv5 mirror downloader
 │   ├── color_sampler.py         # Perimeter median bg sampling, inner-corner sample & WCAG ink
 │   ├── game_pack.py             # rapidfuzz 3-tier game pack engine, prefix completion & reference loader
 │   ├── translation.py           # Providers, static+dynamic glossary, TTFT-adaptive AI & Socket cancel
@@ -240,7 +240,7 @@ Foxo/
 │   │   └── azur_promilia.json   # Azur Promilia (JP) terms & description pack (v1.6.2)
 │   └── references/
 │       └── azur_promilia.json   # Azur Promilia BWIKI reference dataset (1,758 entries)
-├── models/                      # Bundled & on-demand JP PP-OCRv4 FP16/FP32 ONNX models
+├── models/                      # Bundled & on-demand PP-OCRv5 Mobile FP16/FP32 ONNX models
 ├── assets/                      # Runtime icons, fonts & provider emblems
 ├── tests/                       # pytest unit tests & OCR benchmarks
 ├── foxo.spec                    # PyInstaller single-file build spec

@@ -1,12 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for Foxo v0.2.0 (单文件 Foxo.exe)"""
+"""PyInstaller spec for Foxo v0.3.0 (单文件 Foxo.exe)"""
 
 import os
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
 PROJ = os.path.abspath('.')
 
-rapidocr_datas = collect_data_files('rapidocr_onnxruntime')
+# 排除 rapidocr_onnxruntime 自带通用 v4 det/rec（~14.88 MB），保留 config.yaml 与轻量方向分类器 cls
+_RAPIDOCR_EXCLUDED_V4_MODELS = {'ch_PP-OCRv4_det_infer.onnx', 'ch_PP-OCRv4_rec_infer.onnx'}
+rapidocr_datas = [
+    (_src, _dst) for _src, _dst in collect_data_files('rapidocr_onnxruntime')
+    if os.path.basename(_src) not in _RAPIDOCR_EXCLUDED_V4_MODELS
+]
 onnxrt_datas = collect_data_files('onnxruntime')
 onnxrt_bins = collect_dynamic_libs('onnxruntime')
 rapidfuzz_bins = collect_dynamic_libs('rapidfuzz')
@@ -24,18 +29,24 @@ if os.path.isdir(_data_root):
 # 收集预置 OCR 模型与词典（models/ocr/*.onnx, *.txt），使单文件 Foxo.exe 开箱即用无需二次下载
 ocr_model_files = []
 _ocr_model_root = os.path.join(PROJ, 'models', 'ocr')
-_required_jp_onnx = os.path.join(_ocr_model_root, 'japan_PP-OCRv4_rec_mobile.onnx')
-_required_jp_dict = os.path.join(_ocr_model_root, 'japan_dict.txt')
+_required_jp_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_rec_mobile.onnx')
+_required_v5_det_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_det_mobile.onnx')
+_required_jp_dict = os.path.join(_ocr_model_root, 'ppocrv5_dict.txt')
 if os.environ.get('FOXO_ALLOW_MISSING_OCR_MODEL') != '1':
     if not (os.path.isfile(_required_jp_onnx) and os.path.getsize(_required_jp_onnx) >= 1_000_000):
         raise FileNotFoundError(
-            f'缺少预置日文识别模型或文件不完整: {_required_jp_onnx}。'
+            f'缺少预置 PP-OCRv5 识别模型或文件不完整: {_required_jp_onnx}。'
             '请先在「设置 -> 性能」下载模型或放入 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+        )
+    if not (os.path.isfile(_required_v5_det_onnx) and os.path.getsize(_required_v5_det_onnx) >= 1_000_000):
+        raise FileNotFoundError(
+            f'缺少预置 PP-OCRv5 检测模型或文件不完整: {_required_v5_det_onnx}。'
+            '请确保 ch_PP-OCRv5_det_mobile.onnx 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
         )
     if not (os.path.isfile(_required_jp_dict) and os.path.getsize(_required_jp_dict) > 0):
         raise FileNotFoundError(
-            f'缺少预置日文识别词典: {_required_jp_dict}。'
-            '请确保 japan_dict.txt 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+            f'缺少预置 PP-OCRv5 识别词典: {_required_jp_dict}。'
+            '请确保 ppocrv5_dict.txt 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
         )
 
 if os.path.isdir(_ocr_model_root):

@@ -106,6 +106,7 @@ try:
         is_japan_rec_model_ready,
         get_fp16_sibling_path,
         get_det_fp16_model_path,
+        get_v5_det_model_path,
     )
 except ImportError:
     def is_directml_available():
@@ -123,6 +124,9 @@ except ImportError:
     def get_det_fp16_model_path():
         return None
 
+    def get_v5_det_model_path():
+        return None
+
 _ocr_lock = threading.RLock()
 
 # 语言字符判定与 OCR 噪点清洗正则
@@ -136,8 +140,9 @@ _re_real_ja = re.compile(
     r'[\u3040-\u3096\u30A1-\u30FA\u31F0-\u31FF\uFF66-\uFF9D\u4E00-\u9FFF\u3400-\u4DBF]'
 )
 _re_lead_icon_punct = re.compile(
-    r'^[・•·,，.。、?？+＋=＝~～\-ー―々ゞ\)）]+\s*(?=[\u3040-\u30FF\u4E00-\u9FFF])'
+    r'^[・•·,，.。、:：*＊?？+＋=＝~～\-ー―々ゞ\)）]+\s*(?=[\u3040-\u30FF\u4E00-\u9FFF])'
 )
+_LEAD_GEOM_ICON_CHARS = frozenset('●○◆◇■□▲△▼▽★☆✦✧❖▶▷►▻▸◂◀◁◎〇')
 _re_ja_counter = re.compile(
     r'^(?:セット|回|日|個|ヶ|ヵ|つ|種|体|枚|人|名|位|章|話|幕|節|層|階|段|級|等|星|連|'
     r'秒|分|時|週|月|年|倍|万|千|百|本|匹|頭|羽|冊|着|点|件|枠|番|号|式|型|列|行|戦|勝|敗|円|次|'
@@ -552,13 +557,18 @@ def _match_prev_anchored_items(to_translate, prev_anchored, pos_tol=18.0, fuzzy_
                 score = max(ratio, 0.85 if one_char_jitter else ratio) - (
                     abs(cx - float(prev['cx'])) + abs(cy - float(prev['cy']))
                 ) * 0.001
-            elif same_row_overlap and min(len(norm), len(p_norm)) >= 6:
+            elif (same_row_overlap or (
+                abs(x1 - px1) <= max(20.0, ph * 1.2)
+                and abs(cy - float(prev['cy'])) <= max(pos_tol, ph * 0.90)
+            )) and min(len(norm), len(p_norm)) >= 6:
                 if cur_digits and prev_digits and cur_digits != prev_digits:
                     continue
                 ratio, matched_chars = _text_sim_and_matched(norm, p_norm)
                 contain = matched_chars / float(min(len(norm), len(p_norm)))
+                if cur_digits == prev_digits and ratio >= 0.78:
+                    eff_sim = ratio
                 # 仅在噪声截断或等长抖动时启用包含度复用；字幕打字机显著变长时允许重新翻译
-                if len(norm) <= len(p_norm) + 2:
+                elif len(norm) <= len(p_norm) + 2:
                     if ratio < 0.72 and contain < 0.72:
                         continue
                     eff_sim = max(ratio, contain)
@@ -702,16 +712,32 @@ def _infer_box_alignments(to_translate):
     return results
 
 
-def _clean_ocr_text(text, src_lang='ja'):
+def _strip_leading_geom_icon(text):
+    """剥离行首单侧几何装饰符（如 ● / ◆），保留首尾对称标题装饰（如 ◆農園本部◆）"""
+    s = str(text or '').strip()
+    if len(s) >= 2 and s[0] in _LEAD_GEOM_ICON_CHARS and s[-1] != s[0]:
+        after_geom = s[1:].lstrip()
+        if after_geom and _re_japanese_full.match(after_geom[0]):
+            return after_geom
+    return s
+
+
+def _clean_ocr_text(text, src_lang='ja', strip_leading_geom=True):
     """清洗 OCR 行首图标误识数字/标点及敬体句末误识 9/0，保留合法量词与词库精确词条"""
     if not text:
         return ''
     s = str(text).strip()
     if not s:
         return ''
-    if lookup_glossary_fast(s) is not None:
+    if lookup_glossary_fast(s, allow_leading_strip=False) is not None:
         return s
     if src_lang in ('ja', 'auto'):
+        if len(s) >= 2 and s[0] in ('"', "'") and s[0] not in s[1:]:
+            after_quote = s[1:].lstrip()
+            if after_quote and _re_japanese_full.match(after_quote[0]):
+                s = after_quote
+        if strip_leading_geom:
+            s = _strip_leading_geom_icon(s)
         s = _re_lead_icon_punct.sub('', s).strip()
         if re.match(r'^[0-9][\u3040-\u30FF\u4E00-\u9FFF]', s):
             rest = s[1:]
@@ -989,6 +1015,71 @@ def _is_untranslated_echo(orig_text, translated, src_lang, dest_lang):
     return False
 
 
+def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
+    """将同一水平基线上被 DBNet 横向切碎的紧邻片段框合并成完整一行（不跨越双栏远距）"""
+    if not boxes_texts or len(boxes_texts) <= 1:
+        return list(boxes_texts or [])
+
+    items = []
+    for box, text in boxes_texts:
+        t = str(text or '').strip()
+        if not t or not box:
+            continue
+        x1, y1, x2, y2, w, h = _box_rect(box)
+        items.append({
+            'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
+            'h': h, 'cy': (y1 + y2) / 2.0, 'text': t,
+        })
+    if len(items) <= 1:
+        return list(boxes_texts)
+
+    items.sort(key=lambda it: (it['x1'], it['cy']))
+    rows = []
+    for it in items:
+        best_row = None
+        best_score = None
+        for r in rows:
+            min_h = max(1.0, min(it['h'], r['h']))
+            max_h = max(1.0, max(it['h'], r['h']))
+            cy_diff = abs(it['cy'] - r['cy'])
+            if cy_diff > min_h * 0.40:
+                continue
+            if abs(it['h'] - r['h']) / max_h > 0.40:
+                continue
+            gap_x = it['x1'] - r['x2']
+            if gap_x < -min_h * 0.85 or gap_x > max_h * 0.75:
+                continue
+            cand = (cy_diff, abs(gap_x))
+            if best_score is None or cand < best_score:
+                best_score = cand
+                best_row = r
+
+        if best_row is not None:
+            prev_t = best_row['text']
+            cur_t = it['text']
+            gap_x = it['x1'] - best_row['x2']
+            if (prev_t and cur_t and gap_x > 1.0
+                    and ord(prev_t[-1]) < 128 and prev_t[-1].isalnum()
+                    and ord(cur_t[0]) < 128 and cur_t[0].isalnum()):
+                best_row['text'] = prev_t + ' ' + cur_t
+            else:
+                best_row['text'] = prev_t + cur_t
+            best_row['x1'] = min(best_row['x1'], it['x1'])
+            best_row['y1'] = min(best_row['y1'], it['y1'])
+            best_row['x2'] = max(best_row['x2'], it['x2'])
+            best_row['y2'] = max(best_row['y2'], it['y2'])
+            best_row['h'] = max(1.0, best_row['y2'] - best_row['y1'])
+            best_row['cy'] = (best_row['y1'] + best_row['y2']) / 2.0
+        else:
+            rows.append(dict(it))
+
+    rows.sort(key=lambda r: (r['y1'], r['x1']))
+    return [
+        ([[r['x1'], r['y1']], [r['x2'], r['y1']], [r['x2'], r['y2']], [r['x1'], r['y2']]], r['text'])
+        for r in rows
+    ]
+
+
 def _merge_lines_into_paragraphs(boxes_texts):
     """将相邻多行文本合并为段落 - 支持日文/中文/英文自适应相对行距"""
     if len(boxes_texts) <= 1:
@@ -1146,6 +1237,8 @@ def _merge_lines_into_paragraphs(boxes_texts):
                 continue
             if _ends_with_sentence(prev['text']) and not line_lower:
                 continue
+            if prev['w'] <= line['w'] * 0.65 and (line['x1'] - prev['x1']) >= h_avg * 0.45:
+                continue
             if not _text_compatible(prev['text'], line['text']):
                 continue
 
@@ -1252,6 +1345,54 @@ class _BucketGroupedTextRec:
         return rec_res, elapse
 
 
+_JA_CTC_EXTRA_ALLOWED_CHARS = frozenset('—•·～〜♥♡♦✦✧▶▷►▻▸◂◀◁')
+
+
+class _LangFilteredCTCDecode:
+    """在 PP-OCRv5 多语大词表做日文识别时，屏蔽纯简体中文独有字与 emoji，防止 キボ -> キ术 / 偵察 -> 值察 等误识"""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self._ja_invalid_mask = None
+        chars = getattr(inner, 'character', None)
+        if chars and len(chars) > 10000:
+            mask = np.zeros(len(chars), dtype=bool)
+            for idx, ch in enumerate(chars):
+                if idx == 0 or not ch or ch == ' ' or ch in _JA_CTC_EXTRA_ALLOWED_CHARS:
+                    continue
+                try:
+                    ch.encode('cp932')
+                except UnicodeEncodeError:
+                    mask[idx] = True
+            if mask.any():
+                self._ja_invalid_mask = mask
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def __call__(self, preds, return_word_box=False, **kwargs):
+        if (self._ja_invalid_mask is not None
+                and config.get('src_lang', 'ja') == 'ja'
+                and isinstance(preds, np.ndarray)
+                and preds.ndim == 3
+                and preds.shape[2] == len(self._ja_invalid_mask)):
+            masked = preds.copy()
+            masked[:, :, self._ja_invalid_mask] = -1.0
+            return self._inner(masked, return_word_box, **kwargs)
+        return self._inner(preds, return_word_box, **kwargs)
+
+
+def _install_ja_ctc_filter(model):
+    if model is None:
+        return
+    for attr_name in ('text_rec', 'text_recognizer'):
+        rec_obj = getattr(model, attr_name, None)
+        if rec_obj is not None and hasattr(rec_obj, 'postprocess_op'):
+            op = rec_obj.postprocess_op
+            if op is not None and not isinstance(op, _LangFilteredCTCDecode):
+                rec_obj.postprocess_op = _LangFilteredCTCDecode(op)
+
+
 def _install_dml_bucket_grouping(model, use_dml):
     if not use_dml or model is None:
         return
@@ -1269,15 +1410,32 @@ def reset_ocr_engine():
         _state.ocr_model_sig = None
 
 
+def _has_bundled_rapidocr_v4_models() -> bool:
+    """检查 rapidocr_onnxruntime 包内是否仍保留默认 v4 det/rec 模型（单文件打包版已剔除减重）"""
+    try:
+        import os
+        import rapidocr_onnxruntime
+        models_dir = os.path.join(os.path.dirname(rapidocr_onnxruntime.__file__), 'models')
+        return (
+            os.path.isfile(os.path.join(models_dir, 'ch_PP-OCRv4_det_infer.onnx'))
+            and os.path.isfile(os.path.join(models_dir, 'ch_PP-OCRv4_rec_infer.onnx'))
+        )
+    except Exception:
+        return False
+
+
 def _get_ocr():
     with _ocr_lock:
         use_dml = bool(config.get('use_directml', True)) and is_directml_available()
-        use_jp = bool(config.get('ocr_rapid_jp_model', True))
+        has_v4_default = _has_bundled_rapidocr_v4_models()
+        use_jp = bool(config.get('ocr_rapid_jp_model', True)) or (not has_v4_default)
         use_fp16 = use_dml and bool(config.get('ocr_directml_fp16', True))
         jp_onnx, jp_dict = get_japan_rec_model_paths() if use_jp else (None, None)
+        v5_det_onnx = get_v5_det_model_path() if use_jp else None
         effective_rec_onnx = get_fp16_sibling_path(jp_onnx) if (use_fp16 and jp_onnx) else jp_onnx
-        det_fp16_onnx = get_det_fp16_model_path() if use_fp16 else None
-        sig = (use_dml, effective_rec_onnx, jp_dict, det_fp16_onnx)
+        det_fp16_onnx = None if v5_det_onnx else (get_det_fp16_model_path() if use_fp16 else None)
+        effective_det_onnx = v5_det_onnx or det_fp16_onnx
+        sig = (use_dml, effective_rec_onnx, jp_dict, effective_det_onnx)
 
         if _state.ocr_model is None or _state.ocr_model_sig != sig:
             from rapidocr_onnxruntime import RapidOCR
@@ -1285,8 +1443,8 @@ def _get_ocr():
                 'use_cls': False,
                 'print_verbose': False,
             }
-            if det_fp16_onnx:
-                rapid_kwargs['det_model_path'] = det_fp16_onnx
+            if effective_det_onnx:
+                rapid_kwargs['det_model_path'] = effective_det_onnx
             if effective_rec_onnx:
                 rapid_kwargs['rec_model_path'] = effective_rec_onnx
                 if jp_dict:
@@ -1298,6 +1456,8 @@ def _get_ocr():
                 if fp16_active:
                     print(f'[OCR] 加载 DirectML FP16 模型失败，回退 FP32 模型: {e}')
                     fp32_kwargs = {'use_cls': False, 'print_verbose': False}
+                    if v5_det_onnx:
+                        fp32_kwargs['det_model_path'] = v5_det_onnx
                     if jp_onnx:
                         fp32_kwargs['rec_model_path'] = jp_onnx
                         if jp_dict:
@@ -1305,13 +1465,13 @@ def _get_ocr():
                     try:
                         _state.ocr_model = RapidOCR(**fp32_kwargs)
                     except Exception as e2:
-                        if jp_onnx:
-                            print(f'[OCR] 加载日文模型失败，回退默认模型: {e2}')
+                        if has_v4_default and (jp_onnx or v5_det_onnx):
+                            print(f'[OCR] 加载日文增强模型失败，回退默认模型: {e2}')
                             _state.ocr_model = RapidOCR(use_cls=False, print_verbose=False)
                         else:
                             raise
-                elif jp_onnx:
-                    print(f'[OCR] 加载日文模型失败，回退默认模型: {e}')
+                elif has_v4_default and (jp_onnx or v5_det_onnx):
+                    print(f'[OCR] 加载日文增强模型失败，回退默认模型: {e}')
                     _state.ocr_model = RapidOCR(use_cls=False, print_verbose=False)
                 else:
                     raise
@@ -1328,6 +1488,7 @@ def _get_ocr():
                     model.text_recognizer.rec_batch_num = _DML_REC_NARROW_BATCH if use_dml else 32
             except Exception:
                 pass
+            _install_ja_ctc_filter(model)
             _install_dml_bucket_grouping(model, use_dml)
             _state.ocr_model_sig = sig
         return _state.ocr_model
@@ -1915,7 +2076,7 @@ class TranslationWorker(QThread):
                 if not is_window_valid(self.target_hwnd):
                     self._clear_overlay_and_state('目标窗口已最小化或关闭，等待恢复...')
                     return
-                if not is_window_foreground(self.target_hwnd):
+                if not self.single_shot and not is_window_foreground(self.target_hwnd):
                     self._clear_overlay_and_state('目标窗口未在前台，已暂停翻译')
                     return
                 x, y, w, h = get_window_rect(self.target_hwnd)
@@ -2086,9 +2247,8 @@ class TranslationWorker(QThread):
             if self._abort:
                 return
 
-            # === 3. 过滤（不误杀同文本在不同位置的多个按钮）===
-            to_translate = []
-            raw_texts = []
+            # === 3. 先拼合同水平基线的横向碎片，再清洗过滤（防止尾部短碎片如「る(19/20)」被单字噪点过滤器误杀）===
+            conf_filtered = []
             conf_thresh = _to_float(config.get('ocr_conf_threshold', 40), 100, 0.4)
 
             for box, text, conf in normalized_ocr:
@@ -2100,7 +2260,14 @@ class TranslationWorker(QThread):
                     continue
                 if conf_f < conf_thresh:
                     continue
-                text_key = _clean_ocr_text(text, self.src_lang)
+                conf_filtered.append((box, text))
+
+            conf_filtered = _merge_same_row_fragments(conf_filtered, self.src_lang)
+
+            to_translate = []
+            raw_texts = []
+            for box, text in conf_filtered:
+                text_key = _clean_ocr_text(text, self.src_lang, strip_leading_geom=False)
                 if not text_key or not _should_translate(text_key, self.src_lang, self.dest_lang):
                     continue
                 raw_texts.append(text_key)
@@ -2172,7 +2339,7 @@ class TranslationWorker(QThread):
             else:
                 self.recheck_needed.emit()
 
-            # === 3.5 合并相邻行成段落，并记录原始单行高度与行数供覆盖层自适应排版 ===
+            # === 3.5 纵向合并相邻行成段落，最后剥离单侧行首几何符号 ===
             raw_line_boxes = [b for b, _ in to_translate]
             line_metas = []
             if config.get('sentence_mode', False) and self.mode == 'region':
@@ -2184,6 +2351,8 @@ class TranslationWorker(QThread):
                               [max(xs), max(ys)], [min(xs), max(ys)]]
                 sep = '' if self.src_lang in ('ja', 'zh-CN', 'ko') else ' '
                 merged_text = sep.join(all_texts)
+                if self.src_lang in ('ja', 'auto'):
+                    merged_text = _strip_leading_geom_icon(merged_text)
                 line_hs = [
                     max(1.0, float(max(p[1] for p in b) - min(p[1] for p in b)))
                     for b in all_boxes
@@ -2195,6 +2364,8 @@ class TranslationWorker(QThread):
                 merged = _merge_lines_into_paragraphs(to_translate)
                 to_translate = []
                 for m_box, m_text, indices in merged:
+                    if self.src_lang in ('ja', 'auto'):
+                        m_text = _strip_leading_geom_icon(m_text)
                     to_translate.append((m_box, m_text))
                     line_hs = [
                         max(1.0, float(max(p[1] for p in raw_line_boxes[idx]) - min(p[1] for p in raw_line_boxes[idx])))

@@ -47,7 +47,7 @@ def render_logo_pixmap(size=256):
     # 5. 右下 O
     logo_path.addRoundedRect(QRectF(0.568 * s, 0.564 * s, 0.200 * s, 0.212 * s), 0.100 * s, 0.100 * s)
 
-    # 纯平单色等宽线条（Apple System Orange #FF9500，无渐变无高光）
+    # 纯平单色等宽线条（Foxo 暖橙 #FF9500，无渐变无高光）
     flat_pen = QPen(QColor('#FF9500'), s * 0.056, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     painter.setBrush(Qt.NoBrush)
     painter.setPen(flat_pen)

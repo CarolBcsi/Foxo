@@ -1,8 +1,8 @@
 """Foxo 极简高端 UI 动效组件库（纯 QPainter 自绘 + 60fps 属性动画，零 Windows 透明残影）
 
-视觉语言（Apple Flat Minimalist - Warm Cream & System Orange）：
+视觉语言（Flat Minimalist - Warm Cream & Amber Orange）：
   - 基底：纯平暖白画布 (#FFF4F0) + 柔和分层表面 (#F9ECE6 / #FDF8F5) + 极细边框 (#EADAD3 / #DECBC2)
-  - 主色：Apple 墨黑字 (#1D1D1F / #57534E / #8A827C) + 克制 System Orange 强调 (#FF9500 / #C46A00)
+  - 主色：暖墨黑字 (#1D1D1F / #57534E / #8A827C) + 克制暖橙强调 (#FF9500 / #C46A00)
   - 动效：所有按钮、切换器、滑块、卡片、导航与状态均由 QPropertyAnimation / QVariantAnimation 驱动
 """
 
@@ -216,8 +216,8 @@ QAbstractItemView::item {
 """
 
 
-class _AppleComboItemDelegate(QStyledItemDelegate):
-    """Apple 扁平下拉选项与补全项自绘代理（无原生灰框、圆角胶囊高亮与右侧橙色对勾）"""
+class _FlatComboItemDelegate(QStyledItemDelegate):
+    """极简扁平下拉选项与补全项自绘代理（无原生灰框、圆角胶囊高亮与右侧橙色对勾）"""
 
     ROW_HEIGHT = 34
 
@@ -283,8 +283,8 @@ class _AppleComboItemDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class _ApplePopoverFrameFilter(QObject):
-    """为 QComboBoxPrivateContainer / QCompleter 弹出浮层自绘 Apple 圆角柔影卡片"""
+class _FlatPopoverFrameFilter(QObject):
+    """为 QComboBoxPrivateContainer / QCompleter 弹出浮层自绘圆角柔影卡片"""
 
     SHADOW_MARGIN = 6
     INNER_PAD = 4
@@ -352,9 +352,9 @@ def _position_combobox_popup(combo: QComboBox):
     if container is None:
         return
 
-    sm = _ApplePopoverFrameFilter.SHADOW_MARGIN
-    tm = _ApplePopoverFrameFilter.TOTAL_MARGIN
-    row_h = _AppleComboItemDelegate.ROW_HEIGHT
+    sm = _FlatPopoverFrameFilter.SHADOW_MARGIN
+    tm = _FlatPopoverFrameFilter.TOTAL_MARGIN
+    row_h = _FlatComboItemDelegate.ROW_HEIGHT
 
     count = max(1, combo.count())
     max_vis = max(1, min(count, combo.maxVisibleItems() or 10, 10))
@@ -461,7 +461,7 @@ def apply_light_theme(app):
 
 
 def style_combobox_popup(combo: QComboBox):
-    """将 QComboBox 弹出列表统一为 Apple 圆角卡片浮层（透明外壳 + 自绘代理 + 平滑滚动）"""
+    """将 QComboBox 弹出列表统一为扁平圆角卡片浮层（透明外壳 + 自绘代理 + 平滑滚动）"""
     try:
         opt = QStyleOptionComboBox()
         opt.initFrom(combo)
@@ -482,8 +482,8 @@ def style_combobox_popup(combo: QComboBox):
     view.setUniformItemSizes(True)
     view.setFocusPolicy(Qt.NoFocus)
     view.setMouseTracking(True)
-    if not isinstance(view.itemDelegate(), _AppleComboItemDelegate):
-        view.setItemDelegate(_AppleComboItemDelegate(view, combo=combo))
+    if not isinstance(view.itemDelegate(), _FlatComboItemDelegate):
+        view.setItemDelegate(_FlatComboItemDelegate(view, combo=combo))
     attach_smooth_scroll(view)
 
     view.setAutoFillBackground(False)
@@ -509,18 +509,18 @@ def style_combobox_popup(combo: QComboBox):
                 ch.setMaximumHeight(0)
         lay = container.layout()
         if lay is not None:
-            tm = _ApplePopoverFrameFilter.TOTAL_MARGIN
+            tm = _FlatPopoverFrameFilter.TOTAL_MARGIN
             lay.setContentsMargins(tm, tm, tm, tm)
             lay.setSpacing(0)
         flt = getattr(container, '_foxo_popover_filter', None)
         if flt is None:
-            flt = _ApplePopoverFrameFilter(container, combo=combo, draw_shadow=True)
+            flt = _FlatPopoverFrameFilter(container, combo=combo, draw_shadow=True)
             container.installEventFilter(flt)
             container._foxo_popover_filter = flt
 
 
 def style_completer_popup(completer):
-    """将 QCompleter 自动补全浮层统一为 Apple 圆角卡片 + 自绘代理 + 平滑滚动"""
+    """将 QCompleter 自动补全浮层统一为扁平圆角卡片 + 自绘代理 + 平滑滚动"""
     if completer is None:
         return
     popup = completer.popup()
@@ -537,8 +537,8 @@ def style_completer_popup(completer):
     popup.setUniformItemSizes(True)
     popup.setFocusPolicy(Qt.NoFocus)
     popup.setMouseTracking(True)
-    if not isinstance(popup.itemDelegate(), _AppleComboItemDelegate):
-        popup.setItemDelegate(_AppleComboItemDelegate(popup, combo=None))
+    if not isinstance(popup.itemDelegate(), _FlatComboItemDelegate):
+        popup.setItemDelegate(_FlatComboItemDelegate(popup, combo=None))
     attach_smooth_scroll(popup)
     popup.setStyleSheet(
         'QAbstractItemView { background: transparent; border: none; padding: 5px; outline: 0; '
@@ -552,7 +552,7 @@ def style_completer_popup(completer):
         vp.setStyleSheet('background: transparent;')
     flt = getattr(popup, '_foxo_popover_filter', None)
     if flt is None:
-        flt = _ApplePopoverFrameFilter(popup, combo=None, draw_shadow=False)
+        flt = _FlatPopoverFrameFilter(popup, combo=None, draw_shadow=False)
         popup.installEventFilter(flt)
         popup._foxo_popover_filter = flt
 
@@ -710,7 +710,7 @@ class NoWheelSlider(QSlider):
         p.setBrush(QBrush(QColor('#EDE0D9')))
         p.drawRoundedRect(QRectF(pad, cy - 2.0, track_w, 4.0), 2.0, 2.0)
 
-        # Apple System Orange 扁平进度条
+        # 暖橙扁平进度条
         if kx > pad + 1.0:
             p.setBrush(QBrush(QColor('#FF9500') if self.isEnabled() else QColor('#FFC980')))
             p.drawRoundedRect(QRectF(pad, cy - 2.0, kx - pad, 4.0), 2.0, 2.0)
@@ -857,7 +857,7 @@ def _lerp_color(c1: QColor, c2: QColor, t: float) -> QColor:
 
 
 class AnimatedToggleSwitch(QAbstractButton):
-    """极简胶囊拨动开关（Apple iOS 拇指弹性拉伸 + 纯平高亮轨）"""
+    """极简胶囊拨动开关（拇指弹性拉伸 + 纯平高亮轨）"""
 
     def __init__(self, checked=False, accent='#FF9500', parent=None):
         super().__init__(parent)
@@ -1442,7 +1442,7 @@ class AnimatedModeCard(QFrame):
 
         rect = QRectF(3.0, 3.5, w - 6.0, h - 7.0)
 
-        # Apple 扁平卡片表面：未选分组灰粉 #F9ECE6 -> 悬停 #F3E3DC -> 选中高亮浅瓷 #FDF8F5（零投影、零渐变）
+        # 暖瓷扁平卡片表面：未选分组灰粉 #F9ECE6 -> 悬停 #F3E3DC -> 选中高亮浅瓷 #FDF8F5（零投影、零渐变）
         rest_or_hover = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
         bg_col = _lerp_color(rest_or_hover, QColor('#FDF8F5'), self._select_p)
         if press_p > 0.01:
@@ -1473,7 +1473,7 @@ class AnimatedModeCard(QFrame):
         icon_scale = 1.0 + 0.05 * self._hover_p - 0.03 * press_p
 
         if self._layout_style == 'horizontal':
-            # 左侧 3px Apple System Orange 指示胶囊（仅悬停/选中优雅浮现）
+            # 左侧 3px 暖橙指示胶囊（仅悬停/选中优雅浮现）
             ind_p = max(self._hover_p * 0.55, self._select_p)
             if ind_p > 0.02:
                 bar_h = 26.0 * ind_p
@@ -1957,7 +1957,7 @@ class AnimatedPrimaryButton(QPushButton):
             p.end()
             return
 
-        # Apple 扁平纯色填充（零投影、零渐变）：System Orange #FF9500 / System Red #FF3B30
+        # 极简扁平纯色填充（零投影、零渐变）：暖橙 #FF9500 / 警示红 #FF3B30
         p_fill = _lerp_color(QColor('#FF9500'), QColor('#F28B00'), self._hover_p)
         d_fill = _lerp_color(QColor('#FF3B30'), QColor('#E53228'), self._hover_p)
         fill_col = _lerp_color(p_fill, d_fill, self._danger_p)
@@ -1968,7 +1968,7 @@ class AnimatedPrimaryButton(QPushButton):
         p.setBrush(QBrush(fill_col))
         p.drawRoundedRect(rect, self._radius, self._radius)
 
-        # 顶部极细微高光线，增添 Apple 质感
+        # 顶部极细微高光线，增添扁平层次质感
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(QColor(255, 255, 255, 45), 1.0))
         p.drawRoundedRect(rect.adjusted(0.6, 0.6, -0.6, -0.6), max(1.0, self._radius - 0.6), max(1.0, self._radius - 0.6))
@@ -2327,7 +2327,7 @@ class AnimatedSegmentedControl(QWidget):
         w, h = float(self.width()), float(self.height())
         n = max(1, len(self._options))
 
-        # Apple 扁平底轨
+        # 暖瓷扁平底轨
         p.setPen(QPen(QColor('#E3D3CB'), 1.0))
         p.setBrush(QBrush(QColor('#EDE0D9')))
         p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), self._radius, self._radius)
@@ -2354,7 +2354,7 @@ class AnimatedSegmentedControl(QWidget):
         p.setBrush(QBrush(QColor(29, 29, 31, 16)))
         p.drawRoundedRect(thumb_rect.translated(0, 1.0), inner_r, inner_r)
 
-        # Apple 高亮浮起滑块 #FDF8F5 + 细边框
+        # 暖白高亮浮起滑块 #FDF8F5 + 细边框
         p.setBrush(QBrush(QColor('#FDF8F5')))
         p.setPen(QPen(QColor('#E5D5CD'), 1.0))
         p.drawRoundedRect(thumb_rect, inner_r, inner_r)
@@ -3278,7 +3278,7 @@ class _TrayMenuItem(QWidget):
         pr = self._press_p if enabled else 0.0
         tone = self._tone
 
-        # 悬停中性平层洗色 + 左侧 3px 指示胶囊（对齐 Apple + Rino 托盘交互）
+        # 悬停中性平层洗色 + 左侧 3px 指示胶囊（对齐极简托盘交互）
         if enabled and t > 0.01:
             if tone in ('danger', 'danger_active'):
                 bg = QColor(255, 59, 48, int(24 * t))
@@ -3814,8 +3814,8 @@ class _SearchClearButton(QPushButton):
         p.end()
 
 
-class AppleSearchBar(QWidget):
-    """Apple Spotlight 风格极简扁平搜索栏（矢量放大镜 + 焦点动画 + 一键清空）"""
+class FoxoSearchBar(QWidget):
+    """极简扁平搜索栏（矢量放大镜 + 焦点动画 + 一键清空）"""
 
     textChanged = Signal(str)
     returnPressed = Signal()
@@ -4010,7 +4010,7 @@ class FoxoRoundedWindowFrame(QFrame):
             shadow_rect = content_rect.adjusted(-ex, -ex + off_y, ex, ex + off_y)
             p.drawRoundedRect(shadow_rect, r + ex * 0.45, r + ex * 0.45)
 
-        # Step 3: Apple 极净纯平画布背景 + 1px 细描边
+        # Step 3: 极净纯平画布背景 + 1px 细描边
         p.setBrush(QBrush(QColor('#FFF4F0')))
         p.setPen(QPen(QColor(186, 166, 156, 110), 1))
         p.drawRoundedRect(content_rect, r, r)
@@ -4048,7 +4048,7 @@ def is_window_drag_target(window: QWidget, pos: QPoint, extra_excluded=()) -> bo
         AnimatedNavButton,
         AnimatedCollapsibleBar,
         HotkeyCaptureButton,
-        AppleSearchBar,
+        FoxoSearchBar,
         _RinoTopTabItem,
     ) + tuple(extra_excluded or ())
     cur = child
@@ -4419,7 +4419,7 @@ def show_foxo_message_box(
 
 
 class _TooltipOptionCard(QFrame):
-    """Apple 扁平说明卡片（纯 QPainter 自绘，杜绝 QFrame QSS 继承边框并支持 60fps 激活/悬停过渡）"""
+    """暖瓷扁平说明卡片（纯 QPainter 自绘，杜绝 QFrame QSS 继承边框并支持 60fps 激活/悬停过渡）"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -4530,7 +4530,7 @@ class _TooltipOptionCard(QFrame):
 
 
 class FoxoTooltipPopup(QWidget):
-    """Foxo Apple 扁平浮动说明卡片（QPainter 自绘透明圆角阴影，悬停展示模式详情）"""
+    """Foxo 暖瓷扁平浮动说明卡片（QPainter 自绘透明圆角阴影，悬停展示模式详情）"""
 
     SHADOW_MARGIN = 10
     BORDER_RADIUS = 14
@@ -5134,7 +5134,7 @@ class HotkeyCaptureButton(QPushButton):
 
 
 class _RinoTopTabItem(QAbstractButton):
-    """Rino 风格顶部导航标签项（底部 3px Apple System Orange 胶囊短线 60fps 弹性伸缩）"""
+    """顶部导航标签项（底部 3px 暖橙胶囊短线 60fps 弹性伸缩）"""
 
     def __init__(self, key: str, label: str, height: int = 44, font_size: float = 13.0, parent=None):
         super().__init__(parent)
@@ -5253,7 +5253,7 @@ class _RinoTopTabItem(QAbstractButton):
         text_w = float(p.fontMetrics().horizontalAdvance(self._label))
         p.drawText(QRectF(0.0, 0.0, w, h - 5.0), Qt.AlignCenter, self._label)
 
-        # 底部居中的 3px Apple System Orange 圆角短线：未选隐藏，悬停 0.52，选中 1.0
+        # 底部居中的 3px 暖橙圆角短线：未选隐藏，悬停 0.52，选中 1.0
         base_line_w = min(68.0, max(32.0, text_w + 8.0))
         scale_x = 0.52 * hp
         scale_x = scale_x + (1.0 - scale_x) * sp

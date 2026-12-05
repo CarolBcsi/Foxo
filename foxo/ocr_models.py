@@ -1,9 +1,14 @@
-"""OCR 模型与显卡加速管理：DirectML 检测及日文 PP-OCRv4 轻量模型按需下载与解析"""
+"""OCR 模型与显卡加速管理：PP-OCRv5 日文增强模型与 DirectML 检测/识别按需下载及解析"""
 
 import os
 import requests
 
 from foxo import config as _config_mod
+
+PPOCR_V5_DET_ONNX_NAME = 'ch_PP-OCRv5_det_mobile.onnx'
+PPOCR_V5_REC_ONNX_NAME = 'ch_PP-OCRv5_rec_mobile.onnx'
+PPOCR_V5_REC_FP16_ONNX_NAME = 'ch_PP-OCRv5_rec_mobile_fp16.onnx'
+PPOCR_V5_DICT_NAME = 'ppocrv5_dict.txt'
 
 JAPAN_REC_ONNX_NAME = 'japan_PP-OCRv4_rec_mobile.onnx'
 JAPAN_REC_FP16_ONNX_NAME = 'japan_PP-OCRv4_rec_mobile_fp16.onnx'
@@ -17,6 +22,18 @@ FP16_DEFAULT_OP_BLOCK_LIST = (
     'Resize', 'TopK', 'NonMaxSuppression',
 )
 
+PPOCR_V5_DET_ONNX_URLS = (
+    'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx',
+    'https://huggingface.co/bluecopa/rapidocr-onnx/resolve/main/PP-OCRv5_det.onnx',
+)
+PPOCR_V5_REC_ONNX_URLS = (
+    'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx',
+    'https://huggingface.co/bluecopa/rapidocr-onnx/resolve/main/ch_PP-OCRv5_rec_mobile_infer.onnx',
+)
+PPOCR_V5_DICT_URLS = (
+    'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/paddle/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile/ppocrv5_dict.txt',
+    'https://huggingface.co/bluecopa/rapidocr-onnx/resolve/main/ppocrv5_dict.txt',
+)
 JAPAN_REC_ONNX_URLS = (
     'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv4/rec/japan_PP-OCRv4_rec_mobile.onnx',
     'https://huggingface.co/DjB314/RapidOCR/resolve/main/onnx/PP-OCRv4/rec/japan_PP-OCRv4_rec_mobile.onnx',
@@ -41,31 +58,68 @@ def get_ocr_models_dir() -> str:
     return getattr(_config_mod, 'OCR_MODELS_DIR', os.path.join(_config_mod.APP_DIR, 'models', 'ocr'))
 
 
-def get_japan_rec_model_paths():
-    """查找本地可用的日文 PP-OCRv4 识别模型及词典路径，返回 (onnx_path, dict_path_or_None)"""
+def _iter_ocr_model_dirs():
+    """按用户可写目录优先、内置资源目录回退顺序枚举 OCR 模型目录"""
     candidates = [get_ocr_models_dir()]
     bundle_dir = getattr(_config_mod, 'BUNDLE_DIR', '')
     if bundle_dir:
         bundle_ocr_dir = os.path.join(bundle_dir, 'models', 'ocr')
         if bundle_ocr_dir not in candidates:
             candidates.append(bundle_ocr_dir)
-
     for folder in candidates:
-        if not folder or not os.path.isdir(folder):
+        if folder and os.path.isdir(folder):
+            yield folder
+
+
+def get_v5_det_model_path():
+    """查找本地或内置打包目录中的 PP-OCRv5 Mobile 检测模型，不存在返回 None"""
+    for folder in _iter_ocr_model_dirs():
+        p = os.path.join(folder, PPOCR_V5_DET_ONNX_NAME)
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) >= JAPAN_REC_MIN_BYTES:
+                return p
+        except OSError:
             continue
-        onnx_path = os.path.join(folder, JAPAN_REC_ONNX_NAME)
-        if os.path.isfile(onnx_path):
+    return None
+
+
+def get_japan_rec_model_paths():
+    """查找本地可用的日文增强识别模型（优先 PP-OCRv5 Mobile，回退 PP-OCRv4 日文模型），返回 (onnx_path, dict_path_or_None)"""
+    candidates = (
+        (PPOCR_V5_REC_ONNX_NAME, PPOCR_V5_DICT_NAME),
+        (JAPAN_REC_ONNX_NAME, JAPAN_REC_DICT_NAME),
+    )
+    for folder in _iter_ocr_model_dirs():
+        for rec_name, dict_name in candidates:
+            onnx_path = os.path.join(folder, rec_name)
+            if not os.path.isfile(onnx_path):
+                continue
             try:
                 if os.path.getsize(onnx_path) >= JAPAN_REC_MIN_BYTES:
-                    dict_path = os.path.join(folder, JAPAN_REC_DICT_NAME)
-                    return onnx_path, (dict_path if os.path.isfile(dict_path) and os.path.getsize(dict_path) > 0 else None)
+                    dict_path = os.path.join(folder, dict_name)
+                    valid_dict = (
+                        dict_path
+                        if os.path.isfile(dict_path) and os.path.getsize(dict_path) > 0
+                        else None
+                    )
+                    return onnx_path, valid_dict
             except OSError:
                 continue
     return None, None
 
 
+def get_active_ocr_model_version() -> str:
+    """返回当前生效的日文增强模型代际 ('v5' | 'v4' | '')"""
+    onnx_path, _ = get_japan_rec_model_paths()
+    if not onnx_path:
+        return ''
+    if os.path.basename(onnx_path) == PPOCR_V5_REC_ONNX_NAME:
+        return 'v5'
+    return 'v4'
+
+
 def is_japan_rec_model_ready() -> bool:
-    """判断本地日文 PP-OCRv4 识别模型是否已就绪"""
+    """判断本地日文增强识别模型是否已就绪"""
     return get_japan_rec_model_paths()[0] is not None
 
 
@@ -89,15 +143,7 @@ def get_fp16_sibling_path(onnx_path: str) -> str:
 
 def get_det_fp16_model_path():
     """查找本地或内置打包目录中的 DirectML FP16 检测模型，不存在返回 None"""
-    candidates = [get_ocr_models_dir()]
-    bundle_dir = getattr(_config_mod, 'BUNDLE_DIR', '')
-    if bundle_dir:
-        bundle_ocr_dir = os.path.join(bundle_dir, 'models', 'ocr')
-        if bundle_ocr_dir not in candidates:
-            candidates.append(bundle_ocr_dir)
-    for folder in candidates:
-        if not folder or not os.path.isdir(folder):
-            continue
+    for folder in _iter_ocr_model_dirs():
         p = os.path.join(folder, DET_FP16_ONNX_NAME)
         try:
             if os.path.isfile(p) and os.path.getsize(p) >= FP16_MIN_BYTES:
@@ -115,11 +161,21 @@ def convert_onnx_to_fp16(src_path: str, dst_path: str, op_block_list=None) -> st
     model = onnx.load(src_path)
     orig_props = {p.key: p.value for p in model.metadata_props}
     block = list(FP16_DEFAULT_OP_BLOCK_LIST if op_block_list is None else op_block_list)
-    fp16_model = convert_float_to_float16(
-        model,
-        keep_io_types=True,
-        op_block_list=block,
-    )
+    try:
+        fp16_model = convert_float_to_float16(
+            model,
+            keep_io_types=True,
+            op_block_list=block,
+        )
+    except ValueError:
+        if op_block_list is not None or 'Softmax' not in block:
+            raise
+        # PP-OCRv5 识别模型末尾含 Softmax，需移出 block_list 以避免 remove_unnecessary_cast_node 报错
+        fp16_model = convert_float_to_float16(
+            model,
+            keep_io_types=True,
+            op_block_list=[op for op in block if op != 'Softmax'],
+        )
     existing_keys = {p.key for p in fp16_model.metadata_props}
     for k, v in orig_props.items():
         if k not in existing_keys:
@@ -213,16 +269,17 @@ def _download_with_mirrors(urls, target_path, min_bytes=1, progress_cb=None, can
 
 
 def download_japan_rec_model(dest_dir=None, progress_cb=None, cancel_event=None, timeout=45):
-    """下载日文 PP-OCRv4 轻量识别模型与词典文件到指定目录，返回 (onnx_path, dict_path_or_None)"""
+    """下载 PP-OCRv5 日文增强识别与检测模型到指定目录，返回 (rec_onnx_path, dict_path_or_None)"""
     target_dir = dest_dir or get_ocr_models_dir()
     os.makedirs(target_dir, exist_ok=True)
 
-    onnx_path = os.path.join(target_dir, JAPAN_REC_ONNX_NAME)
-    dict_path = os.path.join(target_dir, JAPAN_REC_DICT_NAME)
+    onnx_path = os.path.join(target_dir, PPOCR_V5_REC_ONNX_NAME)
+    dict_path = os.path.join(target_dir, PPOCR_V5_DICT_NAME)
+    det_path = os.path.join(target_dir, PPOCR_V5_DET_ONNX_NAME)
 
     if not (os.path.isfile(onnx_path) and os.path.getsize(onnx_path) >= JAPAN_REC_MIN_BYTES):
         _download_with_mirrors(
-            JAPAN_REC_ONNX_URLS,
+            PPOCR_V5_REC_ONNX_URLS,
             onnx_path,
             min_bytes=JAPAN_REC_MIN_BYTES,
             progress_cb=progress_cb,
@@ -234,7 +291,7 @@ def download_japan_rec_model(dest_dir=None, progress_cb=None, cancel_event=None,
     if final_dict_path is None:
         try:
             _download_with_mirrors(
-                JAPAN_REC_DICT_URLS,
+                PPOCR_V5_DICT_URLS,
                 dict_path,
                 min_bytes=100,
                 progress_cb=None,
@@ -247,5 +304,20 @@ def download_japan_rec_model(dest_dir=None, progress_cb=None, cancel_event=None,
                 raise
             if not _onnx_has_character_meta(onnx_path):
                 raise RuntimeError(f'日文词典下载失败且模型未内嵌字符集: {e}') from e
+
+    if not (os.path.isfile(det_path) and os.path.getsize(det_path) >= JAPAN_REC_MIN_BYTES):
+        try:
+            _download_with_mirrors(
+                PPOCR_V5_DET_ONNX_URLS,
+                det_path,
+                min_bytes=JAPAN_REC_MIN_BYTES,
+                progress_cb=None,
+                cancel_event=cancel_event,
+                timeout=timeout,
+            )
+        except Exception as e:
+            if cancel_event is not None and cancel_event.is_set():
+                raise
+            print(f'[OCR] PP-OCRv5 检测模型下载失败，将使用内置检测模型: {e}')
 
     return onnx_path, final_dict_path

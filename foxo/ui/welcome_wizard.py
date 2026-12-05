@@ -456,7 +456,7 @@ class WelcomeWizard(QDialog):
         inner.setContentsMargins(sm + 1, sm + 1, sm + 1, sm + 1)
         inner.setSpacing(0)
 
-        # ===== 标题区（Apple 纯平暖白顶栏 + 1px 底部分隔线 + 右上角关闭按钮） =====
+        # ===== 标题区（纯平暖白顶栏 + 1px 底部分隔线 + 右上角关闭按钮） =====
         header = QFrame()
         header.setObjectName('wizardHeader')
         header.setFixedHeight(92)

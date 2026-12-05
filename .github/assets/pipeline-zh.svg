@@ -23,7 +23,7 @@
     <text x="16" y="72" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#57534E">DirectML FP16 6 桶 + 框级脏区跳过，</text>
     <text x="16" y="90" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11.5" fill="#57534E">WinRT 兜底，隔离独立属性行与噪点</text>
     <rect x="16" y="104" width="174" height="20" rx="6" fill="#F9ECE6" stroke="#EADAD3" stroke-width="0.9"/>
-    <text x="103" y="117.5" text-anchor="middle" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10.5" font-weight="600" fill="#57534E">PP-OCRv4 FP16 · 噪点净化</text>
+    <text x="103" y="117.5" text-anchor="middle" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="10.5" font-weight="600" fill="#57534E">PP-OCRv5 FP16 · cp932 过滤</text>
   </g>
 
   <!-- Arrow 2->3 -->

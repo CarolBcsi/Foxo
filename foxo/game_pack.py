@@ -49,6 +49,46 @@ _RE_NOISE_PUNCT = re.compile(
 )
 # 假名判定（用于限制仅对包含假名的术语建立去浊音兜底映射）
 _RE_HAS_KANA = re.compile(r'[\u3040-\u309F\u30A0-\u30FF]')
+_RE_REAL_JA_CHAR = re.compile(
+    r'[\u3040-\u3096\u30A1-\u30FA\u31F0-\u31FF\uFF66-\uFF9D\u4E00-\u9FFF\u3400-\u4DBF]'
+)
+_VALID_JA_LEADING_PREFIXES = frozenset(
+    '総全大中小超極真偽未非無不反再初各毎自敵他現元前後上下左右内外高低強弱'
+    '長短多少単複半純副主仮追連特最第約計新旧正悪善神魔聖暗光火水風雷氷土草木'
+    '金銀銅鉄星月日空海山森花竜龍鬼王姫男女おごのをにはがでともやへ'
+)
+
+
+def is_safe_leading_icon_noise_char(ch: str) -> bool:
+    """判断行首单字符是否可能为 UI 图标误识噪点（排除空白、ASCII/全角数字字母、正负号及常见合法前缀字）"""
+    if not ch or len(ch) != 1:
+        return False
+    if ch.isspace():
+        return False
+    if ch.isascii() and (ch.isalnum() or ch in '+-'):
+        return False
+    if ch in '０１２３４５６７８９＋－' or ('\uFF21' <= ch <= '\uFF3A') or ('\uFF41' <= ch <= '\uFF5A'):
+        return False
+    if ch in _VALID_JA_LEADING_PREFIXES:
+        return False
+    return True
+
+
+def strip_leading_icon_noise_candidate(text: str):
+    """剥离疑似行首 UI 图标误识单字后的候选文本（仅用于严格精确查表兜底）"""
+    if not text:
+        return None
+    stripped = str(text).strip()
+    if len(stripped) < 4:
+        return None
+    if not is_safe_leading_icon_noise_char(stripped[0]):
+        return None
+    tail = stripped[1:].lstrip()
+    if len(tail) < 3:
+        return None
+    if len(_RE_REAL_JA_CHAR.findall(tail)) < 2:
+        return None
+    return tail
 # 多行拆分时可直接原样透传的纯数字/等级/星级行
 _RE_PASSTHROUGH_LINE = re.compile(r'^[\d\s.,:%+\-/()（）\[\]Lv\.・•×xX★☆]+$')
 # 装备套装效果前缀（如 "• 2点セット：..." / "4セット効果：..."）
@@ -526,7 +566,7 @@ class GamePack:
             counts=counts,
         )
 
-    def _match_single(self, text, fuzzy_threshold=0.86, allow_fuzzy=True):
+    def _match_single(self, text, fuzzy_threshold=0.86, allow_fuzzy=True, allow_leading_strip=True):
         hit = self.match_term(text)
         if hit is not None:
             return hit
@@ -563,6 +603,16 @@ class GamePack:
                     )
                 if base_hit is not None:
                     return f'{base_hit}{sep}{transform(m_sfx.group(2))}'
+
+        if allow_leading_strip:
+            tail = strip_leading_icon_noise_candidate(stripped)
+            if tail:
+                tail_hit = self.match_term(tail)
+                if tail_hit is not None:
+                    return tail_hit
+                tail_hit = self.match_entry(tail, allow_fuzzy=False)
+                if tail_hit is not None:
+                    return tail_hit
         return None
 
     @staticmethod
@@ -594,11 +644,14 @@ class GamePack:
             blocks.append('\n'.join(buf))
         return blocks
 
-    def match(self, text, fuzzy_threshold=0.86, allow_fuzzy=True):
+    def match(self, text, fuzzy_threshold=0.86, allow_fuzzy=True, allow_leading_strip=True):
         """统一直替入口：先整段查短术语与描述，未命中且为多行文本时尝试全行或套装分组直替"""
         if not text:
             return None
-        hit = self._match_single(text, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy)
+        hit = self._match_single(
+            text, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy,
+            allow_leading_strip=allow_leading_strip,
+        )
         if hit is not None:
             return hit
         if '\n' not in text:
@@ -619,7 +672,10 @@ class GamePack:
             if _RE_PASSTHROUGH_LINE.match(seg):
                 out_lines.append(seg)
                 continue
-            line_hit = self._match_single(seg, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy)
+            line_hit = self._match_single(
+                seg, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy,
+                allow_leading_strip=allow_leading_strip,
+            )
             if line_hit is None:
                 return None
             matched_any = True
@@ -788,14 +844,17 @@ class GamePackManager:
         pack_id = config.get('active_game_pack', 'azur_promilia')
         return self.get_pack(pack_id)
 
-    def match_active(self, text, fuzzy_threshold=None, allow_fuzzy=True):
+    def match_active(self, text, fuzzy_threshold=None, allow_fuzzy=True, allow_leading_strip=True):
         pack = self.get_active_pack()
         if pack is None:
             return None
         if fuzzy_threshold is None:
             from foxo.config import config
             fuzzy_threshold = float(config.get('pack_fuzzy_threshold', 86)) / 100.0
-        return pack.match(text, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy)
+        return pack.match(
+            text, fuzzy_threshold=fuzzy_threshold, allow_fuzzy=allow_fuzzy,
+            allow_leading_strip=allow_leading_strip,
+        )
 
     def get_active_terms(self):
         pack = self.get_active_pack()

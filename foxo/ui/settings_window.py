@@ -47,6 +47,7 @@ from foxo.translation import (
 from foxo.capture import (
     enum_visible_windows, capture_fullscreen, capture_region,
     get_window_rect, is_window_valid, is_window_foreground,
+    is_process_elevated, is_window_process_elevated, relaunch_as_admin,
     frame_hash, frame_hash_distance, frame_hash_local_distance,
 )
 from foxo.logo import load_logo_icon, load_logo_icon_tight
@@ -89,6 +90,7 @@ try:
         is_directml_available,
         is_japan_rec_model_ready,
         download_japan_rec_model,
+        get_active_ocr_model_version,
     )
     _DIRECTML_AVAILABLE = is_directml_available()
 except ImportError:
@@ -99,6 +101,9 @@ except ImportError:
 
     def download_japan_rec_model(*_a, **_kw):
         raise RuntimeError('ocr_models module missing')
+
+    def get_active_ocr_model_version():
+        return ''
 
 
 # ============================================================
@@ -262,7 +267,7 @@ from foxo.ui.widgets import (
     FoxoTooltipPopup,
     RoundedTableFrame,
     HotkeyCaptureButton,
-    AppleSearchBar,
+    FoxoSearchBar,
     RinoTopTabBar,
     _RinoTopTabItem,
     SectionDivider,
@@ -1321,7 +1326,7 @@ class _UpdateDownloadThread(QThread):
 
 
 class _OcrModelDownloadThread(QThread):
-    """后台线程流式下载日文 PP-OCRv4 轻量识别模型，避免阻塞 Qt 主线程"""
+    """后台线程流式下载 PP-OCRv5 日文增强识别模型，避免阻塞 Qt 主线程"""
     progress = Signal(int, int)
     finished_ok = Signal(str)
     failed = Signal(str)
@@ -1354,8 +1359,8 @@ def _mix_color(c1: QColor, c2: QColor, t: float) -> QColor:
     )
 
 
-class _ApplePresetRowDelegate(QStyledItemDelegate):
-    """Apple 扁平卡片行代理（展示预设名 + 模型胶囊 + 接口短地址 + 右侧选中对勾）"""
+class _FlatPresetRowDelegate(QStyledItemDelegate):
+    """暖瓷扁平卡片行代理（展示预设名 + 模型胶囊 + 接口短地址 + 右侧选中对勾）"""
 
     ROW_HEIGHT = 52
 
@@ -1396,7 +1401,7 @@ class _ApplePresetRowDelegate(QStyledItemDelegate):
             painter.setPen(Qt.NoPen)
         painter.drawRoundedRect(card, radius, radius)
 
-        # 左侧 Apple 橙色指示胶囊
+        # 左侧暖橙指示胶囊
         if s > 0.01:
             ind_col = QColor('#FF9500')
             ind_col.setAlpha(int(round(255 * s)))
@@ -1464,7 +1469,7 @@ class _ApplePresetRowDelegate(QStyledItemDelegate):
                 elided_url,
             )
 
-        # 右侧 Apple 橙色选中对勾徽标
+        # 右侧暖橙选中对勾徽标
         if s > 0.01:
             cx = card.right() - 18.0
             cy = card.center().y()
@@ -1498,8 +1503,8 @@ class _ApplePresetRowDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class _ApplePresetTableWidget(QTableWidget):
-    """Apple 扁平化 AI 快捷预设选择器（兼容 QTableWidget 选中/点击接口与 60fps 行级动效）"""
+class _FlatPresetTableWidget(QTableWidget):
+    """极简扁平化 AI 快捷预设选择器（兼容 QTableWidget 选中/点击接口与 60fps 行级动效）"""
 
     def __init__(self, rows: int, cols: int = 3, parent=None):
         super().__init__(rows, cols, parent)
@@ -1507,7 +1512,7 @@ class _ApplePresetTableWidget(QTableWidget):
         self._row_hover_p: dict[int, float] = {}
         self._row_select_p: dict[int, float] = {}
 
-        self.setItemDelegate(_ApplePresetRowDelegate(self))
+        self.setItemDelegate(_FlatPresetRowDelegate(self))
         self.setMouseTracking(True)
         if self.viewport() is not None:
             self.viewport().setMouseTracking(True)
@@ -1611,6 +1616,7 @@ class SettingsPanel(QFrame):
     update_available_noticed = Signal(object)
     hotkeys_changed = Signal()
     hotkey_capture_toggled = Signal(bool)
+    relaunch_admin_requested = Signal()
 
     _CTRL_COL_W = 280
     _FORM_LABEL_W = 86
@@ -2373,7 +2379,7 @@ class SettingsPanel(QFrame):
             preset_panel_lay.setSpacing(0)
             self._ai_preset_panel = preset_panel
 
-            preset_table = _ApplePresetTableWidget(len(AI_PRESETS), 3)
+            preset_table = _FlatPresetTableWidget(len(AI_PRESETS), 3)
             preset_table.setHorizontalHeaderLabels([tr('预设'), tr('默认模型'), tr('接口地址')])
             preset_table.setSelectionBehavior(QAbstractItemView.SelectRows)
             preset_table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -2391,7 +2397,7 @@ class SettingsPanel(QFrame):
 
             vh = preset_table.verticalHeader()
             vh.setVisible(False)
-            vh.setDefaultSectionSize(_ApplePresetRowDelegate.ROW_HEIGHT)
+            vh.setDefaultSectionSize(_FlatPresetRowDelegate.ROW_HEIGHT)
 
             hh = preset_table.horizontalHeader()
             hh.setVisible(False)
@@ -2476,7 +2482,7 @@ class SettingsPanel(QFrame):
                 }
             ''')
             preset_panel_lay.addWidget(preset_table_frame)
-            panel_target_h = min(280, len(AI_PRESETS) * _ApplePresetRowDelegate.ROW_HEIGHT + 20) + 4
+            panel_target_h = min(280, len(AI_PRESETS) * _FlatPresetRowDelegate.ROW_HEIGHT + 20) + 4
             preset_panel.setFixedHeight(0)
             preset_panel.setVisible(False)
             self.api_layout.addWidget(preset_panel)
@@ -2855,7 +2861,7 @@ class SettingsPanel(QFrame):
         reset_dedup_state()
 
     def _add_ocr_gpu_model_bar(self, target_layout):
-        """在引擎选择下方展示 DirectML 显卡加速与日文 PP-OCRv4 轻量模型状态及下载入口"""
+        """在引擎选择下方展示 DirectML 显卡加速与 PP-OCRv5 日文增强模型状态及下载入口"""
         bar = QFrame()
         bar.setObjectName('ocrModelBar')
         bar.setStyleSheet(
@@ -2871,7 +2877,7 @@ class SettingsPanel(QFrame):
         self._ocr_model_status_label.setWordWrap(True)
         bar_lay.addWidget(self._ocr_model_status_label, 1)
 
-        self._ocr_model_btn = AnimatedSecondaryButton(tr('下载日文模型 (9.3MB)'), variant='outline', radius=8)
+        self._ocr_model_btn = AnimatedSecondaryButton(tr('下载 PP-OCRv5 模型 (~20MB)'), variant='outline', radius=8)
         self._ocr_model_btn.setFont(ui_font(9.2, QFont.Bold))
         self._ocr_model_btn.setFixedHeight(32)
         self._ocr_model_btn.clicked.connect(self._on_download_jp_model_clicked)
@@ -2888,19 +2894,21 @@ class SettingsPanel(QFrame):
         dml_txt = tr('DirectML GPU 已就绪') if _DIRECTML_AVAILABLE else tr('DirectML 未启用（CPU 模式）')
         ready = is_japan_rec_model_ready()
         if ready:
-            lbl.setText(f'{dml_txt}  ·  ' + tr('日文 PP-OCRv4 模型：已就绪'))
+            ver = get_active_ocr_model_version()
+            ready_key = '日文 PP-OCRv4 模型：已就绪' if ver == 'v4' else 'PP-OCRv5 日文增强模型：已就绪'
+            lbl.setText(f'{dml_txt}  ·  ' + tr(ready_key))
             lbl.setStyleSheet('color: #1F8E3D; background: transparent; border: none;')
             btn.setText(tr('日文模型已就绪'))
             btn.setEnabled(False)
         else:
-            lbl.setText(f'{dml_txt}  ·  ' + tr('日文 PP-OCRv4 模型：未下载'))
+            lbl.setText(f'{dml_txt}  ·  ' + tr('PP-OCRv5 日文增强模型：未下载'))
             lbl.setStyleSheet('color: #8A827C; background: transparent; border: none;')
             downloading = _is_thread_running(self._ocr_model_download_thread)
             if downloading:
                 btn.setText(tr('下载中...'))
                 btn.setEnabled(False)
             else:
-                btn.setText(tr('下载日文模型 (9.3MB)'))
+                btn.setText(tr('下载 PP-OCRv5 模型 (~20MB)'))
                 btn.setEnabled(True)
 
     def _on_download_jp_model_clicked(self):
@@ -2912,7 +2920,7 @@ class SettingsPanel(QFrame):
             btn.setEnabled(False)
             btn.setText(tr('下载中...'))
         if lbl is not None:
-            lbl.setText(tr('正在下载日文 PP-OCRv4 轻量识别模型...'))
+            lbl.setText(tr('正在下载 PP-OCRv5 日文增强识别模型...'))
             lbl.setStyleSheet('color: #C46A00; background: transparent; border: none;')
 
         worker = _OcrModelDownloadThread(parent=self)
@@ -2924,10 +2932,10 @@ class SettingsPanel(QFrame):
                 return
             if total > 0:
                 pct = min(100, int(done * 100 / total))
-                cur_lbl.setText(tr('正在下载日文 PP-OCRv4 模型... {pct}%', pct=pct))
+                cur_lbl.setText(tr('正在下载 PP-OCRv5 模型... {pct}%', pct=pct))
             else:
                 mb = done / (1024.0 * 1024.0)
-                cur_lbl.setText(tr('正在下载日文 PP-OCRv4 模型... {mb:.1f}MB', mb=mb))
+                cur_lbl.setText(tr('正在下载 PP-OCRv5 模型... {mb:.1f}MB', mb=mb))
 
         def _on_ok(_path):
             config['ocr_rapid_jp_model'] = True
@@ -3111,7 +3119,7 @@ class SettingsPanel(QFrame):
         gold_items = [
             ('显卡加速 OCR (DirectML)', '使用独显/核显加速 RapidOCR，免去纯 CPU 高耗时推理',
                 'use_directml', True, _DIRECTML_AVAILABLE),
-            ('日文 PP-OCRv4 轻量模型', 'RapidOCR 优先加载日文专用识别模型，显著提升假名与描边字准确率',
+            ('PP-OCRv5 日文增强模型', 'RapidOCR 优先加载 PP-OCRv5 日文增强检测与识别模型，显著提升假名与描边字准确率',
                 'ocr_rapid_jp_model', True, True),
             ('翻译结果缓存', 'SQLite 持久化缓存翻译结果，重复内容 0 延迟',
                 'enable_cache', True, _CACHE_AVAILABLE),
@@ -3620,7 +3628,20 @@ class SettingsPanel(QFrame):
         reset_hk_btn.clicked.connect(self._reset_default_hotkeys)
         self._reset_hotkeys_btn = reset_hk_btn
 
-        c.addWidget(SectionDivider(tr('全局快捷键'), right_widgets=[reset_hk_btn]))
+        hk_section_btns = []
+        if not is_process_elevated():
+            admin_hk_btn = AnimatedSecondaryButton(tr('管理员重启'), variant='outline', radius=9)
+            admin_hk_btn.setFont(ui_font(9.0, QFont.Medium))
+            admin_hk_btn.setFixedHeight(32)
+            admin_hk_btn.setToolTip(tr(
+                '若游戏以管理员权限运行，请点击此处以管理员身份重启 Foxo，否则游戏前台快捷键会被系统拦截'
+            ))
+            admin_hk_btn.clicked.connect(self.relaunch_admin_requested.emit)
+            self._admin_relaunch_btn = admin_hk_btn
+            hk_section_btns.append(admin_hk_btn)
+        hk_section_btns.append(reset_hk_btn)
+
+        c.addWidget(SectionDivider(tr('全局快捷键'), right_widgets=hk_section_btns))
 
         h_rule = QLabel(tr(
             '点击「开始翻译」或按开始快捷键时进入自动持续翻译，此时按键翻译失效；'
@@ -4483,8 +4504,8 @@ class SettingsPanel(QFrame):
 # ============================================================
 
 
-class _AppleWindowRowDelegate(QStyledItemDelegate):
-    """Apple 扁平化窗口列表项自绘代理：圆角卡片 + 矢量窗口徽标 + 左侧橙色指示条 + 右侧完成勾标"""
+class _FlatWindowRowDelegate(QStyledItemDelegate):
+    """暖瓷扁平化窗口列表项自绘代理：圆角卡片 + 矢量窗口徽标 + 左侧橙色指示条 + 右侧完成勾标"""
 
     ROW_HEIGHT = 46
 
@@ -4523,7 +4544,7 @@ class _AppleWindowRowDelegate(QStyledItemDelegate):
             painter.setPen(Qt.NoPen)
         painter.drawRoundedRect(card, radius, radius)
 
-        # 左侧 Apple 竖向强调胶囊
+        # 左侧竖向强调胶囊
         if s > 0.01:
             ind_col = QColor('#FF9500')
             ind_col.setAlpha(int(round(255 * s)))
@@ -4572,7 +4593,7 @@ class _AppleWindowRowDelegate(QStyledItemDelegate):
         text_rect = QRectF(text_left, card.top(), float(avail_w), card.height())
         painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
 
-        # 尾端 Apple 橙色圆形对勾徽标
+        # 尾端暖橙圆形对勾徽标
         if s > 0.01:
             cx = card.right() - 20.0
             cy = card.center().y()
@@ -4606,7 +4627,7 @@ class _AppleWindowRowDelegate(QStyledItemDelegate):
         painter.restore()
 
 
-class _AppleWindowListWidget(QListWidget):
+class _FlatWindowListWidget(QListWidget):
     """平滑行级悬停/选中过渡列表（强制隐藏水平滚动条并绘制空状态提示）"""
 
     def __init__(self, parent=None):
@@ -4624,7 +4645,7 @@ class _AppleWindowListWidget(QListWidget):
         if self.viewport() is not None:
             self.viewport().setMouseTracking(True)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.setItemDelegate(_AppleWindowRowDelegate(self))
+        self.setItemDelegate(_FlatWindowRowDelegate(self))
         self.setStyleSheet(
             'QListWidget { background: transparent; border: none; padding: 6px; '
             'selection-background-color: transparent; outline: 0; }'
@@ -4812,7 +4833,7 @@ class _WindowPickerDialog(QDialog):
         s_lay.setContentsMargins(0, 0, 0, 0)
         s_lay.setSpacing(8)
 
-        self.search_bar = AppleSearchBar(tr('输入关键词筛选窗口...'))
+        self.search_bar = FoxoSearchBar(tr('输入关键词筛选窗口...'))
         self.search_bar.line_edit.installEventFilter(self)
         s_lay.addWidget(self.search_bar, 1)
 
@@ -4823,7 +4844,7 @@ class _WindowPickerDialog(QDialog):
         lay.addWidget(self._search_row_widget)
 
         # 圆角自绘列表容器
-        self.window_list = _AppleWindowListWidget()
+        self.window_list = _FlatWindowListWidget()
         self._list_frame = RoundedTableFrame(self.window_list, radius=14)
         self.window_list.setAutoFillBackground(False)
         if self.window_list.viewport() is not None:
@@ -5578,6 +5599,16 @@ class SettingsWindow(QWidget):
         hk_hdr.addWidget(hk_title)
         hk_hdr.addStretch(1)
 
+        if not is_process_elevated():
+            self._hk_admin_btn = AnimatedSecondaryButton(tr('管理员重启'), variant='ghost', radius=7)
+            self._hk_admin_btn.setFont(ui_font(8.6, QFont.Medium))
+            self._hk_admin_btn.setFixedHeight(30)
+            self._hk_admin_btn.setToolTip(tr(
+                '若游戏以管理员权限运行，请点击此处以管理员身份重启 Foxo，否则游戏前台快捷键会被系统拦截'
+            ))
+            self._hk_admin_btn.clicked.connect(self._relaunch_as_admin)
+            hk_hdr.addWidget(self._hk_admin_btn)
+
         self._hk_custom_btn = AnimatedSecondaryButton(tr('自定义'), variant='ghost', radius=7)
         self._hk_custom_btn.setFont(ui_font(8.8, QFont.Medium))
         self._hk_custom_btn.setFixedHeight(30)
@@ -5637,6 +5668,7 @@ class SettingsWindow(QWidget):
         self.settings_panel.update_available_noticed.connect(self._on_background_update_noticed)
         self.settings_panel.hotkeys_changed.connect(self._apply_hotkeys_from_config)
         self.settings_panel.hotkey_capture_toggled.connect(self._on_hotkey_capture_toggled)
+        self.settings_panel.relaunch_admin_requested.connect(self._relaunch_as_admin)
         self.settings_panel.installEventFilter(self)
 
         self._page_stack.addWidget(self._home_page)
@@ -5929,6 +5961,26 @@ class SettingsWindow(QWidget):
                 if hasattr(self, '_win_target_lbl') and self._win_target_lbl is not None:
                     self._win_target_lbl.setText(self._bound_window_text)
                 self.status_label.setText(tr('已绑定: {title}', title=title))
+                if (
+                    not is_process_elevated()
+                    and is_window_process_elevated(hwnd)
+                    and not self.testAttribute(Qt.WA_DontShowOnScreen)
+                ):
+                    ans = _show_message_box(
+                        self,
+                        QMessageBox.Warning,
+                        tr('需要管理员权限'),
+                        tr(
+                            '检测到「{title}」正以管理员权限运行。\n\n'
+                            'Windows 系统会拦截普通权限程序在高权限游戏前台时的全局快捷键（如单页翻译）。'
+                            '是否立即以管理员身份重启 Foxo？',
+                            title=title,
+                        ),
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.Yes,
+                    )
+                    if ans == QMessageBox.Yes:
+                        self._relaunch_as_admin()
 
     def _is_in_drag_area(self, pos):
         """判断点击位置是否在可拖动区域（标题栏、顶部导航空白处及非交互背景区域）"""
@@ -6001,6 +6053,10 @@ class SettingsWindow(QWidget):
         self._tray_act_settings = menu.add_item(
             'settings', tr('打开设置'), self.open_settings_from_tray, tone='normal',
         )
+        if not is_process_elevated():
+            self._tray_act_admin = menu.add_item(
+                'refresh', tr('以管理员身份重启'), self._relaunch_as_admin, tone='normal',
+            )
         menu.add_divider()
         self._tray_act_quit = menu.add_item(
             'quit', tr('退出'), self.quit_app, tone='danger',
@@ -6186,7 +6242,7 @@ class SettingsWindow(QWidget):
             ai_cfg = config.get('ai') or {}
             warmup_ai_connection(ai_cfg.get('base_url', ''), ai_cfg.get('api_key', ''))
 
-        if self.isVisible() and not self.settings_panel.isVisible() and self.mode == 'fullscreen':
+        if self.isVisible() and not self.settings_panel.isVisible() and self.mode in ('fullscreen', 'window'):
             self.hide()
 
         self._manual_page_active = True
@@ -6798,6 +6854,12 @@ class SettingsWindow(QWidget):
                 QSystemTrayIcon.Information,
                 5000,
             )
+
+    def _relaunch_as_admin(self):
+        if relaunch_as_admin():
+            self.quit_app()
+        elif hasattr(self, 'status_label'):
+            self.status_label.setText(tr('已取消管理员重启'))
 
     def quit_app(self):
         from PySide6.QtWidgets import QApplication

@@ -8,13 +8,25 @@
 """
 
 import ctypes
+import time
 from ctypes import wintypes
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QObject, Qt, Signal
+from PySide6.QtCore import QAbstractNativeEventFilter, QObject, QTimer, Qt, Signal
+from PySide6.QtWidgets import QApplication, QWidget
 
 from foxo.config import DEFAULT_HOTKEYS
 
 user32 = ctypes.windll.user32
+
+try:
+    user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+    user32.RegisterHotKey.restype = wintypes.BOOL
+    user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.UnregisterHotKey.restype = wintypes.BOOL
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+except Exception:
+    pass
 
 WM_HOTKEY = 0x0312
 MOD_ALT = 0x0001
@@ -22,6 +34,12 @@ MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
 MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
+
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_MENU = 0x12
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
 
 # Virtual-Key Codes（保留旧常量名以兼容既有引用）
 VK_F6 = 0x75
@@ -47,6 +65,7 @@ HOTKEY_IDS = {
     'force_refresh': HOTKEY_ID_FORCE_REFRESH,
     'manual_translate': HOTKEY_ID_MANUAL_TRANSLATE,
 }
+HOTKEY_ID_TO_ACTION = {v: k for k, v in HOTKEY_IDS.items()}
 
 _MOD_SPEC = (
     ('Ctrl', MOD_CONTROL),
@@ -320,12 +339,15 @@ class _Win32MSG(ctypes.Structure):
 
 
 class GlobalHotkeyManager(QObject):
-    """管理全局热键注册与 Qt 信号分发"""
+    """管理全局热键注册与 Qt 信号分发（专用隐藏 HWND + GetAsyncKeyState 轮询兜底）"""
 
     toggle_translate = Signal()
     toggle_overlay = Signal()
     force_refresh = Signal()
     manual_translate = Signal()
+
+    _POLL_INTERVAL_MS = 35
+    _DEDUP_WINDOW_SEC = 0.25
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -335,6 +357,29 @@ class GlobalHotkeyManager(QObject):
         self._suspended = False
         self._active_bindings = dict(DEFAULT_HOTKEYS)
         self._status = {}
+        self._msg_widget = None
+        self._msg_hwnd = None
+        self._poll_timer = None
+        self._poll_bindings = {}
+        self._poll_pressed = {}
+        self._last_emit_ts = {}
+        self._last_emit_source = {}
+
+    def _ensure_msg_hwnd(self):
+        if self._msg_hwnd:
+            return self._msg_hwnd
+        app = QApplication.instance()
+        if app is None:
+            return None
+        try:
+            w = QWidget()
+            w.setObjectName('foxo_hotkey_sink')
+            self._msg_widget = w
+            self._msg_hwnd = int(w.winId())
+        except Exception:
+            self._msg_widget = None
+            self._msg_hwnd = None
+        return self._msg_hwnd
 
     def register_defaults(self, app, bindings=None):
         """安装事件过滤器并注册全部全局热键（支持传入自定义绑定映射）"""
@@ -345,12 +390,65 @@ class GlobalHotkeyManager(QObject):
         return self.apply_bindings(bindings if bindings is not None else DEFAULT_HOTKEYS, app=app)
 
     def _unregister_ids_only(self):
+        hwnd_arg = wintypes.HWND(self._msg_hwnd) if self._msg_hwnd else None
         for hk_id in self._registered_ids:
             try:
-                user32.UnregisterHotKey(None, hk_id)
+                user32.UnregisterHotKey(hwnd_arg, hk_id)
             except Exception:
                 pass
         self._registered_ids.clear()
+
+    def _is_vk_down(self, vk: int) -> bool:
+        try:
+            return bool(int(user32.GetAsyncKeyState(int(vk))) & 0x8000)
+        except Exception:
+            return False
+
+    def _current_mods_mask(self) -> int:
+        mods = 0
+        if self._is_vk_down(VK_CONTROL):
+            mods |= MOD_CONTROL
+        if self._is_vk_down(VK_MENU):
+            mods |= MOD_ALT
+        if self._is_vk_down(VK_SHIFT):
+            mods |= MOD_SHIFT
+        if self._is_vk_down(VK_LWIN) or self._is_vk_down(VK_RWIN):
+            mods |= MOD_WIN
+        return mods
+
+    def _seed_poll_state(self):
+        """按当前物理按键状态初始化边沿状态，防止恢复或重绑时因松键/按住误触发"""
+        self._poll_pressed.clear()
+        if not self._poll_bindings:
+            return
+        cur_mods = self._current_mods_mask()
+        for action, (mods, vk) in self._poll_bindings.items():
+            self._poll_pressed[action] = bool(cur_mods == mods and self._is_vk_down(vk))
+
+    def _sync_poll_timer(self):
+        if self._suspended or not self._poll_bindings or QApplication.instance() is None:
+            if self._poll_timer is not None and self._poll_timer.isActive():
+                self._poll_timer.stop()
+            return
+        if self._poll_timer is None:
+            self._poll_timer = QTimer(self)
+            self._poll_timer.setInterval(self._POLL_INTERVAL_MS)
+            self._poll_timer.timeout.connect(self._poll_async_hotkeys)
+        self._seed_poll_state()
+        if not self._poll_timer.isActive():
+            self._poll_timer.start()
+
+    def _poll_async_hotkeys(self):
+        """被动检测 GetAsyncKeyState 边沿，兼容部分游戏屏蔽 WM_HOTKEY 的情况"""
+        if self._suspended or not self._poll_bindings:
+            return
+        cur_mods = self._current_mods_mask()
+        for action, (mods, vk) in list(self._poll_bindings.items()):
+            down = bool(cur_mods == mods and self._is_vk_down(vk))
+            was_down = bool(self._poll_pressed.get(action, False))
+            self._poll_pressed[action] = down
+            if down and not was_down:
+                self._emit_action(action, source='poll')
 
     def apply_bindings(self, bindings: dict, app=None):
         """按映射重新注册全局热键，返回 {action: (ok, reason)}"""
@@ -364,6 +462,9 @@ class GlobalHotkeyManager(QObject):
         resolved = {}
         status = {}
         seen_combos = {}
+        poll_bindings = {}
+        hwnd_int = self._ensure_msg_hwnd()
+        hwnd_arg = wintypes.HWND(hwnd_int) if hwnd_int else None
 
         for action in HOTKEY_ACTIONS:
             raw_val = src.get(action, DEFAULT_HOTKEYS.get(action, ''))
@@ -393,9 +494,10 @@ class GlobalHotkeyManager(QObject):
                 continue
 
             hk_id = HOTKEY_IDS[action]
-            ok = bool(user32.RegisterHotKey(None, hk_id, mods | MOD_NOREPEAT, vk))
+            ok = bool(user32.RegisterHotKey(hwnd_arg, hk_id, mods | MOD_NOREPEAT, vk))
             if ok:
                 self._registered_ids.append(hk_id)
+                poll_bindings[action] = (mods, vk)
                 status[action] = (True, '')
             else:
                 status[action] = (False, 'occupied')
@@ -403,11 +505,20 @@ class GlobalHotkeyManager(QObject):
 
         self._active_bindings = resolved
         self._status = status
+        if not self._suspended:
+            self._poll_bindings = poll_bindings
+        else:
+            self._poll_bindings = {}
+        self._sync_poll_timer()
         return dict(status)
 
     def suspend(self):
         """临时注销系统热键（用于用户在设置页录入新按键时防误触）"""
         self._suspended = True
+        if self._poll_timer is not None and self._poll_timer.isActive():
+            self._poll_timer.stop()
+        self._poll_bindings = {}
+        self._poll_pressed.clear()
         self._unregister_ids_only()
 
     def resume(self):
@@ -426,6 +537,10 @@ class GlobalHotkeyManager(QObject):
     def unregister_all(self, app=None):
         """注销所有已注册的全局热键"""
         self._suspended = False
+        if self._poll_timer is not None and self._poll_timer.isActive():
+            self._poll_timer.stop()
+        self._poll_bindings = {}
+        self._poll_pressed.clear()
         self._unregister_ids_only()
         if self._installed and self._filter is not None and app is not None:
             try:
@@ -433,16 +548,42 @@ class GlobalHotkeyManager(QObject):
             except Exception:
                 pass
             self._installed = False
+        if self._msg_widget is not None:
+            try:
+                self._msg_widget.close()
+                self._msg_widget.deleteLater()
+            except Exception:
+                pass
+            self._msg_widget = None
+            self._msg_hwnd = None
+
+    def _emit_action(self, action: str, source: str = 'wm'):
+        now = time.monotonic()
+        last_ts = self._last_emit_ts.get(action, 0.0)
+        last_src = self._last_emit_source.get(action, '')
+        if source == 'poll':
+            if (now - last_ts) < self._DEDUP_WINDOW_SEC:
+                return
+        elif source == 'wm':
+            self._poll_pressed[action] = True
+            if last_src == 'poll' and (now - last_ts) < self._DEDUP_WINDOW_SEC:
+                return
+
+        self._last_emit_ts[action] = now
+        self._last_emit_source[action] = source
+        if action == 'toggle_translate':
+            self.toggle_translate.emit()
+        elif action == 'toggle_overlay':
+            self.toggle_overlay.emit()
+        elif action == 'force_refresh':
+            self.force_refresh.emit()
+        elif action == 'manual_translate':
+            self.manual_translate.emit()
 
     def _on_hotkey_id(self, hk_id):
-        if hk_id == HOTKEY_ID_TOGGLE_TRANSLATE:
-            self.toggle_translate.emit()
-        elif hk_id == HOTKEY_ID_TOGGLE_OVERLAY:
-            self.toggle_overlay.emit()
-        elif hk_id == HOTKEY_ID_FORCE_REFRESH:
-            self.force_refresh.emit()
-        elif hk_id == HOTKEY_ID_MANUAL_TRANSLATE:
-            self.manual_translate.emit()
+        action = HOTKEY_ID_TO_ACTION.get(int(hk_id))
+        if action:
+            self._emit_action(action, source='wm')
 
 
 class _NativeHotkeyFilter(QAbstractNativeEventFilter):

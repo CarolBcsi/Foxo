@@ -200,7 +200,7 @@ class TestLocalTranslationMode(unittest.TestCase):
                 self.assertIn('词库', summary)
                 self.assertIn('缓存', summary)
 
-                # 悬停显示与离开隐藏（经事件过滤器与显示接口，验证 Apple 扁平自绘卡无继承边框）
+                # 悬停显示与离开隐藏（经事件过滤器与显示接口，验证暖瓷扁平自绘卡无继承边框）
                 from foxo.ui.widgets import _TooltipOptionCard
                 win._trans_mode_tooltip.show_for_widget(win.trans_mode_seg)
                 self.app.processEvents()

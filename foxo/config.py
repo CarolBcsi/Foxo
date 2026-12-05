@@ -71,11 +71,12 @@ GITHUB_MIRRORS = (
 )
 
 CURRENT_RELEASE_NOTES = (
-    'Foxo v0.2.0\n'
-    '- 全新 Apple 极简扁平暖瓷单窗界面（900x636 顶部选项卡 + 扁平 FO/XO 图标 + 60fps 流体动效）。\n'
-    '- DirectML GPU FP16 6 桶定形推理 + rapidfuzz SIMD 加速 + 2048 条 L1/WAL 缓存，大幅降低切屏延迟。\n'
-    '- 新增「网络翻译 / 本地离线」一键切换，内置《蓝色星原：旅谣》v1.6.2 词库（528 核心术语 + 1,777 直替词条）。\n'
-    '- 支持 F6–F9 自定义全局热键（F9 单页按键翻译），以及 deepseek-flash 自动关闭思考与空正文自恢复。'
+    'Foxo v0.3.0\n'
+    '- 升级预置 OCR 至 PP-OCRv5 Mobile（FP16/FP32，PyInstaller 打包剔除旧版 v4 模型瘦身 14.88 MB），并新增日文 cp932 CTC 字符过滤拦截乱码。\n'
+    '- 优化 OCR 同行片段合并、行首图标噪声剥离、任务列表圆点分隔保护及译文左边缘对齐锚定。\n'
+    '- 增强无边框/多窗体前台焦点判定，新增「以管理员身份重启」，全局热键独立 HWND + 35ms 轮询更稳。\n'
+    '- 新增 20+ 常用游戏系统词条（声音/界面/画质/通知/帧率等）与快捷键单次捕获旁路。\n'
+    '- 延续极简暖瓷扁平单窗工作台（900x636 + 60fps 动效）、DirectML FP16 6 桶推理、离线双模式与《蓝色星原：旅谣》v1.6.2 词库。'
 )
 
 # ============================================================
@@ -148,7 +149,7 @@ DEFAULT_CONFIG = {
     'ocr_engine': 'auto',               # OCR 引擎: 'auto' | 'winrt' | 'rapidocr'
     'use_directml': True,               # 启用 DirectML 显卡加速 RapidOCR（需 onnxruntime-directml）
     'ocr_directml_fp16': True,          # DirectML 优先加载 FP16 半精度 ONNX OCR 模型（不存在时回退 FP32）
-    'ocr_rapid_jp_model': True,         # RapidOCR 优先使用日文 PP-OCRv4 轻量识别模型
+    'ocr_rapid_jp_model': True,         # RapidOCR 优先使用 PP-OCRv5 日文增强识别模型（回退 v4 日文模型）
     'winrt_scale': 1.0,                 # WinRT 输入图像缩放倍率
     'ai_batch_max_items': 12,           # 非极速模式 AI 并发分片每批最大条数
     'stable_interval_ms': 500,          # 动态背景稳定后的温和轮询间隔

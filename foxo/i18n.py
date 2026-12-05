@@ -877,15 +877,21 @@ _TRANSLATIONS = {
         'en': 'Local RapidOCR inference with best outlined-text accuracy when DirectML GPU & JP model are enabled'
     },
     '下载日文模型 (9.3MB)': {'en': 'Download JP Model (9.3MB)'},
+    '下载 PP-OCRv5 模型 (~20MB)': {'en': 'Download PP-OCRv5 Model (~20MB)'},
     'DirectML GPU 已就绪': {'en': 'DirectML GPU Ready'},
     'DirectML 未启用（CPU 模式）': {'en': 'DirectML Unavailable (CPU Mode)'},
     '日文 PP-OCRv4 模型：已就绪': {'en': 'JP PP-OCRv4 Model: Ready'},
+    'PP-OCRv5 日文增强模型：已就绪': {'en': 'PP-OCRv5 JP-Enhanced Model: Ready'},
     '日文模型已就绪': {'en': 'JP Model Ready'},
     '日文 PP-OCRv4 模型：未下载': {'en': 'JP PP-OCRv4 Model: Not Downloaded'},
+    'PP-OCRv5 日文增强模型：未下载': {'en': 'PP-OCRv5 JP-Enhanced Model: Not Downloaded'},
     '下载中...': {'en': 'Downloading...'},
     '正在下载日文 PP-OCRv4 轻量识别模型...': {'en': 'Downloading JP PP-OCRv4 lightweight recognition model...'},
+    '正在下载 PP-OCRv5 日文增强识别模型...': {'en': 'Downloading PP-OCRv5 JP-enhanced recognition model...'},
     '正在下载日文 PP-OCRv4 模型... {pct}%': {'en': 'Downloading JP PP-OCRv4 model... {pct}%'},
+    '正在下载 PP-OCRv5 模型... {pct}%': {'en': 'Downloading PP-OCRv5 model... {pct}%'},
     '正在下载日文 PP-OCRv4 模型... {mb:.1f}MB': {'en': 'Downloading JP PP-OCRv4 model... {mb:.1f}MB'},
+    '正在下载 PP-OCRv5 模型... {mb:.1f}MB': {'en': 'Downloading PP-OCRv5 model... {mb:.1f}MB'},
     '日文模型下载失败：{err}': {'en': 'JP model download failed: {err}'},
     '重试下载': {'en': 'Retry Download'},
     '显卡加速 OCR (DirectML)': {'en': 'GPU-Accelerated OCR (DirectML)'},
@@ -896,8 +902,12 @@ _TRANSLATIONS = {
         'en': 'Accelerate RapidOCR on GPU to avoid heavy CPU inference overhead'
     },
     '日文 PP-OCRv4 轻量模型': {'en': 'JP PP-OCRv4 Lightweight Model'},
+    'PP-OCRv5 日文增强模型': {'en': 'PP-OCRv5 JP-Enhanced Model'},
     'RapidOCR 优先加载日文专用识别模型，显著提升假名与描边字准确率': {
         'en': 'Prefer the dedicated Japanese PP-OCRv4 model for much higher kana and outlined-text accuracy'
+    },
+    'RapidOCR 优先加载 PP-OCRv5 日文增强检测与识别模型，显著提升假名与描边字准确率': {
+        'en': 'Prefer PP-OCRv5 JP-enhanced detection and recognition models for much higher kana and outlined-text accuracy'
     },
     '低分辨率快速检测 + 小字体区域高清重识别（RapidOCR CPU 模式）': {
         'en': 'Fast low-res detection + high-res re-recognition for small text (RapidOCR CPU mode)'
@@ -1170,6 +1180,16 @@ _TRANSLATIONS = {
     '长文本直替（技能描述、装备/灵子特效、道具说明）：直接粘贴日文原文与 Wiki 中文即可。系统会自动提取数值模板（如 120% → {0}%），技能升级后仍可 0ms 精准替换并保留实时数值！': {
         'en': 'Long-text replacement (skills, equipment, item descriptions): paste Japanese and Wiki Chinese text. Numeric placeholders (e.g. 120% -> {0}%) are extracted automatically for 0ms match across upgrades.'
     },
+    '管理员重启': {'en': 'Admin Restart'},
+    '以管理员身份重启': {'en': 'Restart as Administrator'},
+    '若游戏以管理员权限运行，请点击此处以管理员身份重启 Foxo，否则游戏前台快捷键会被系统拦截': {
+        'en': 'If the game runs as Administrator, restart Foxo as Administrator or Windows will block global hotkeys while the game is focused'
+    },
+    '需要管理员权限': {'en': 'Administrator Privileges Required'},
+    '检测到「{title}」正以管理员权限运行。\n\nWindows 系统会拦截普通权限程序在高权限游戏前台时的全局快捷键（如单页翻译）。是否立即以管理员身份重启 Foxo？': {
+        'en': '"{title}" is running as Administrator.\n\nWindows blocks global hotkeys (such as single-page translation) from non-elevated apps while an elevated game is focused. Restart Foxo as Administrator now?'
+    },
+    '已取消管理员重启': {'en': 'Administrator restart canceled'},
 }
 
 # 初始化语言

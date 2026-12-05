@@ -224,6 +224,7 @@ class TestRound2PipelineOptimizations(unittest.TestCase):
             self.assertEqual(ocr_models.get_fp16_sibling_path(fp32_rec), fp16_rec)
 
             orig_models_dir = getattr(cfg_mod, 'OCR_MODELS_DIR', None)
+            orig_bundle_dir = getattr(cfg_mod, 'BUNDLE_DIR', '')
             orig_dml = config.get('use_directml')
             orig_fp16 = config.get('ocr_directml_fp16')
             orig_jp = config.get('ocr_rapid_jp_model')
@@ -239,6 +240,7 @@ class TestRound2PipelineOptimizations(unittest.TestCase):
 
             try:
                 cfg_mod.OCR_MODELS_DIR = tmpdir
+                cfg_mod.BUNDLE_DIR = tmpdir
                 self.assertEqual(ocr_models.get_det_fp16_model_path(), det_fp16)
 
                 worker_mod.reset_ocr_engine()
@@ -286,6 +288,7 @@ class TestRound2PipelineOptimizations(unittest.TestCase):
                         delattr(cfg_mod, 'OCR_MODELS_DIR')
                 else:
                     cfg_mod.OCR_MODELS_DIR = orig_models_dir
+                cfg_mod.BUNDLE_DIR = orig_bundle_dir
                 config['use_directml'] = orig_dml
                 if orig_fp16 is None:
                     config.pop('ocr_directml_fp16', None)

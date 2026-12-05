@@ -192,7 +192,7 @@ LANG_NAME_MAP = {
 # ============================================================
 
 
-def _lookup_glossary(text, glossary=None, allow_fuzzy=True):
+def _lookup_glossary(text, glossary=None, allow_fuzzy=True, allow_leading_strip=True):
     """查询游戏词库包（专有名词 + 技能/装备数值模板与可选模糊直替）及通用术语词典"""
     if not text:
         return None
@@ -201,7 +201,9 @@ def _lookup_glossary(text, glossary=None, allow_fuzzy=True):
     if glossary is None:
         try:
             from foxo.game_pack import pack_manager
-            pack_hit = pack_manager.match_active(text, allow_fuzzy=allow_fuzzy)
+            pack_hit = pack_manager.match_active(
+                text, allow_fuzzy=allow_fuzzy, allow_leading_strip=allow_leading_strip
+            )
             if pack_hit is not None:
                 return pack_hit
         except Exception:
@@ -219,6 +221,14 @@ def _lookup_glossary(text, glossary=None, allow_fuzzy=True):
         for k, v in g.items():
             if k.isascii() and k.lower() == lower:
                 return v
+    if allow_leading_strip:
+        try:
+            from foxo.game_pack import strip_leading_icon_noise_candidate
+            tail = strip_leading_icon_noise_candidate(key)
+            if tail and tail in g:
+                return g[tail]
+        except Exception:
+            pass
     return None
 
 
@@ -227,12 +237,14 @@ def lookup_glossary_exact(text, glossary=None):
 
     命中即 0ms 返回官方译文，0 API 消耗。
     """
-    return _lookup_glossary(text, glossary=glossary, allow_fuzzy=True)
+    return _lookup_glossary(text, glossary=glossary, allow_fuzzy=True, allow_leading_strip=True)
 
 
-def lookup_glossary_fast(text, glossary=None):
+def lookup_glossary_fast(text, glossary=None, allow_leading_strip=True):
     """仅查 O(1) 精确术语与数值模板，跳过 2-gram 模糊扫描（供前置清洗与过滤使用）"""
-    return _lookup_glossary(text, glossary=glossary, allow_fuzzy=False)
+    return _lookup_glossary(
+        text, glossary=glossary, allow_fuzzy=False, allow_leading_strip=allow_leading_strip
+    )
 
 
 def _get_merged_glossary(glossary=None, max_items=200):
@@ -284,6 +296,24 @@ def _get_ascii_glossary_regex(ascii_keys_tuple):
     return compiled
 
 
+_RE_KANA_IN_KEY = re.compile(r'[\u3040-\u309F\u30A0-\u30FF\uFF65-\uFF9F]')
+_JA_GLOSSARY_LOOKALIKE_TRANS = str.maketrans({
+    '二': 'ニ', '一': 'ー', '力': 'カ', '口': 'ロ',
+    '工': 'エ', '夕': 'タ', '卜': 'ト', '三': 'ミ',
+})
+
+
+def _normalize_ja_glossary_scan(text: str) -> str:
+    """将日文文本假名去浊音并折叠常见 OCR 形近字，仅用于术语表模糊召回对比"""
+    if not text:
+        return ''
+    import unicodedata
+    decomposed = unicodedata.normalize('NFD', str(text))
+    no_dakuten = ''.join(ch for ch in decomposed if ch not in ('\u3099', '\u309A'))
+    nfc = unicodedata.normalize('NFC', no_dakuten)
+    return nfc.translate(_JA_GLOSSARY_LOOKALIKE_TRANS)
+
+
 def _get_relevant_glossary(source_texts, glossary=None, max_items=40):
     """仅筛选当前画面文本中实际命中到的术语条目，避免无关词表拖慢首字延迟"""
     if not source_texts:
@@ -305,6 +335,7 @@ def _get_relevant_glossary(source_texts, glossary=None, max_items=40):
     if not haystack:
         return []
     haystack_low = haystack.lower()
+    norm_haystack = None
 
     matched = []
     ascii_map = {}
@@ -318,6 +349,14 @@ def _get_relevant_glossary(source_texts, glossary=None, max_items=40):
                 ascii_map[k_low] = (k_s, str(v))
         elif k_s in haystack:
             matched.append((k_s, str(v)))
+        elif (len(k_s) >= 3 and _RE_KANA_IN_KEY.search(k_s)) or (
+            len(k_s) >= 2 and all('\u30A0' <= ch <= '\u30FF' for ch in k_s)
+        ):
+            if norm_haystack is None:
+                norm_haystack = _normalize_ja_glossary_scan(haystack)
+            norm_k = _normalize_ja_glossary_scan(k_s)
+            if norm_k and norm_k in norm_haystack:
+                matched.append((k_s, str(v)))
 
     if ascii_map:
         keys_tuple = tuple(sorted(ascii_map.keys(), key=lambda s: (-len(s), s)))
@@ -346,7 +385,7 @@ def build_ai_static_system_prompt(src='ja', dest='zh-CN', is_batch=True):
         f'You are a video game localizer translating {src_name} into natural {dest_name}.',
         'Rules:',
         '1. Keep UI labels/buttons/stats concise to fit UI slots; preserve tone and mechanics in dialogue/descriptions.',
-        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); ignore obvious OCR icon noise (isolated 0/9 prefix or 000000).',
+        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single semantically unrelated kanji/kana misread from a UI icon before a label/sentence such as "省イベント", "当イベント", or "紳レベルが上がると", and 000000 garbage), and tolerate minor OCR kana dakuten or lookalike typos (e.g. キポ -> キボ, ア二マ -> アニマ) using Glossary terms.',
     ]
     if is_batch:
         lines.append(
@@ -367,7 +406,7 @@ def build_ai_system_prompt(src='ja', dest='zh-CN', is_batch=False, glossary=None
         f'You are a video game localizer translating {src_name} into natural {dest_name}.',
         'Rules:',
         '1. Keep UI labels/buttons/stats concise to fit UI slots; preserve tone and mechanics in dialogue/descriptions.',
-        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); ignore obvious OCR icon noise (isolated 0/9 prefix or 000000).',
+        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single semantically unrelated kanji/kana misread from a UI icon before a label/sentence such as "省イベント", "当イベント", or "紳レベルが上がると", and 000000 garbage), and tolerate minor OCR kana dakuten or lookalike typos (e.g. キポ -> キボ, ア二マ -> アニマ) using Glossary terms.',
     ]
     if is_batch:
         lines.append(

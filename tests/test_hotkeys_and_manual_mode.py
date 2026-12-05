@@ -146,6 +146,57 @@ class TestHotkeyParserAndManager(unittest.TestCase):
             self.assertEqual(fired, ['toggle', 'overlay', 'refresh', 'manual'])
             mgr.unregister_all()
 
+    def test_global_hotkey_manager_async_poll_fallback_and_dedup(self):
+        mgr = GlobalHotkeyManager()
+        key_state = {}
+
+        def fake_get_async_key_state(vk):
+            return -32768 if key_state.get(int(vk), False) else 0
+
+        try:
+            with patch.object(hotkey_mod.user32, 'RegisterHotKey', return_value=1), \
+                 patch.object(hotkey_mod.user32, 'UnregisterHotKey', return_value=1), \
+                 patch.object(hotkey_mod.user32, 'GetAsyncKeyState', side_effect=fake_get_async_key_state):
+                mgr.apply_bindings({
+                    'toggle_translate': 'F6',
+                    'toggle_overlay': '',
+                    'force_refresh': '',
+                    'manual_translate': 'Alt+K',
+                })
+                fired = []
+                mgr.toggle_translate.connect(lambda: fired.append('toggle'))
+                mgr.manual_translate.connect(lambda: fired.append('manual'))
+
+                # 1) 仅按 K 不按 Alt 不应触发 Alt+K；按下 Alt+K 边沿触发一次；持续按住不重复触发
+                key_state[ord('K')] = True
+                mgr._poll_async_hotkeys()
+                self.assertEqual(fired, [])
+
+                key_state[hotkey_mod.VK_MENU] = True
+                mgr._poll_async_hotkeys()
+                mgr._poll_async_hotkeys()
+                self.assertEqual(fired, ['manual'])
+
+                # 2) 短时间窗口内 WM_HOTKEY 与轮询交叉去重不重复触发
+                mgr._on_hotkey_id(HOTKEY_ID_MANUAL_TRANSLATE)
+                self.assertEqual(fired, ['manual'])
+
+                # 先收到 WM_HOTKEY 的按键，同帧轮询也不再重复触发
+                key_state.clear()
+                mgr._poll_async_hotkeys()
+                mgr._on_hotkey_id(HOTKEY_ID_TOGGLE_TRANSLATE)
+                key_state[hotkey_mod.VK_F6] = True
+                mgr._poll_async_hotkeys()
+                self.assertEqual(fired, ['manual', 'toggle'])
+
+                # 3) suspend/resume 按当前按键状态初始化，不因按键保持或松开误触发
+                mgr.suspend()
+                mgr.resume()
+                mgr._poll_async_hotkeys()
+                self.assertEqual(fired, ['manual', 'toggle'])
+        finally:
+            mgr.unregister_all()
+
 
 class TestSingleShotWorkerAndMutualExclusion(unittest.TestCase):
     def setUp(self):
@@ -351,6 +402,21 @@ class TestSingleShotWorkerAndMutualExclusion(unittest.TestCase):
                 win.trigger_manual_page_translation()
                 self.assertFalse(win._manual_page_active)
 
+                # 3.5 window 模式下点击单页翻译时也应隐藏主窗口避免遮挡游戏窗
+                win.mode = 'window'
+                win.target_hwnd = 12345
+                win.show()
+                self.app.processEvents()
+                dispatched.clear()
+                with patch('foxo.ui.settings_window.is_window_valid', return_value=True), \
+                     patch.object(win, 'dispatch_worker', side_effect=fake_dispatch):
+                    win.trigger_manual_page_translation()
+                self.assertFalse(win.isVisible())
+                self.assertEqual(len(dispatched), 1)
+                win.trigger_manual_page_translation()
+                win.mode = 'fullscreen'
+                win.target_hwnd = None
+
                 # 4. 独立快捷键设置页：无触发开关，仅 4 项快捷键，简约/专业模式均不挤压
                 win.show()
                 win.resize(*win._settings_size)
@@ -445,6 +511,12 @@ class TestSingleShotWorkerAndMutualExclusion(unittest.TestCase):
             '已关闭本页译文',
             '按键翻译本页中...',
             '本页已翻译 · 再按 {key} 关闭',
+            '管理员重启',
+            '以管理员身份重启',
+            '若游戏以管理员权限运行，请点击此处以管理员身份重启 Foxo，否则游戏前台快捷键会被系统拦截',
+            '需要管理员权限',
+            '检测到「{title}」正以管理员权限运行。\n\nWindows 系统会拦截普通权限程序在高权限游戏前台时的全局快捷键（如单页翻译）。是否立即以管理员身份重启 Foxo？',
+            '已取消管理员重启',
         ]
         try:
             with patch('foxo.config.save_config'):

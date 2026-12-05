@@ -932,7 +932,7 @@ def _stop_widget_window_anim(widget: QWidget):
 
 
 def animate_window_open(widget: QWidget, rise_px: int = 12, duration_ms: int = None):
-    """Apple 风格窗口平滑上浮淡入"""
+    """极简扁平风格窗口平滑上浮淡入"""
     if widget is None or not _qt_is_valid(widget):
         return
     _stop_widget_window_anim(widget)
@@ -977,7 +977,7 @@ def animate_window_open(widget: QWidget, rise_px: int = 12, duration_ms: int = N
 
 
 def animate_window_hide(widget: QWidget, drop_px: int = 10, duration_ms: int = 150, on_finished=None):
-    """Apple 风格窗口平滑下沉淡出后隐藏并复位坐标"""
+    """极简扁平风格窗口平滑下沉淡出后隐藏并复位坐标"""
     if widget is None or not _qt_is_valid(widget):
         return
     _stop_widget_window_anim(widget)
