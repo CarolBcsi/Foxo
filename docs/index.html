@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Foxo 使用教程 - 零注入实时游戏 UI 翻译工具</title>
-  <meta name="description" content="Foxo 便携版下载安装、离线本地翻译与阿里云百炼 Qwen API 配置单页教程。" />
+  <meta name="description" content="Foxo 便携版下载安装、离线本地翻译与阿里云百炼 Qwen / DeepSeek API 配置单页教程。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='2' y='2' width='96' height='96' rx='24' fill='%23FFF4F0'/%3E%3Crect x='6.8' y='6.8' width='86.4' height='86.4' rx='21.5' ry='21.5' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M 24.4 43.6 L 24.4 26.0 Q 24.4 22.4 28.0 22.4 L 42.4 22.4 M 24.4 33.2 L 39.4 33.2' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='56.8' y='22.4' width='20.0' height='21.2' rx='10.0' ry='10.0' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M 24.0 56.8 L 42.4 77.2 M 42.4 56.8 L 24.0 77.2' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='56.8' y='56.4' width='20.0' height='21.2' rx='10.0' ry='10.0' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <style>
     :root {
@@ -518,6 +518,50 @@
       color: var(--success);
     }
 
+    /* API 供应商切换选项卡 */
+    .provider-tabs {
+      display: inline-flex;
+      gap: 6px;
+      padding: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-top: 6px;
+      flex-wrap: wrap;
+    }
+
+    .provider-tab {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: var(--sans);
+      font-size: 13.5px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .provider-tab:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    .provider-tab.active {
+      background: var(--elevated);
+      color: var(--accent-dark);
+      border-color: var(--accent-border);
+    }
+
+    .provider-panel {
+      display: none;
+    }
+
+    .provider-panel.active {
+      display: block;
+    }
+
     /* 表格 */
     .table-wrap {
       overflow-x: auto;
@@ -714,66 +758,124 @@
     <section id="api" class="section-card">
       <div class="section-header">
         <span class="step-badge">STEP 03</span>
-        <h2>需要翻译全部内容？接入 AI API（以 Qwen 为例）</h2>
+        <h2>需要翻译全部内容？接入 AI API（Qwen / DeepSeek）</h2>
       </div>
       <p>
         在主页右上角保持或切换回<strong>网络翻译</strong>后，填入支持 OpenAI 兼容接口的 AI Key，即可由词库 0ms 直替 + 本地缓存命中 + AI 补全其余全部生肉文本。
       </p>
 
       <div class="callout callout-success">
-        <div class="callout-title">费用说明（以阿里云百炼 Qwen API 为例）</div>
-        <p><strong>首次游玩阶段：</strong>使用百炼 <code>qwen-flash</code> 时，每小时大概只消耗 <strong>0.04 ~ 0.06 元</strong>，新账号通常还带有免费试用额度。</p>
+        <div class="callout-title">费用说明（以阿里云百炼 Qwen / DeepSeek API 为例）</div>
+        <p><strong>首次游玩阶段：</strong>使用百炼 <code>qwen-flash</code> 时，每小时大概只消耗 <strong>0.04 ~ 0.06 元</strong>，新账号通常还带有免费试用额度；DeepSeek 同样按量计费且单价极低，支持上下文缓存省流。</p>
         <p><strong>后续日常游玩：</strong>Foxo 会将每次翻译结果自动写入本地 SQLite 缓存，并配合词库直替与服务端 Prompt Cache。等大部分常见界面、按钮、菜单和日常文本都翻译缓存完毕后，<strong>后续日常游玩几乎不消耗任何金额</strong>。</p>
       </div>
 
-      <ol class="steps-list">
-        <li class="step-item">
-          <span class="step-num">1</span>
-          <div class="step-body">
-            <strong>获取 Qwen API Key：</strong>打开 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener">阿里云百炼控制台</a> 并登录，开通模型调用权限后，进入右上角或左侧的 <strong>API-KEY 管理</strong>，新建并复制一条密钥（格式为 <code>sk-你的密钥</code>）。
-          </div>
-        </li>
-        <li class="step-item">
-          <span class="step-num">2</span>
-          <div class="step-body">
-            <strong>进入 Foxo 翻译源设置：</strong>点击软件顶部 <strong>设置</strong> 选项卡，左侧默认打开 <strong>翻译源</strong> 页面，确认当前翻译源选择为 <strong>AI 翻译</strong>。
-          </div>
-        </li>
-        <li class="step-item">
-          <span class="step-num">3</span>
-          <div class="step-body">
-            <strong>选择快捷预设：</strong>展开 <strong>快捷预设（一键填充接口与模型）</strong>，点击 <strong>百炼 Qwen-Flash</strong>，软件会自动填好接口地址与模型名，无需手敲。
-            <div class="copy-box">
-              <div class="copy-row">
-                <div class="copy-meta">
-                  <span class="copy-label">接口地址</span>
-                  <code class="copy-value" id="val-url">https://dashscope.aliyuncs.com/compatible-mode/v1</code>
+      <div class="provider-tabs" role="tablist" aria-label="AI 服务商教程切换">
+        <button class="provider-tab active" type="button" role="tab" aria-selected="true" data-provider-tab="qwen">方案 A：阿里云百炼 Qwen（默认推荐）</button>
+        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="deepseek">方案 B：DeepSeek 官方 API</button>
+      </div>
+
+      <div class="provider-panel active" role="tabpanel" data-provider-panel="qwen">
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>获取 Qwen API Key：</strong>打开 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener">阿里云百炼控制台</a> 并登录，开通模型调用权限后，进入右上角或左侧的 <strong>API-KEY 管理</strong>，新建并复制一条密钥（格式为 <code>sk-你的密钥</code>）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>进入 Foxo 翻译源设置：</strong>点击软件顶部 <strong>设置</strong> 选项卡，左侧默认打开 <strong>翻译源</strong> 页面，确认当前翻译源选择为 <strong>AI 翻译</strong>。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>选择快捷预设：</strong>展开 <strong>快捷预设（一键填充接口与模型）</strong>，点击 <strong>百炼 Qwen-Flash</strong>，软件会自动填好接口地址与模型名，无需手敲。
+              <div class="copy-box">
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">接口地址</span>
+                    <code class="copy-value" id="val-url">https://dashscope.aliyuncs.com/compatible-mode/v1</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-url">复制</button>
                 </div>
-                <button class="copy-btn" type="button" data-copy-target="val-url">复制</button>
-              </div>
-              <div class="copy-row">
-                <div class="copy-meta">
-                  <span class="copy-label">默认模型</span>
-                  <code class="copy-value" id="val-model">qwen-flash</code>
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">默认模型</span>
+                    <code class="copy-value" id="val-model">qwen-flash</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-model">复制</button>
                 </div>
-                <button class="copy-btn" type="button" data-copy-target="val-model">复制</button>
               </div>
             </div>
-          </div>
-        </li>
-        <li class="step-item">
-          <span class="step-num">4</span>
-          <div class="step-body">
-            <strong>填入 API Key 并测试连通：</strong>将复制好的密钥粘贴进下方的 <strong>API Key</strong> 输入框，点击页面底部 <strong>测试日译中效果</strong>。弹窗正常输出中文译文后，配置即完成。
-          </div>
-        </li>
-        <li class="step-item">
-          <span class="step-num">5</span>
-          <div class="step-body">
-            <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。（软件同样内置 DeepSeek、豆包、本地 Ollama 等预设，填法相同。）
-          </div>
-        </li>
-      </ol>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div class="step-body">
+              <strong>填入 API Key 并测试连通：</strong>将复制好的密钥粘贴进下方的 <strong>API Key</strong> 输入框，点击页面底部 <strong>测试日译中效果</strong>。弹窗正常输出中文译文后，配置即完成。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">5</span>
+            <div class="step-body">
+              <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。（软件同样内置豆包、本地 Ollama 等预设，填法相同。）
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="provider-panel" role="tabpanel" data-provider-panel="deepseek">
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>获取 DeepSeek API Key：</strong>前往 <a href="https://platform.deepseek.com/" target="_blank" rel="noopener">DeepSeek 开放平台</a> 注册登录，在左侧 <strong>充值</strong> 页面按需充入少量余额（按实际用量扣费、无月费），随后进入 <strong>API keys</strong> 点击 <strong>创建 API key</strong> 并复制密钥（格式为 <code>sk-你的密钥</code>，请及时保存，关闭弹窗后无法再次查看完整密钥）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>进入 Foxo 翻译源设置：</strong>点击软件顶部 <strong>设置</strong> 选项卡，左侧默认打开 <strong>翻译源</strong> 页面，确认当前翻译源选择为 <strong>AI 翻译</strong>。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>选择快捷预设：</strong>展开 <strong>快捷预设（一键填充接口与模型）</strong>，点击 <strong>DeepSeek Flash</strong>，软件会自动填好接口地址与模型名，并自动关闭深度思考以降低延迟（也可在模型下拉框改选 <code>deepseek-chat</code>）。
+              <div class="copy-box">
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">接口地址</span>
+                    <code class="copy-value" id="val-ds-url">https://api.deepseek.com/v1</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-ds-url">复制</button>
+                </div>
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">默认模型</span>
+                    <code class="copy-value" id="val-ds-model">deepseek-flash</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-ds-model">复制</button>
+                </div>
+              </div>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div class="step-body">
+              <strong>填入 API Key 并测试连通：</strong>将复制好的密钥粘贴进下方的 <strong>API Key</strong> 输入框，点击页面底部 <strong>测试日译中效果</strong>。弹窗正常输出中文译文与延迟统计后，配置即完成。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">5</span>
+            <div class="step-body">
+              <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。
+            </div>
+          </li>
+        </ol>
+      </div>
     </section>
 
     <section id="tips" class="section-card">
@@ -885,6 +987,23 @@
           } else {
             fallbackCopy(text);
             markCopied(btn);
+          }
+        });
+      }
+
+      var tabButtons = document.querySelectorAll('[data-provider-tab]');
+      var tabPanels = document.querySelectorAll('[data-provider-panel]');
+      for (var j = 0; j < tabButtons.length; j++) {
+        tabButtons[j].addEventListener('click', function () {
+          var name = this.getAttribute('data-provider-tab');
+          for (var k = 0; k < tabButtons.length; k++) {
+            var isTarget = tabButtons[k].getAttribute('data-provider-tab') === name;
+            tabButtons[k].classList.toggle('active', isTarget);
+            tabButtons[k].setAttribute('aria-selected', isTarget ? 'true' : 'false');
+          }
+          for (var m = 0; m < tabPanels.length; m++) {
+            var match = tabPanels[m].getAttribute('data-provider-panel') === name;
+            tabPanels[m].classList.toggle('active', match);
           }
         });
       }
