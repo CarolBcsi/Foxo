@@ -753,7 +753,7 @@
     <section id="api" class="section-card">
       <div class="section-header">
         <span class="step-badge">STEP 03</span>
-        <h2>需要翻译全部内容？接入 AI API（Qwen / DeepSeek）</h2>
+        <h2>需要翻译全部内容？接入 AI API（DeepSeek / Qwen）</h2>
       </div>
       <p>
         在主页右上角保持或切换回<strong>网络翻译</strong>后，填入支持 OpenAI 兼容接口的 AI Key，即可由词库 0ms 直替 + 本地缓存命中 + AI 补全其余全部生肉文本。
@@ -766,62 +766,11 @@
       </div>
 
       <div class="provider-tabs" role="tablist" aria-label="AI 服务商教程切换">
-        <button class="provider-tab active" type="button" role="tab" aria-selected="true" data-provider-tab="qwen">方案 A：阿里云百炼 Qwen（默认推荐）</button>
-        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="deepseek">方案 B：DeepSeek 官方 API</button>
+        <button class="provider-tab active" type="button" role="tab" aria-selected="true" data-provider-tab="deepseek">方案 A：DeepSeek 官方 API</button>
+        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="qwen">方案 B：阿里云百炼 Qwen</button>
       </div>
 
-      <div class="provider-panel active" role="tabpanel" data-provider-panel="qwen">
-        <ol class="steps-list">
-          <li class="step-item">
-            <span class="step-num">1</span>
-            <div class="step-body">
-              <strong>获取 Qwen API Key：</strong>打开 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener">阿里云百炼控制台</a> 并登录，开通模型调用权限后，进入右上角或左侧的 <strong>API-KEY 管理</strong>，新建并复制一条密钥（格式为 <code>sk-你的密钥</code>）。
-            </div>
-          </li>
-          <li class="step-item">
-            <span class="step-num">2</span>
-            <div class="step-body">
-              <strong>进入 Foxo 翻译源设置：</strong>点击软件顶部 <strong>设置</strong> 选项卡，左侧默认打开 <strong>翻译源</strong> 页面，确认当前翻译源选择为 <strong>AI 翻译</strong>。
-            </div>
-          </li>
-          <li class="step-item">
-            <span class="step-num">3</span>
-            <div class="step-body">
-              <strong>选择快捷预设：</strong>展开 <strong>快捷预设（一键填充接口与模型）</strong>，点击 <strong>百炼 Qwen-Flash</strong>，软件会自动填好接口地址与模型名，无需手敲。
-              <div class="copy-box">
-                <div class="copy-row">
-                  <div class="copy-meta">
-                    <span class="copy-label">接口地址</span>
-                    <code class="copy-value" id="val-url">https://dashscope.aliyuncs.com/compatible-mode/v1</code>
-                  </div>
-                  <button class="copy-btn" type="button" data-copy-target="val-url">复制</button>
-                </div>
-                <div class="copy-row">
-                  <div class="copy-meta">
-                    <span class="copy-label">默认模型</span>
-                    <code class="copy-value" id="val-model">qwen-flash</code>
-                  </div>
-                  <button class="copy-btn" type="button" data-copy-target="val-model">复制</button>
-                </div>
-              </div>
-            </div>
-          </li>
-          <li class="step-item">
-            <span class="step-num">4</span>
-            <div class="step-body">
-              <strong>填入 API Key 并测试连通：</strong>将复制好的密钥粘贴进下方的 <strong>API Key</strong> 输入框，点击页面底部 <strong>测试日译中效果</strong>。弹窗正常输出中文译文后，配置即完成。
-            </div>
-          </li>
-          <li class="step-item">
-            <span class="step-num">5</span>
-            <div class="step-body">
-              <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。（软件同样内置豆包、本地 Ollama 等预设，填法相同。）
-            </div>
-          </li>
-        </ol>
-      </div>
-
-      <div class="provider-panel" role="tabpanel" data-provider-panel="deepseek">
+      <div class="provider-panel active" role="tabpanel" data-provider-panel="deepseek">
         <ol class="steps-list">
           <li class="step-item">
             <span class="step-num">1</span>
@@ -867,6 +816,57 @@
             <span class="step-num">5</span>
             <div class="step-body">
               <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="provider-panel" role="tabpanel" data-provider-panel="qwen">
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>获取 Qwen API Key：</strong>打开 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener">阿里云百炼控制台</a> 并登录，开通模型调用权限后，进入右上角或左侧的 <strong>API-KEY 管理</strong>，新建并复制一条密钥（格式为 <code>sk-你的密钥</code>）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>进入 Foxo 翻译源设置：</strong>点击软件顶部 <strong>设置</strong> 选项卡，左侧默认打开 <strong>翻译源</strong> 页面，确认当前翻译源选择为 <strong>AI 翻译</strong>。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>选择快捷预设：</strong>展开 <strong>快捷预设（一键填充接口与模型）</strong>，点击 <strong>百炼 Qwen-Flash</strong>，软件会自动填好接口地址与模型名，无需手敲。
+              <div class="copy-box">
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">接口地址</span>
+                    <code class="copy-value" id="val-url">https://dashscope.aliyuncs.com/compatible-mode/v1</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-url">复制</button>
+                </div>
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">默认模型</span>
+                    <code class="copy-value" id="val-model">qwen-flash</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-model">复制</button>
+                </div>
+              </div>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div class="step-body">
+              <strong>填入 API Key 并测试连通：</strong>将复制好的密钥粘贴进下方的 <strong>API Key</strong> 输入框，点击页面底部 <strong>测试日译中效果</strong>。弹窗正常输出中文译文后，配置即完成。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">5</span>
+            <div class="step-body">
+              <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。（软件同样内置豆包、本地 Ollama 等预设，填法相同。）
             </div>
           </li>
         </ol>
