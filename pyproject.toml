@@ -8,7 +8,7 @@ version = "0.3.0"
 description = "Foxo - Anti-cheat safe real-time in-place OCR overlay translator for games"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = { text = "AGPL-3.0" }
 authors = [{ name = "Foxo Contributors" }]
 dependencies = [
     "PySide6>=6.5.0",

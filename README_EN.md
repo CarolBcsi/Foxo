@@ -13,7 +13,7 @@
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
 <img src="https://img.shields.io/badge/Version-v0.3.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.3.0">
-<a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-21833B?style=flat-square&labelColor=1D1D1F" alt="MIT License"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-21833B?style=flat-square&labelColor=1D1D1F" alt="AGPL-3.0 License"></a>
 
 </div>
 
@@ -248,7 +248,8 @@ Foxo/
 ├── pyproject.toml
 ├── run_foxo.bat
 ├── CHANGELOG.md
-└── LICENSE
+├── LICENSE
+└── NOTICE
 ```
 
 </details>
@@ -269,7 +270,7 @@ pyinstaller foxo.spec --clean --noconfirm
 ## Acknowledgments & License
 
 - **Upstream**: Grateful to [Tangruwo/shiyi-overlay-trans (ShiYi v3.0)](https://github.com/Tangruwo/shiyi-overlay-trans) for the original architecture foundation and open-source inspiration.
-- **License**: Licensed under the [MIT License](LICENSE).
+- **License**: Licensed under [GNU AGPL-3.0](LICENSE) (upstream attribution preserved in [NOTICE](NOTICE)).
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">

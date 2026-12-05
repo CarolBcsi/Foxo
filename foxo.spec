@@ -63,6 +63,8 @@ if os.path.isdir(_ocr_model_root):
 
 datas = [
     (os.path.join(PROJ, 'assets'), 'assets'),
+    (os.path.join(PROJ, 'LICENSE'), '.'),
+    (os.path.join(PROJ, 'NOTICE'), '.'),
 ] + data_jsons + ocr_model_files + rapidocr_datas + onnxrt_datas
 
 hiddenimports = [
