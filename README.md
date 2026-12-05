@@ -41,6 +41,33 @@
   <img src=".github/assets/features-zh.svg" alt="Foxo 核心能力概览" width="100%">
 </div>
 
+<div align="center">
+  <img src=".github/assets/divider.svg" alt="" width="100%">
+</div>
+
+## 使用方式
+
+- **直接下载最新版**：[**点击下载 Foxo.exe（Releases 最新版本）**](https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo.exe) &nbsp;·&nbsp; [查看 Releases 发布页](https://github.com/miaoyu2233/Foxo/releases/latest)
+- **新手图文教程**：[**Foxo 在线使用教程（GitHub Pages）**](https://miaoyu2233.github.io/Foxo/)
+
+### 单文件便携版（`Foxo.exe`）
+
+- `Foxo.exe` 为单文件绿色便携程序，已随包内置 DirectML 显卡加速运行库与 PP-OCRv5 Mobile（FP16 / FP32）识别模型及词典，**无需配置 Python 或运行环境**，下载后双击即可直接运行。
+- 首次启动会自动将内置的 `data/**/*.json` 种子词典与游戏词库包复制到 `Foxo.exe` 同级 `data/` 目录（绝不覆盖用户已有修改），`config.json` 与 `translate_cache.db` 保存在程序同级目录。
+- 设置页 **关于** 分页支持 GitHub 官方源与国内镜像源自动回退检查更新与一键替换升级。
+
+### 游戏内推荐配置流程
+
+1. 启动 `Foxo.exe` 后，直接在主页右上角切换为 **本地翻译**（离线模式）即可免配置翻译大部分界面、技能、装备与词库内容；如需翻译剧情对话等全部内容，切换回 **网络翻译**，在 **设置 -> 翻译源** 点选快捷预设（如 **百炼 Qwen-Flash** 或 **DeepSeek Flash**）并填入 API Key 即可（详见 [在线使用教程](https://miaoyu2233.github.io/Foxo/)）。
+2. 在 **主页** 确认翻译方向（`日语 JA -> 简体中文 ZH`），选择 **应用窗口翻译**（自带搜索弹窗一键绑定窗口）、**全屏翻译** 或 **选取翻译**（可开启 **一句话模式** 合并整框字幕）。
+3. 点击 **开始翻译** 或通过 `F6` / `F7` / `F8` / `F9` 控制；关闭窗口时默认缩小至系统托盘继续运行，可通过托盘菜单完全退出。
+
+<div align="center">
+  <img src=".github/assets/divider.svg" alt="" width="100%">
+</div>
+
+## 特性与调优详解
+
 ### 《蓝色星原：旅谣》开箱即用调优默认参数
 
 软件已按 3D 动态背景与高密度描边日文 UI 预设好最优默认配置，无需在多档场景预设之间反复切换（专业模式下仍支持按需微调）：
@@ -68,28 +95,6 @@
 
 - **AI 高并发与实时测速弹窗**：跨屏固定确定性 System Prompt（稳定命中服务端 **Prompt Cache**），每片动态注入经单遍词边界正则筛选的相关术语并支持 `response_format=json_object` 自动回退；切页或失焦时强关在途 HTTP Socket 立即让位。主控台底部实时显示当前模型与首字延迟（`TTFT`），点击 **测试日译中效果** 即开实时测速窗展示 `TTFT`、`tok/s` 与总耗时。
 - **900x636 极简扁平单窗与托盘常驻**：采用暖瓷白画布（`#FFF4F0`）+ 分层柔底（`#F9ECE6`）+ System Orange（`#FF9500`）单色线条 Logo，顶部选项卡在「主页双栏工作台」与「设置面板」间带方向感滑切；自带搜索与行级动效的「选择应用窗口」弹窗；点击右上角关闭按钮自动最小化至 Windows 系统托盘继续驻留。
-
-<div align="center">
-  <img src=".github/assets/divider.svg" alt="" width="100%">
-</div>
-
-## 使用方式
-
-- **直接下载最新版**：[**点击下载 Foxo.exe（Releases 最新版本）**](https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo.exe) &nbsp;·&nbsp; [查看 Releases 发布页](https://github.com/miaoyu2233/Foxo/releases/latest)
-- **新手图文教程**：[**Foxo 在线使用教程（GitHub Pages）**](https://miaoyu2233.github.io/Foxo/)
-
-### 单文件便携版（`Foxo.exe`）
-
-- `Foxo.exe` 为单文件绿色便携程序，已随包内置 DirectML 显卡加速运行库与 PP-OCRv5 Mobile（FP16 / FP32）识别模型及词典，**无需配置 Python 或运行环境**，下载后双击即可直接运行。
-- 首次启动会自动将内置的 `data/**/*.json` 种子词典与游戏词库包复制到 `Foxo.exe` 同级 `data/` 目录（绝不覆盖用户已有修改），`config.json` 与 `translate_cache.db` 保存在程序同级目录。
-- 设置页 **关于** 分页支持 GitHub 官方源与国内镜像源自动回退检查更新与一键替换升级。
-
-### 游戏内推荐配置流程
-
-1. 将目标游戏设为 **无边框窗口化（Borderless Windowed）**（独占全屏下系统级悬浮窗无法置顶显示）。
-2. 启动 `Foxo.exe` 后，直接在主页右上角切换为 **本地翻译**（离线模式）即可免配置翻译大部分界面、技能、装备与词库内容；如需翻译剧情对话等全部内容，切换回 **网络翻译**，在 **设置 -> 翻译源** 点选快捷预设（如 **百炼 Qwen-Flash** 或 **DeepSeek Flash**）并填入 API Key 即可（详见 [在线使用教程](https://miaoyu2233.github.io/Foxo/)）。
-3. 在 **主页** 确认翻译方向（`日语 JA -> 简体中文 ZH`），选择 **应用窗口翻译**（自带搜索弹窗一键绑定窗口）、**全屏翻译** 或 **选取翻译**（可开启 **一句话模式** 合并整框字幕）。
-4. 点击 **开始翻译** 或通过 `F6` / `F7` / `F8` / `F9` 控制；关闭窗口时默认缩小至系统托盘继续运行，可通过托盘菜单完全退出。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
