@@ -1190,6 +1190,216 @@ _TRANSLATIONS = {
         'en': '"{title}" is running as Administrator.\n\nWindows blocks global hotkeys (such as single-page translation) from non-elevated apps while an elevated game is focused. Restart Foxo as Administrator now?'
     },
     '已取消管理员重启': {'en': 'Administrator restart canceled'},
+    '选择当前游戏': {'en': 'Select Active Game'},
+    '创建专属游戏': {'en': 'Create Custom Game'},
+    '创建专属游戏词库': {'en': 'Create Custom Game Pack'},
+    '创建专属游戏词库包': {'en': 'Create Custom Game Pack'},
+    '词库包': {'en': 'Game Packs'},
+    '未选择游戏': {'en': 'No Game Selected'},
+    '无（仅通用词典）': {'en': 'None (General Dict Only)'},
+    '不启用游戏专属词库包': {'en': 'Disable game-specific pack'},
+    '不加载任何游戏专属词库包，仅使用通用术语词典': {'en': 'Do not load any game pack; use general terminology only'},
+    '{nt} 术语 / {ne} 直替': {'en': '{nt} terms / {ne} entries'},
+    'ID: {pid} · {nt} 术语 / {ne} 直替': {'en': 'ID: {pid} · {nt} terms / {ne} entries'},
+    '当前游戏：{name}（{nt} 术语 / {ne} 直替）': {'en': 'Active Game: {name} ({nt} terms / {ne} entries)'},
+    '当前未启用游戏专属词库包，点击选择或创建专属游戏': {'en': 'No game pack enabled. Click to select or create a custom game pack.'},
+    '配置 AI 兼容接口与免费翻译源': {'en': 'Configure AI-compatible APIs and free translation providers'},
+    '切换游戏专属词库包，使用百炼 / DeepSeek 联网自动制作，或复制提示词交由外部 AI 工具制作': {
+        'en': 'Switch game packs, build packs via Alibaba Bailian / DeepSeek web search, or copy a prompt for external AI tools'
+    },
+    '即将进入「设置 -> 词库包」页面创建专属游戏词库包。\n\n在页面内可使用阿里云百炼（Qwen）或 DeepSeek 联网自动制作（会消耗一定量 Token 与联网搜索费用），也可复制提示词交由外部 AI 工具免费制作。': {
+        'en': 'You are about to open Settings -> Game Packs to create a custom game pack.\n\nYou can build one automatically with Alibaba Bailian (Qwen) or DeepSeek web search (consumes API tokens and search fees), or copy a prompt to generate it with external AI tools for free.'
+    },
+    '软件内 AI 制作（百炼 / DeepSeek）': {'en': 'In-App AI Builder (Qwen / DeepSeek)'},
+    '外部 AI 工具制作（复制提示词）': {'en': 'External AI Tool (Copy Prompt)'},
+    '游戏名称': {'en': 'Game Name'},
+    '输入要翻译的游戏名称，例如：赛马娘 / ウマ娘 / Fate/Grand Order': {
+        'en': 'Enter the game name, e.g. Umamusume / Fate/Grand Order'
+    },
+    '参考资料': {'en': 'Reference'},
+    '可选：粘贴 Wiki 链接、角色表或术语片段，减少新游幻觉并提高译名准确度': {
+        'en': 'Optional: paste Wiki URLs, character lists, or glossary snippets to improve accuracy'
+    },
+    '阿里云百炼 (Qwen)': {'en': 'Alibaba Bailian (Qwen)'},
+    '当前翻译源不是 AI 接口。软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek，请先切换并配置翻译源，或改用「外部 AI 工具制作」。': {
+        'en': 'Current provider is not an AI API. In-app pack building supports Alibaba Bailian (Qwen) and DeepSeek only. Configure one in Providers or switch to External AI Tool.'
+    },
+    '软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek 官方接口；当前接口地址不受支持，可前往「翻译源」切换或改用「外部 AI 工具制作」。': {
+        'en': 'In-app pack building supports official Alibaba Bailian (Qwen) and DeepSeek endpoints only. Switch provider or use External AI Tool.'
+    },
+    '尚未填写 {provider} 的 API Key，请先在「翻译源」页面填写后再制作，或改用「外部 AI 工具制作」。': {
+        'en': 'API Key for {provider} is empty. Enter it in Providers first, or use External AI Tool.'
+    },
+    '当前翻译模型 {orig} 为专用翻译模型，制作词库将临时借用同账号的 {eff}（不改动日常翻译配置）。': {
+        'en': 'Your translation model {orig} is MT-only. Pack building will temporarily use {eff} on the same key without changing your daily translation settings.'
+    },
+    '当前可用接口：{provider} / {model}。制作专属游戏词库会调用您的 API，消耗一定量 Token 与联网搜索费用。': {
+        'en': 'Active API: {provider} / {model}. Building a custom pack calls your API and consumes tokens and web search fees.'
+    },
+    '前往配置翻译源': {'en': 'Configure Provider'},
+    '改用外部 AI 工具制作': {'en': 'Use External AI Tool'},
+    '制作规模': {'en': 'Build Size'},
+    '轻量核心包（约 3k-8k Token）': {'en': 'Core Pack (~3k-8k Tokens)'},
+    '标准完整包（约 12k-25k Token）': {'en': 'Standard Pack (~12k-25k Tokens)'},
+    '启用官方联网搜索（推荐）': {'en': 'Enable Official Web Search (Recommended)'},
+    '调用百炼 / DeepSeek 服务端联网搜索检索官方与 Wiki 译名，会额外产生联网搜索费与输入 Token': {
+        'en': 'Uses Bailian / DeepSeek server-side web search to verify official/Wiki names (incurs extra search fees and input tokens)'
+    },
+    '开始制作词库包': {'en': 'Start Building Pack'},
+    '停止制作': {'en': 'Stop'},
+    '等待开始...': {'en': 'Ready...'},
+    '1. 在上方输入游戏名称后点击「复制制作提示词」；\n2. 粘贴至外部 AI 助手或网页版 AI（如 DeepSeek 网页版、通义千问、Claude、ChatGPT 等）生成词库 JSON；\n3. 若外部工具已直接保存到词库目录，点「检测词库包」即可加入可选游戏；若是网页版 AI 输出的代码块，可点「从剪贴板导入 JSON」或「导入 JSON 文件」。': {
+        'en': '1. Enter the game name above and click "Copy Builder Prompt".\n2. Paste it into any external AI tool or web chat (DeepSeek, Qwen, Claude, ChatGPT, etc.) to generate the pack JSON.\n3. Click "Detect Packs" if the tool saved directly to data/packs/, or use "Import JSON from Clipboard" / "Import JSON File" for web chat output.'
+    },
+    '复制制作提示词': {'en': 'Copy Builder Prompt'},
+    '检测词库包': {'en': 'Detect Packs'},
+    '从剪贴板导入 JSON': {'en': 'Import JSON from Clipboard'},
+    '导入 JSON 文件': {'en': 'Import JSON File'},
+    '打开词库目录': {'en': 'Open Packs Folder'},
+    '已有词库包': {'en': 'Installed Game Packs'},
+    '刷新': {'en': 'Refresh'},
+    '当前启用': {'en': 'Active'},
+    '启用': {'en': 'Activate'},
+    '编辑': {'en': 'Edit'},
+    '删除': {'en': 'Delete'},
+    '请输入游戏名称': {'en': 'Enter Game Name'},
+    '目标游戏': {'en': 'Target Game'},
+    '请先输入要翻译的游戏名称。': {'en': 'Please enter the target game name first.'},
+    '请先在上方输入要翻译的游戏名称。': {'en': 'Please enter the target game name above first.'},
+    '已复制制作提示词到剪贴板。目标文件：{fname}，制作完成后点击「检测词库包」或导入 JSON。': {
+        'en': 'Builder prompt copied to clipboard. Target file: {fname}. Click "Detect Packs" or import JSON once generated.'
+    },
+    '已检测到新词库包并加入可选游戏：{names}': {'en': 'New game packs detected and added: {names}'},
+    '检测到新词库包': {'en': 'New Game Pack Detected'},
+    '已检测到新的游戏词库包「{name}」（{nt} 术语 / {ne} 直替）并加入顶栏可选游戏。\n\n是否立即切换为当前游戏？': {
+        'en': 'Detected new game pack "{name}" ({nt} terms / {ne} entries) and added it to the game selector.\n\nSwitch to it now?'
+    },
+    '检测到格式有误的词库文件，请检查 JSON 语法。': {'en': 'Invalid pack JSON detected. Please check JSON syntax.'},
+    '词库文件校验失败': {'en': 'Pack Validation Failed'},
+    '以下文件无法作为 Foxo 词库包加载：\n{errs}': {'en': 'The following files could not be loaded as Foxo game packs:\n{errs}'},
+    '未发现新增词库包（当前共 {n} 个有效词库包）。请确认外部工具已保存至 data/packs/ 目录。': {
+        'en': 'No new game packs found ({n} valid packs installed). Make sure the file was saved to data/packs/.'
+    },
+    '剪贴板为空，请先复制外部 AI 生成的词库包 JSON 内容。': {
+        'en': 'Clipboard is empty. Copy the JSON output generated by the external AI first.'
+    },
+    '导入失败': {'en': 'Import Failed'},
+    '导入成功': {'en': 'Import Succeeded'},
+    '已导入词库包「{name}」（{nt} 术语 / {ne} 直替），已加入可选游戏。': {
+        'en': 'Imported game pack "{name}" ({nt} terms / {ne} entries) and added it to the selector.'
+    },
+    '已保存专属游戏词库包「{name}」（{nt} 术语 / {ne} 直替）。\n\n是否立即切换为当前游戏？': {
+        'en': 'Saved custom game pack "{name}" ({nt} terms / {ne} entries).\n\nSwitch to it now?'
+    },
+    '选择游戏词库包 JSON 文件': {'en': 'Select Game Pack JSON File'},
+    'JSON 词库包 (*.json)': {'en': 'JSON Game Pack (*.json)'},
+    '当前接口不支持': {'en': 'Unsupported Provider'},
+    '开启（将额外产生官方联网搜索调用费与网页输入 Token）': {'en': 'Enabled (incurs extra official web search fees and web input tokens)'},
+    '关闭（仅使用模型已有知识）': {'en': 'Disabled (uses model memory only)'},
+    '即将使用您的 API 制作《{game}》专属词库包，此操作会消耗一定量 Token：\n\n接口与模型：{provider} / {model}\n制作规模：{tier}\n联网搜索：{search}\n\n确认开始制作吗？': {
+        'en': 'About to build a custom game pack for "{game}" using your API. This will consume API tokens:\n\nProvider / Model: {provider} / {model}\nBuild Size: {tier}\nWeb Search: {search}\n\nStart building now?'
+    },
+    '确认消耗 Token 制作词库包': {'en': 'Confirm Token Usage'},
+    '正在准备制作《{game}》词库包...': {'en': 'Preparing to build pack for "{game}"...'},
+    '正在停止制作，请稍候...': {'en': 'Stopping pack build, please wait...'},
+    '{tt} Tokens / {req} 次': {'en': '{tt} Tokens / {req} reqs'},
+    '已停止词库包制作。': {'en': 'Pack building stopped.'},
+    '保留已生成的词条': {'en': 'Keep Partial Results'},
+    '制作已中止，但已完成部分词条（{nt} 术语 / {ne} 直替，已消耗约 {tt} Tokens）。\n\n是否保存这些已生成的词条以免浪费额度？': {
+        'en': 'Build stopped with partial results ({nt} terms / {ne} entries, ~{tt} tokens spent).\n\nSave these generated entries now?'
+    },
+    '制作完成：{name}（{nt} 术语 / {ne} 直替）': {'en': 'Build complete: {name} ({nt} terms / {ne} entries)'},
+    '提示：模型对该游戏熟悉度较低，建议打开词库编辑器抽查译名准确度。': {
+        'en': 'Note: Model familiarity with this game is low. Consider reviewing entries in the Dictionary Editor.'
+    },
+    '专属游戏词库包制作完成': {'en': 'Custom Game Pack Ready'},
+    '已生成并保存「{name}」词库包：\n- 核心术语：{nt} 条\n- 本地直替：{ne} 条\n- 累计消耗：约 {tt} Tokens（{req} 次请求）{fam}\n\n是否立即切换为当前游戏？': {
+        'en': 'Generated and saved "{name}" pack:\n- Core terms: {nt}\n- Direct entries: {ne}\n- Usage: ~{tt} tokens ({req} requests){fam}\n\nSwitch to this game now?'
+    },
+    '制作失败：{err}': {'en': 'Build failed: {err}'},
+    '制作失败': {'en': 'Build Failed'},
+    '删除自定义词库包': {'en': 'Delete Custom Pack'},
+    '确定删除专属游戏词库包「{name}」吗？删除后将无法恢复。': {
+        'en': 'Delete custom game pack "{name}"? This cannot be undone.'
+    },
+    '正在识别游戏信息与检索官方译名来源...': {'en': 'Identifying game info and locating official/Wiki sources...'},
+    '正在生成核心专有名词术语表（角色 / 世界观 / 系统机制）...': {'en': 'Generating core terminology (characters / lore / systems)...'},
+    '正在生成高频界面 UI 与基础属性直替词条...': {'en': 'Generating high-frequency UI and stat direct-replacement entries...'},
+    '正在补充常见技能 / 装备 / 道具直替模板...': {'en': 'Generating common skill / equipment / item templates...'},
+    '{name} 专属游戏词库包': {'en': 'Custom game pack for {name}'},
+    '模型返回内容无法解析为有效 JSON，请稍后重试或切换模型。': {
+        'en': 'Model response could not be parsed as valid JSON. Please retry or switch models.'
+    },
+    'API 请求失败': {'en': 'API request failed'},
+    '无法解析 JSON 内容：{err}': {'en': 'Failed to parse JSON: {err}'},
+    '词库包根节点必须是 JSON 对象（包含 meta / terms / entries）。': {
+        'en': 'Pack JSON root must be an object containing meta / terms / entries.'
+    },
+    '跳过过长术语：{k}': {'en': 'Skipped overly long term: {k}'},
+    '跳过占位符不匹配词条：{s}': {'en': 'Skipped entry with mismatched placeholders: {s}'},
+    '词库包中未包含有效的 terms 或 entries 词条。': {
+        'en': 'Pack contains no valid terms or entries.'
+    },
+    '通用词典': {'en': 'General Dict'},
+    '清除当前游戏': {'en': 'Clear Current Game'},
+    '当前游戏：{game}（{cur} 条） · 总缓存：{size}（{entries} 条）': {
+        'en': 'Active Game: {game} ({cur} entries) · Total: {size} ({entries} entries)'
+    },
+    '当前游戏暂无可清除的缓存': {'en': 'No cached entries for the current game'},
+    '确认清除当前游戏缓存？': {'en': 'Clear Current Game Cache?'},
+    '确定仅清除「{game}」的 {entries} 条翻译缓存吗？\n\n其他游戏的翻译缓存将完好保留；该游戏已缓存的文本后续需要重新翻译。': {
+        'en': 'Clear {entries} cached entries for "{game}" only?\n\nCaches for other games will remain intact; cached text for this game will be re-translated next time.'
+    },
+    '当前游戏缓存已清除': {'en': 'Current Game Cache Cleared'},
+    '已清除「{game}」的 {entries} 条翻译缓存（其他游戏缓存不受影响）。': {
+        'en': 'Cleared {entries} cached entries for "{game}" (other games were not affected).'
+    },
+    '系统': {'en': 'System'},
+    '剧情': {'en': 'Story'},
+    '场景': {'en': 'Location'},
+    '角色': {'en': 'Character'},
+    '短句': {'en': 'Phrase'},
+    '其他': {'en': 'Other'},
+    '正在生成核心专有名词术语表...': {'en': 'Generating core terminology...'},
+    '正在补充路线 / 章节 / 场景与固定系统文案...': {'en': 'Generating routes / chapters / locations and fixed system text...'},
+    '正在补充兵种 / 建筑 / 科技与面板模板...': {'en': 'Generating units / buildings / tech and panel templates...'},
+    '正在补充模式 / 判定 / 玩法专有固定文案...': {'en': 'Generating mode / judgment / gameplay-specific fixed text...'},
+    '更新词库': {'en': 'Update Pack'},
+    '未指定有效的游戏词库包。': {'en': 'No valid game pack specified.'},
+    '找不到词库包文件：{fname}': {'en': 'Game pack file not found: {fname}'},
+    '词库包文件格式无效：{fname}': {'en': 'Invalid game pack file format: {fname}'},
+    '正在联网检索《{name}》近期更新内容与新增词条来源...': {
+        'en': 'Searching recent updates and new terminology sources for "{name}"...'
+    },
+    '正在补充尚未收录的新版本核心专有名词...': {
+        'en': 'Adding missing core proper nouns from recent updates...'
+    },
+    '正在补充新版本界面 / 玩法新增直替词条...': {
+        'en': 'Adding new UI and gameplay direct-replacement entries...'
+    },
+    '词库包正在制作或更新中，请等待当前任务完成或点击停止。': {
+        'en': 'A pack build or update task is already running. Please wait or click Stop first.'
+    },
+    '确认消耗 Token 增量更新词库包': {'en': 'Confirm Token Usage for Pack Update'},
+    '即将使用您的 API 联网增量更新《{game}》词库包（上次更新：{updated}），此操作会消耗一定量 Token：\n\n接口与模型：{provider} / {model}\n联网搜索：{search}\n\n说明：仅增量补充新版本未收录词条，不会覆盖您已有的词条。\n确认开始更新吗？': {
+        'en': 'About to incrementally update the "{game}" pack (last updated: {updated}) using your API. This will consume API tokens:\n\nProvider / Model: {provider} / {model}\nWeb Search: {search}\n\nNote: Only missing entries from newer updates will be added; existing entries will not be overwritten.\nStart updating now?'
+    },
+    '正在增量更新《{game}》词库包...': {'en': 'Updating game pack "{game}"...'},
+    '已复制《{name}》的增量更新提示词到剪贴板。完成后点「检测词库包」或「从剪贴板导入 JSON」将自动无损合并新增词条。': {
+        'en': 'Copied incremental update prompt for "{name}" to clipboard. Use "Detect Packs" or "Import JSON from Clipboard" afterward to merge new entries safely.'
+    },
+    '词库已是最新': {'en': 'Pack Already Up to Date'},
+    '词库已是最新：{name}（未检出新增词条）': {'en': 'Up to date: {name} (no new entries found)'},
+    '已完成《{name}》联网检查，未发现需要补充的新增词条。\n\n- 当前总计：{nt} 术语 / {ne} 直替\n- 本次消耗：约 {tt} Tokens（{req} 次请求）': {
+        'en': 'Checked "{name}" online and found no new entries to add.\n\n- Current total: {nt} terms / {ne} entries\n- Usage: ~{tt} tokens ({req} requests)'
+    },
+    '词库更新完成：{name}（新增 {at} 术语 / {ae} 直替）': {
+        'en': 'Updated: {name} (+{at} terms / +{ae} entries)'
+    },
+    '专属游戏词库包更新完成': {'en': 'Game Pack Updated'},
+    '已增量更新「{name}」（v{ver}），原有词条已完整保留：\n- 本次新增：{at} 条术语 / {ae} 条直替\n- 更新后总计：{nt} 条术语 / {ne} 条直替\n- 累计消耗：约 {tt} Tokens（{req} 次请求）': {
+        'en': 'Incrementally updated "{name}" (v{ver}) with all existing entries preserved:\n- Newly added: +{at} terms / +{ae} entries\n- New total: {nt} terms / {ne} entries\n- Usage: ~{tt} tokens ({req} requests)'
+    },
 }
 
 # 初始化语言

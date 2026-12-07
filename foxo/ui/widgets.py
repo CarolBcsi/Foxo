@@ -5367,3 +5367,541 @@ class SectionDivider(QWidget):
     def add_right_widget(self, widget: QWidget):
         if widget is not None:
             self._layout.addWidget(widget, 0, Qt.AlignVCenter)
+
+
+class _GamePackMenuRow(QAbstractButton):
+    """顶栏当前游戏下拉浮层中的自绘词库包行（60fps 悬停洗色 + 左侧橙色指示条 + 矢量对勾）"""
+
+    def __init__(self, pack_id: str, title: str, subtitle: str = '', selected: bool = False, parent=None):
+        super().__init__(parent)
+        self._pack_id = str(pack_id or 'none')
+        self._title = str(title or '')
+        self._subtitle = str(subtitle or '')
+        self._selected = bool(selected)
+        self._hover = 0.0
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(44 if self._subtitle else 36)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(make_ease_out())
+
+    def getHoverProgress(self) -> float:
+        return self._hover
+
+    def setHoverProgress(self, v: float):
+        self._hover = float(v)
+        self.update()
+
+    hoverProgress = Property(float, getHoverProgress, setHoverProgress)
+
+    def pack_id(self) -> str:
+        return self._pack_id
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._animate_hover(1.0)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._animate_hover(0.0)
+
+    def _animate_hover(self, target: float):
+        prof = current_motion_profile()
+        if is_headless_or_hidden(self) or prof.hover_ms <= 0:
+            self._hover_anim.stop()
+            self._hover = target
+            self.update()
+            return
+        self._hover_anim.stop()
+        self._hover_anim.setDuration(prof.hover_ms)
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+
+        base_bg = QColor('#FDF8F5') if self._selected else QColor('#FFF4F0')
+        hover_bg = QColor('#F3E3DC')
+        bg = _lerp_color(base_bg, hover_bg, self._hover * (0.45 if self._selected else 0.85))
+
+        p.setBrush(QBrush(bg))
+        if self._selected:
+            p.setPen(QPen(QColor('#EADAD3'), 1.0))
+        else:
+            p.setPen(Qt.NoPen)
+        p.drawRoundedRect(r, 9.0, 9.0)
+
+        if self._selected:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor('#FF9500')))
+            bar_h = min(20.0, r.height() - 14.0)
+            p.drawRoundedRect(QRectF(r.left() + 4.0, r.center().y() - bar_h / 2.0, 3.0, bar_h), 1.5, 1.5)
+
+        left_x = int(r.left() + 14)
+        right_pad = 30 if self._selected else 12
+        avail_w = max(40, int(r.width()) - left_x - right_pad)
+
+        title_font = ui_font(9.4, QFont.Bold if self._selected else QFont.Medium)
+        p.setFont(title_font)
+        p.setPen(QColor('#1D1D1F') if self._selected else QColor('#3C3836'))
+        fm_t = p.fontMetrics()
+        elided_title = fm_t.elidedText(self._title, Qt.ElideRight, avail_w)
+
+        if self._subtitle:
+            p.drawText(QRect(left_x, int(r.top()) + 5, avail_w, 18), Qt.AlignLeft | Qt.AlignVCenter, elided_title)
+            sub_font = ui_font(8.1, QFont.Medium)
+            p.setFont(sub_font)
+            p.setPen(QColor('#8A827C'))
+            fm_s = p.fontMetrics()
+            elided_sub = fm_s.elidedText(self._subtitle, Qt.ElideRight, avail_w)
+            p.drawText(QRect(left_x, int(r.top()) + 22, avail_w, 16), Qt.AlignLeft | Qt.AlignVCenter, elided_sub)
+        else:
+            p.drawText(QRect(left_x, int(r.top()), avail_w, int(r.height())), Qt.AlignLeft | Qt.AlignVCenter, elided_title)
+
+        if self._selected:
+            chk_cx = r.right() - 16.0
+            chk_cy = r.center().y()
+            draw_animated_checkmark(p, chk_cx, chk_cy, 0.92, 1.0, QColor('#FF9500'), 1.9)
+
+        p.end()
+
+
+class _GamePackCreateRow(QAbstractButton):
+    """顶栏下拉底部的「创建专属游戏」固定动作行（自绘矢量加号 + 暖橙高亮）"""
+
+    def __init__(self, label: str, parent=None):
+        super().__init__(parent)
+        self._label = str(label or '')
+        self._hover = 0.0
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(38)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(make_ease_out())
+
+    def getHoverProgress(self) -> float:
+        return self._hover
+
+    def setHoverProgress(self, v: float):
+        self._hover = float(v)
+        self.update()
+
+    hoverProgress = Property(float, getHoverProgress, setHoverProgress)
+
+    def text(self) -> str:
+        return self._label
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._animate_hover(1.0)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._animate_hover(0.0)
+
+    def _animate_hover(self, target: float):
+        prof = current_motion_profile()
+        if is_headless_or_hidden(self) or prof.hover_ms <= 0:
+            self._hover_anim.stop()
+            self._hover = target
+            self.update()
+            return
+        self._hover_anim.stop()
+        self._hover_anim.setDuration(prof.hover_ms)
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+
+        bg = _lerp_color(QColor('#FFF4F0'), QColor('#FAEBDD'), self._hover)
+        p.setBrush(QBrush(bg))
+        p.setPen(Qt.NoPen)
+        p.drawRoundedRect(r, 9.0, 9.0)
+
+        cx = r.left() + 20.0
+        cy = r.center().y()
+        p.setBrush(QBrush(QColor('#FAEBDD')))
+        p.setPen(QPen(QColor('#F0C999'), 1.0))
+        p.drawEllipse(QPointF(cx, cy), 8.5, 8.5)
+
+        p.setPen(QPen(QColor('#C46A00'), 1.7, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(cx - 4.0, cy), QPointF(cx + 4.0, cy))
+        p.drawLine(QPointF(cx, cy - 4.0), QPointF(cx, cy + 4.0))
+
+        p.setFont(ui_font(9.4, QFont.Bold))
+        p.setPen(QColor('#C46A00'))
+        text_rect = QRect(int(r.left() + 36), int(r.top()), max(40, int(r.width()) - 46), int(r.height()))
+        p.drawText(text_rect, Qt.AlignLeft | Qt.AlignVCenter, self._label)
+        p.end()
+
+
+class _GamePackDropdownPopup(QWidget):
+    """顶栏当前游戏选择下拉浮层（暖瓷圆角扁平卡 + 60fps 淡入）"""
+
+    pack_selected = Signal(str)
+    create_requested = Signal()
+    closed = Signal()
+
+    SHADOW_MARGIN = 8
+    BORDER_RADIUS = 13
+    POPUP_WIDTH = 264
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(
+            Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, False)
+        self.setFixedWidth(self.POPUP_WIDTH + self.SHADOW_MARGIN * 2)
+
+        self._rows = []
+        self._create_row = None
+
+        m = self.SHADOW_MARGIN
+        root = QVBoxLayout(self)
+        root.setContentsMargins(m + 8, m + 8, m + 8, m + 8)
+        root.setSpacing(6)
+        self._root_lay = root
+
+        from foxo.i18n import tr
+        hdr = QLabel(tr('选择当前游戏'))
+        hdr.setFont(ui_font(8.6, QFont.Bold))
+        hdr.setStyleSheet('color: #8A827C; background: transparent; padding: 2px 6px;')
+        root.addWidget(hdr)
+        self._hdr_lbl = hdr
+
+        self._list_scroll = QScrollArea(self)
+        self._list_scroll.setFrameShape(QFrame.NoFrame)
+        self._list_scroll.setWidgetResizable(True)
+        self._list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._list_scroll.setStyleSheet('QScrollArea { background: transparent; border: none; }')
+        self._list_container = QWidget()
+        self._list_container.setStyleSheet('background: transparent;')
+        self._list_lay = QVBoxLayout(self._list_container)
+        self._list_lay.setContentsMargins(0, 0, 0, 0)
+        self._list_lay.setSpacing(3)
+        self._list_scroll.setWidget(self._list_container)
+        attach_smooth_scroll(self._list_scroll)
+        root.addWidget(self._list_scroll)
+
+        sep = QFrame()
+        sep.setFixedHeight(1)
+        sep.setStyleSheet('background: #EADAD3; border: none;')
+        root.addWidget(sep)
+
+        self._create_row = _GamePackCreateRow(tr('创建专属游戏'), self)
+        self._create_row.clicked.connect(self._on_create_clicked)
+        root.addWidget(self._create_row)
+
+    def populate(self, packs, active_id: str):
+        from foxo.i18n import tr
+        self._rows.clear()
+        while self._list_lay.count():
+            item = self._list_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+        entries = list(packs or ())
+        total_h = 0
+        for pid, pname, nt, ne in entries:
+            sub = tr('{nt} 术语 / {ne} 直替', nt=nt, ne=ne)
+            row = _GamePackMenuRow(pid, pname, sub, selected=(pid == active_id), parent=self._list_container)
+            row.clicked.connect(lambda _checked=False, target=pid: self._on_pick(target))
+            self._list_lay.addWidget(row)
+            self._rows.append(row)
+            total_h += row.height() + 3
+
+        none_row = _GamePackMenuRow(
+            'none',
+            tr('无（仅通用词典）'),
+            tr('不启用游戏专属词库包'),
+            selected=(active_id == 'none' or not active_id),
+            parent=self._list_container,
+        )
+        none_row.clicked.connect(lambda _checked=False: self._on_pick('none'))
+        self._list_lay.addWidget(none_row)
+        self._rows.append(none_row)
+        total_h += none_row.height()
+
+        scroll_h = min(240, max(44, total_h + 2))
+        self._list_scroll.setFixedHeight(scroll_h)
+        self.adjustSize()
+
+    def _on_pick(self, pack_id: str):
+        self.hide()
+        self.pack_selected.emit(pack_id)
+
+    def _on_create_clicked(self):
+        self.hide()
+        self.create_requested.emit()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.closed.emit()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setCompositionMode(QPainter.CompositionMode_Clear)
+        p.fillRect(self.rect(), QBrush(QColor(0, 0, 0, 0)))
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+
+        m = self.SHADOW_MARGIN
+        card = QRectF(m, m, self.width() - 2 * m, self.height() - 2 * m)
+
+        # 柔和多层暖调阴影
+        for i, alpha in ((3, 10), (2, 16), (1, 22)):
+            sr = card.adjusted(-i, -i + 1.5, i, i + 2.5)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(45, 32, 24, alpha)))
+            p.drawRoundedRect(sr, self.BORDER_RADIUS + i, self.BORDER_RADIUS + i)
+
+        p.setBrush(QBrush(QColor('#FFF4F0')))
+        p.setPen(QPen(QColor('#DECBC2'), 1.0))
+        p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), self.BORDER_RADIUS, self.BORDER_RADIUS)
+        p.end()
+
+
+class GamePackDropdownButton(QAbstractButton):
+    """顶栏右侧「选择当前游戏」扁平胶囊下拉按钮（含展开箭头旋转动效与自绘下拉浮层）"""
+
+    pack_selected = Signal(str)
+    create_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._packs = []
+        self._active_id = 'none'
+        self._display_label = ''
+        self._variant = 'outline'
+        self._hover = 0.0
+        self._arrow_rot = 0.0
+        self._popup_open = False
+        self._popup = None
+
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFont(ui_font(9.0, QFont.Medium))
+        self.setFixedHeight(30)
+        self.setMinimumWidth(116)
+        self.setMaximumWidth(210)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(150)
+        self._hover_anim.setEasingCurve(make_ease_out())
+
+        self._arrow_anim = QPropertyAnimation(self, b'arrowRotation', self)
+        self._arrow_anim.setDuration(180)
+        self._arrow_anim.setEasingCurve(make_ease_out())
+
+        self.clicked.connect(self.toggle_popup)
+        self.set_packs([], 'none')
+
+    def getHoverProgress(self) -> float:
+        return self._hover
+
+    def setHoverProgress(self, v: float):
+        self._hover = float(v)
+        self.update()
+
+    hoverProgress = Property(float, getHoverProgress, setHoverProgress)
+
+    def getArrowRotation(self) -> float:
+        return self._arrow_rot
+
+    def setArrowRotation(self, v: float):
+        self._arrow_rot = float(v)
+        self.update()
+
+    arrowRotation = Property(float, getArrowRotation, setArrowRotation)
+
+    @staticmethod
+    def _short_pack_name(name: str) -> str:
+        s = str(name or '').strip()
+        if '(' in s and s.index('(') >= 2:
+            s = s[:s.index('(')].strip()
+        return s
+
+    def set_packs(self, packs, active_id: str):
+        from foxo.i18n import tr
+        self._packs = list(packs or ())
+        self._active_id = str(active_id or 'none')
+
+        matched = None
+        for pid, pname, nt, ne in self._packs:
+            if pid == self._active_id:
+                matched = (pid, pname, nt, ne)
+                break
+
+        if matched is not None:
+            _pid, pname, nt, ne = matched
+            self._display_label = self._short_pack_name(pname)
+            self.setToolTip(tr('当前游戏：{name}（{nt} 术语 / {ne} 直替）', name=pname, nt=nt, ne=ne))
+        else:
+            self._active_id = 'none'
+            self._display_label = tr('未选择游戏')
+            self.setToolTip(tr('当前未启用游戏专属词库包，点击选择或创建专属游戏'))
+
+        self.updateGeometry()
+        self.update()
+
+    def active_pack_id(self) -> str:
+        return self._active_id
+
+    def text(self) -> str:
+        fm = self.fontMetrics()
+        avail = max(40, self.width() - 42)
+        if self.width() > 50:
+            return fm.elidedText(self._display_label, Qt.ElideRight, avail)
+        return self._display_label
+
+    def sizeHint(self) -> QSize:
+        fm = self.fontMetrics()
+        tw = fm.horizontalAdvance(self._display_label)
+        w = max(116, min(210, tw + 44))
+        return QSize(w, 30)
+
+    def _animate_hover(self, target: float):
+        prof = current_motion_profile()
+        if is_headless_or_hidden(self) or prof.hover_ms <= 0:
+            self._hover_anim.stop()
+            self._hover = target
+            self.update()
+            return
+        self._hover_anim.stop()
+        self._hover_anim.setDuration(prof.hover_ms)
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
+
+    def _animate_arrow(self, deg: float):
+        prof = current_motion_profile()
+        if is_headless_or_hidden(self) or prof.selection_ms <= 0:
+            self._arrow_anim.stop()
+            self._arrow_rot = deg
+            self.update()
+            return
+        self._arrow_anim.stop()
+        self._arrow_anim.setDuration(prof.selection_ms)
+        self._arrow_anim.setStartValue(self._arrow_rot)
+        self._arrow_anim.setEndValue(deg)
+        self._arrow_anim.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._animate_hover(1.0)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._animate_hover(0.0)
+
+    def toggle_popup(self):
+        if self._popup_open and self._popup is not None and self._popup.isVisible():
+            self.close_popup()
+        else:
+            self.open_popup()
+
+    def open_popup(self):
+        if self._popup is None:
+            self._popup = _GamePackDropdownPopup(None)
+            self._popup.pack_selected.connect(self._on_popup_pack_selected)
+            self._popup.create_requested.connect(self._on_popup_create_requested)
+            self._popup.closed.connect(self._on_popup_closed)
+
+        self._popup.populate(self._packs, self._active_id)
+        if is_headless_or_hidden(self):
+            self._popup.setAttribute(Qt.WA_DontShowOnScreen, True)
+
+        gpos = self.mapToGlobal(QPoint(self.width(), self.height()))
+        m = self._popup.SHADOW_MARGIN
+        px = gpos.x() - self._popup.width() + m
+        py = gpos.y() - m + 4
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            px = max(avail.left() - m + 6, min(px, avail.right() - self._popup.width() + m - 6))
+            if py + self._popup.height() - m > avail.bottom() - 6:
+                py = self.mapToGlobal(QPoint(0, 0)).y() - self._popup.height() + m - 4
+        self._popup.move(px, py)
+        self._popup_open = True
+        self._animate_arrow(180.0)
+        self._popup.show()
+        animate_popup_fade_in(self._popup)
+        self.update()
+
+    def close_popup(self):
+        if self._popup is not None and self._popup.isVisible():
+            self._popup.hide()
+        self._popup_open = False
+        self._animate_arrow(0.0)
+        self.update()
+
+    def _on_popup_closed(self):
+        self._popup_open = False
+        self._animate_arrow(0.0)
+        self.update()
+
+    def _on_popup_pack_selected(self, pack_id: str):
+        self.pack_selected.emit(pack_id)
+
+    def _on_popup_create_requested(self):
+        self.create_requested.emit()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
+
+        if self._popup_open:
+            bg = QColor('#FDF8F5')
+            border = QColor('#FF9500')
+            bw = 1.25
+        else:
+            bg = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover)
+            border = _lerp_color(QColor('#EADAD3'), QColor('#CBB5AA'), self._hover)
+            bw = 1.0
+
+        p.setBrush(QBrush(bg))
+        p.setPen(QPen(border, bw))
+        p.drawRoundedRect(r, 9.0, 9.0)
+
+        # 左侧状态圆点
+        dot_color = QColor('#FF9500') if self._active_id != 'none' else QColor('#8A827C')
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(dot_color))
+        p.drawEllipse(QPointF(r.left() + 13.0, r.center().y()), 3.2, 3.2)
+
+        # 中间游戏名称（自动省略）
+        p.setFont(self.font())
+        p.setPen(QColor('#1D1D1F'))
+        text_rect = QRect(int(r.left() + 22), int(r.top()), max(24, int(r.width()) - 42), int(r.height()))
+        fm = p.fontMetrics()
+        elided = fm.elidedText(self._display_label, Qt.ElideRight, text_rect.width())
+        p.drawText(text_rect, Qt.AlignLeft | Qt.AlignVCenter, elided)
+
+        # 右侧旋转下拉箭头
+        cx = r.right() - 12.5
+        cy = r.center().y()
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(self._arrow_rot)
+        p.setPen(QPen(QColor('#57534E'), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawLine(QPointF(-3.4, -1.6), QPointF(0.0, 1.8))
+        p.drawLine(QPointF(0.0, 1.8), QPointF(3.4, -1.6))
+        p.restore()
+        p.end()

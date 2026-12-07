@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.3.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.3.0">
+<img src="https://img.shields.io/badge/Version-v0.4.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.4.0">
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-21833B?style=flat-square&labelColor=1D1D1F" alt="AGPL-3.0 License"></a>
 
 </div>
@@ -88,7 +88,7 @@
 ### 网络 / 本地双模式、高速缓存与词库引擎
 
 - **网络 / 本地双模式 (`translation_mode`)**：主页右上角支持一键切换 **网络翻译** 与 **本地翻译**。本地模式不校验、不调用任何在线 API，完全离线利用游戏词库包、通用词典与本地持久化缓存进行匹配，未命中条目保持原文不遮挡。
-- **2048 条 L1 内存 LRU + SQLite WAL 持久缓存**：热点读取直接命中内存 `OrderedDict`（零 SQLite 事务开销），配合 `last_used_at` 延迟批量写回、AI/MT `tier` 隔离与真 LRU 淘汰；可在 **设置 -> 性能** 查看实际磁盘占用并执行 `VACUUM` 空间回收。
+- **分游戏隔离的 2048 条 L1 内存 LRU + SQLite WAL 持久缓存**：缓存按当前激活的游戏词库包（`game_pack`）分区隔离（每游戏独立 `10,000` 条真 LRU 配额、旧库自动无损迁移），防止跨游戏串译与互相挤占；热点读取直接命中内存 `OrderedDict`（零 SQLite 事务开销），配合 `last_used_at` 延迟批量写回与 AI/MT `tier` 隔离，可在 **设置 -> 性能** 查看当前游戏/总缓存并支持单独清除当前游戏或执行 `VACUUM` 空间回收。
 - **`rapidfuzz` C++ SIMD 加速与抗锯齿文本净化**：词库模糊/前缀匹配及跨帧文本留存校验均优先启用 `rapidfuzz.distance.Indel`（相对纯 Python 提速约 `53x`，并保留 `SequenceMatcher` 兜底）；`ocr_winrt.py` 剥离行首 UI 图标误识，`worker.py` 隔离独立属性行、合并同行片段与左边缘锚定对齐、延迟几何符号清理以保留任务 `◆` 分隔，并拦截 `0000000` / 长 HUD UID 噪点。
 
 ### AI 自适应并发、极简扁平界面与覆盖层体验
@@ -161,7 +161,7 @@ Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列�
 2. **数值参数化模板 `{0}`**：自动将日文技能/装备/因子描述中的数字与百分比提取为占位符模板（支持跨语序一对一映射），数值升级也能精准匹配并回填实时数值。
 3. **2-gram 倒排模糊与截断前缀补全**：借助 `rapidfuzz` SIMD 与 512 条有界模糊 LRU 缓存加速长文本容错匹配，并可在滚动详情框只露出前半段原文时自动补全完整中文效果。
 
-已内置 **《蓝色星原：旅谣》(Azur Promilia JP)** 词库包（`data/packs/azur_promilia.json`，`v1.6.2`，含 `528` 条 AI 核心术语与 `1,777` 条技能/灵子/职业横幅/全星级装备与词条/料理/奇波特性与因子/家园天赋直替）及 `1,758` 条 BWIKI 官方中文参考库（`data/references/azur_promilia.json`）。点击顶部 **词库管理** 即可在三标签交互表格中搜索、单独启停词条、对照参考库配对或批量导入 CSV / TSV / JSON。
+已内置 **《蓝色星原：旅谣》(Azur Promilia JP)** 词库包（`data/packs/azur_promilia.json`，`v1.6.2`，含 `528` 条 AI 核心术语与 `1,777` 条技能/灵子/职业横幅/全星级装备与词条/料理/奇波特性与因子/家园天赋直替）及 `1,758` 条 BWIKI 官方中文参考库（`data/references/azur_promilia.json`）。通过顶栏 **当前游戏** 下拉选择器可一键切换词库包；在 **设置 -> 词库包** 分页中，既可打开三标签交互编辑器管理词条，也可通过 **软件内 AI（百炼 Qwen / DeepSeek 官方联网搜索）** 或 **外部 AI 提示词 + JSON 校验导入** 双轨流程，为任意游戏（自动适配 RPG / Galgame / SLG 等品类）新建或无损增量更新专属词库包。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -201,8 +201,9 @@ Foxo/
 │   ├── ocr_models.py            # DirectML FP16/FP32 检测与 PP-OCRv5 模型解析与镜像下载
 │   ├── color_sampler.py         # 原位边缘底色中位数采样、内角补采与 WCAG 高对比字色计算
 │   ├── game_pack.py             # rapidfuzz 加速三级词库直替引擎、截断补全与参考库加载
+│   ├── pack_builder.py          # 专属游戏词库双轨制作与无损增量更新（内置百炼/DeepSeek 联网 + 外部 AI 导入）
 │   ├── translation.py           # 多源翻译、静态+动态词表、TTFT 自适应并发与 Socket 强关取消
-│   ├── translate_cache.py       # 2048 条 L1 内存 LRU + SQLite WAL 持久化缓存与 VACUUM 回收
+│   ├── translate_cache.py       # 按游戏分区隔离的 L1 内存 LRU + SQLite WAL 持久化缓存与 VACUUM 回收
 │   ├── worker.py                # 后台流水线（FP16 6 桶推理 / 框级脏区跳过 / 噪点净化 / 单页模式）
 │   ├── state.py                 # 跨帧稳定态与锚定记录容器
 │   ├── updater.py               # GitHub 官方源与镜像源检测更新与自替换重启

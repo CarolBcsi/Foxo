@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.3.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.3.0">
+<img src="https://img.shields.io/badge/Version-v0.4.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.4.0">
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-21833B?style=flat-square&labelColor=1D1D1F" alt="AGPL-3.0 License"></a>
 
 </div>
@@ -61,7 +61,7 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 ### Online / Offline Dual Mode, L1+WAL Cache & `rapidfuzz` Packs
 
 - **Online / Offline Local Mode (`translation_mode`)**: Switch instantly on the Home bar. **Local** mode makes zero network API calls and resolves text strictly via the active game pack, general dictionary, and local cache (leaving misses untouched).
-- **2,048-Entry Memory L1 LRU + SQLite WAL Cache**: Hot lookups resolve directly from an in-memory `OrderedDict` with deferred `last_used_at` batch writeback, AI/MT `tier` isolation, and true LRU eviction; inspect real disk usage and run `VACUUM` cleanup under **Settings -> Performance**.
+- **Per-Game Isolated 2,048-Entry L1 LRU + SQLite WAL Cache**: Partitioned by active `game_pack` (10,000 true LRU entries per game with lossless legacy migration) to prevent cross-game translation bleed. Hot lookups resolve directly from an in-memory `OrderedDict` with deferred `last_used_at` batch writeback and AI/MT `tier` isolation; inspect per-game/total counts, clear only the current game, or run `VACUUM` under **Settings -> Performance**.
 - **`rapidfuzz` C++ SIMD & Noise Cleaning**: Fuzzy/prefix matching and cross-frame retention checks use `rapidfuzz.distance.Indel` (~`53x` faster than pure Python, with `SequenceMatcher` fallback); `ocr_winrt.py` trims leading UI icon misreads while `worker.py` isolates standalone stat lines, merges same-row fragments with left-edge alignment anchoring, preserves quest `◆` bullets, and blocks `0000000` / long HUD UID artifacts.
 
 ### Adaptive Streaming AI, Flat Single-Window UI & Tray Residency
@@ -179,7 +179,7 @@ To resolve skill upgrades, gear affixes, truncated scroll-box text, and minor OC
 2. **Numeric Parameter Templates (`{0}`)**: Extracts numbers and percentages into placeholders with order-independent slot mapping so upgraded skills/items match and refill live values.
 3. **2-Gram Fuzzy & Truncated Prefix Completion**: Inverted 2-gram index powered by `rapidfuzz` SIMD + a bounded 512-entry fuzzy LRU cache, plus prefix completion for scroll-clipped descriptions.
 
-Includes the built-in **Azur Promilia (JP)** pack (`data/packs/azur_promilia.json`, `v1.6.2`, `528` AI core terms + `1,777` skill/anima/class-banner/gear/dish/kibo/home-talent direct replacements) paired with a `1,758`-entry official BWIKI reference library (`data/references/azur_promilia.json`), editable via the 3-tab **Game Pack Manager**.
+Includes the built-in **Azur Promilia (JP)** pack (`data/packs/azur_promilia.json`, `v1.6.2`, `528` AI core terms + `1,777` skill/anima/class-banner/gear/dish/kibo/home-talent direct replacements) paired with a `1,758`-entry official BWIKI reference library (`data/references/azur_promilia.json`). Switch active packs instantly from the top-bar **Current Game** dropdown, or open **Settings -> Game Packs** to edit entries and create or losslessly update custom packs for any game genre (RPG / Galgame / SLG / general) via built-in Bailian Qwen / DeepSeek web search or external AI prompt export + JSON import.
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -219,8 +219,9 @@ Foxo/
 │   ├── ocr_models.py            # DirectML FP16/FP32 detection & PP-OCRv5 mirror downloader
 │   ├── color_sampler.py         # Perimeter median bg sampling, inner-corner sample & WCAG ink
 │   ├── game_pack.py             # rapidfuzz 3-tier game pack engine, prefix completion & reference loader
+│   ├── pack_builder.py          # Dual-track custom game pack builder & lossless incremental updater
 │   ├── translation.py           # Providers, static+dynamic glossary, TTFT-adaptive AI & Socket cancel
-│   ├── translate_cache.py       # 2,048-entry memory L1 LRU + SQLite WAL persistent cache & VACUUM
+│   ├── translate_cache.py       # Per-game isolated L1 memory LRU + SQLite WAL persistent cache & VACUUM
 │   ├── worker.py                # Async pipeline (FP16 6-bucket / box reuse / noise clean / single-shot)
 │   ├── state.py                 # Cross-frame state container
 │   ├── updater.py               # GitHub release & mirror update checker / installer

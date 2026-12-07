@@ -352,7 +352,7 @@ def check_for_updates(
     session=None,
 ) -> UpdateInfo:
     """检查更新：默认先请求 GitHub 官方源，网络异常或限流时自动切换镜像源。"""
-    cur_ver = (current_version or __version__ or '0.3.0').strip()
+    cur_ver = (current_version or __version__ or '0.4.0').strip()
     slug = get_github_repo(repo)
     if not slug:
         return UpdateInfo(

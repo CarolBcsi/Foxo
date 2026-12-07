@@ -126,7 +126,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
 
                 for mode in ('simple', 'pro'):
                     win.settings_panel.set_settings_mode(mode, animate=False)
-                    for tab in ('provider', 'ui', 'perf', 'about'):
+                    for tab in ('provider', 'packs', 'ui', 'perf', 'about'):
                         win.settings_panel._switch_tab(tab)
                         self.app.processEvents()
                         cf = win.settings_panel._content_frame

@@ -22,7 +22,7 @@
   <!-- Title + Version Pill + Subtitle -->
   <text x="126" y="68" font-family="Noto Sans SC, PingFang SC, Segoe UI, sans-serif" font-size="36" font-weight="700" fill="#1D1D1F" letter-spacing="-0.4">Foxo</text>
   <rect x="222" y="44" width="66" height="24" rx="12" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
-  <text x="255" y="60" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="700" fill="#C46A00">v0.3.0</text>
+  <text x="255" y="60" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="700" fill="#C46A00">v0.4.0</text>
   <text x="126" y="96" font-family="Noto Sans SC, PingFang SC, Segoe UI, sans-serif" font-size="13.5" font-weight="500" fill="#57534E">Real-Time In-Place OCR Overlay Translator for Windows PC Games</text>
 
   <!-- Right-aligned Platform & License Meta Pills -->

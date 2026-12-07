@@ -20,15 +20,25 @@ import re
 from foxo.config import DATA_DIR
 
 _CACHE_DB = os.path.join(DATA_DIR, 'translate_cache.db')
+_LEGACY_MIGRATION_PACK = 'azur_promilia'
 _lock = threading.Lock()
 _conn = None
 _MAX_ENTRIES = 10000
 _writes_since_cleanup = 0
 _IN_CHUNK_SIZE = 500
 _L1_MAX_SIZE = 2048
-_l1_cache = OrderedDict()   # (text_hash, src_lang, dest_lang) -> (translated, tier)
+_l1_cache = OrderedDict()   # (text_hash, src_lang, dest_lang, game_pack) -> (translated, tier)
 _l1_db_path = None
-_pending_touches = {}       # (text_hash, src_lang, dest_lang) -> last_used_at
+_pending_touches = {}       # (text_hash, src_lang, dest_lang, game_pack) -> last_used_at
+
+
+def _resolve_game_pack(game_pack=None) -> str:
+    """解析缓存所属游戏分区；未显式传入时自动取当前激活的 active_game_pack"""
+    if game_pack is None:
+        from foxo.config import config
+        game_pack = config.get('active_game_pack', 'none')
+    val = str(game_pack or '').strip()
+    return val if val else 'none'
 
 
 def _sync_l1_db():
@@ -53,8 +63,8 @@ def _flush_pending_touches(conn):
         return
     try:
         conn.executemany(
-            'UPDATE cache SET last_used_at=? WHERE text_hash=? AND src_lang=? AND dest_lang=?',
-            [(ts, h, s, d) for (h, s, d), ts in _pending_touches.items()],
+            'UPDATE cache SET last_used_at=? WHERE text_hash=? AND src_lang=? AND dest_lang=? AND game_pack=?',
+            [(ts, h, s, d, gp) for (h, s, d, gp), ts in _pending_touches.items()],
         )
     except sqlite3.Error:
         pass
@@ -101,15 +111,16 @@ def _get_conn():
                 text_hash TEXT,
                 src_lang TEXT,
                 dest_lang TEXT,
+                game_pack TEXT DEFAULT 'none',
                 original TEXT,
                 translated TEXT,
                 created_at REAL DEFAULT (unixepoch('now')),
                 last_used_at REAL DEFAULT (unixepoch('now')),
                 tier TEXT DEFAULT '',
-                PRIMARY KEY (text_hash, src_lang, dest_lang)
+                PRIMARY KEY (text_hash, src_lang, dest_lang, game_pack)
             )
         ''')
-        # text_hash 已为复合主键最左前缀，移除冗余 idx_hash 减少写入放大并补齐 LRU 列与索引
+        # text_hash 已为复合主键最左前缀，移除冗余旧索引
         _conn.execute('DROP INDEX IF EXISTS idx_hash')
         cols = {row[1] for row in _conn.execute('PRAGMA table_info(cache)').fetchall()}
         if 'last_used_at' not in cols:
@@ -117,9 +128,35 @@ def _get_conn():
             _conn.execute('UPDATE cache SET last_used_at = created_at WHERE last_used_at IS NULL')
         if 'tier' not in cols:
             _conn.execute("ALTER TABLE cache ADD COLUMN tier TEXT DEFAULT ''")
+        if 'game_pack' not in cols:
+            # 无损迁移旧版单表缓存至按 game_pack 分区的新复合主键表
+            _conn.execute('''
+                CREATE TABLE cache_v2 (
+                    text_hash TEXT,
+                    src_lang TEXT,
+                    dest_lang TEXT,
+                    game_pack TEXT DEFAULT 'none',
+                    original TEXT,
+                    translated TEXT,
+                    created_at REAL DEFAULT (unixepoch('now')),
+                    last_used_at REAL DEFAULT (unixepoch('now')),
+                    tier TEXT DEFAULT '',
+                    PRIMARY KEY (text_hash, src_lang, dest_lang, game_pack)
+                )
+            ''')
+            _conn.execute(
+                'INSERT OR REPLACE INTO cache_v2 '
+                '(text_hash, src_lang, dest_lang, game_pack, original, translated, created_at, last_used_at, tier) '
+                'SELECT text_hash, src_lang, dest_lang, ?, original, translated, created_at, '
+                'COALESCE(last_used_at, created_at), COALESCE(tier, "") FROM cache',
+                (_LEGACY_MIGRATION_PACK,),
+            )
+            _conn.execute('DROP TABLE cache')
+            _conn.execute('ALTER TABLE cache_v2 RENAME TO cache')
+        _conn.execute('DROP INDEX IF EXISTS idx_last_used')
         _conn.execute('''
-            CREATE INDEX IF NOT EXISTS idx_last_used
-            ON cache (last_used_at)
+            CREATE INDEX IF NOT EXISTS idx_pack_last_used
+            ON cache (game_pack, last_used_at)
         ''')
         _conn.commit()
     return _conn
@@ -130,10 +167,11 @@ def _hash_text(text):
     return hashlib.md5(normalized.encode('utf-8')).hexdigest()
 
 
-def get(text, src_lang, dest_lang, prefer_tier=''):
-    """查询缓存（L1 内存 LRU + SQLite WAL），命中记录延迟写回时间戳，未命中返回 None"""
+def get(text, src_lang, dest_lang, prefer_tier='', game_pack=None):
+    """查询缓存（L1 内存 LRU + SQLite WAL，按 game_pack 隔离），命中记录延迟写回时间戳，未命中返回 None"""
     h = _hash_text(text)
-    key = (h, src_lang, dest_lang)
+    pack_key = _resolve_game_pack(game_pack)
+    key = (h, src_lang, dest_lang, pack_key)
     now = time.time()
     with _lock:
         _sync_l1_db()
@@ -149,8 +187,8 @@ def get(text, src_lang, dest_lang, prefer_tier=''):
             return None
         conn = _get_conn()
         cur = conn.execute(
-            'SELECT translated, tier FROM cache WHERE text_hash=? AND src_lang=? AND dest_lang=?',
-            (h, src_lang, dest_lang)
+            'SELECT translated, tier FROM cache WHERE text_hash=? AND src_lang=? AND dest_lang=? AND game_pack=?',
+            (h, src_lang, dest_lang, pack_key)
         )
         row = cur.fetchone()
         if not row:
@@ -163,8 +201,8 @@ def get(text, src_lang, dest_lang, prefer_tier=''):
     return translated
 
 
-def get_batch(texts, src_lang, dest_lang, prefer_tier=''):
-    """批量查询缓存（L1 内存优先 + SQLite 去重分片 IN 查询 + 延迟写回 LRU 访问时间）
+def get_batch(texts, src_lang, dest_lang, prefer_tier='', game_pack=None):
+    """批量查询缓存（L1 内存优先 + SQLite 去重分片 IN 查询 + 按 game_pack 隔离 + 延迟写回 LRU 访问时间）
 
     Returns:
         (cached_list, missed_indices) - 已缓存的译文列表 + 未命中的索引列表
@@ -187,12 +225,13 @@ def get_batch(texts, src_lang, dest_lang, prefer_tier=''):
     if not unique_hashes:
         return cached, missed
 
+    pack_key = _resolve_game_pack(game_pack)
     now = time.time()
     with _lock:
         _sync_l1_db()
         db_lookup_hashes = []
         for h in unique_hashes:
-            key = (h, src_lang, dest_lang)
+            key = (h, src_lang, dest_lang, pack_key)
             cached_item = _l1_cache.get(key)
             if cached_item is not None:
                 _l1_cache.move_to_end(key)
@@ -212,12 +251,12 @@ def get_batch(texts, src_lang, dest_lang, prefer_tier=''):
                 placeholders = ','.join('?' * len(chunk))
                 cur = conn.execute(
                     f'SELECT text_hash, translated, tier FROM cache '
-                    f'WHERE text_hash IN ({placeholders}) AND src_lang=? AND dest_lang=?',
-                    chunk + [src_lang, dest_lang]
+                    f'WHERE text_hash IN ({placeholders}) AND src_lang=? AND dest_lang=? AND game_pack=?',
+                    chunk + [src_lang, dest_lang, pack_key]
                 )
                 for row in cur.fetchall():
                     h, translated, row_tier = row[0], row[1], (row[2] or '')
-                    key = (h, src_lang, dest_lang)
+                    key = (h, src_lang, dest_lang, pack_key)
                     _l1_put(key, translated, row_tier)
                     if prefer_tier == 'ai' and row_tier == 'mt':
                         continue
@@ -232,45 +271,47 @@ def get_batch(texts, src_lang, dest_lang, prefer_tier=''):
     return cached, missed
 
 
-def put(text, translated, src_lang, dest_lang, tier=''):
-    """写入缓存"""
+def put(text, translated, src_lang, dest_lang, tier='', game_pack=None):
+    """写入缓存（按 game_pack 隔离）"""
     global _writes_since_cleanup
     if not translated or translated == text:
         return
     h = _hash_text(text)
     now = time.time()
     tier_val = str(tier or '')
-    key = (h, src_lang, dest_lang)
+    pack_key = _resolve_game_pack(game_pack)
+    key = (h, src_lang, dest_lang, pack_key)
     with _lock:
         _sync_l1_db()
         conn = _get_conn()
         conn.execute(
             'INSERT OR REPLACE INTO cache '
-            '(text_hash, src_lang, dest_lang, original, translated, created_at, last_used_at, tier) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            (h, src_lang, dest_lang, text, translated, now, now, tier_val)
+            '(text_hash, src_lang, dest_lang, game_pack, original, translated, created_at, last_used_at, tier) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (h, src_lang, dest_lang, pack_key, text, translated, now, now, tier_val)
         )
         _l1_put(key, translated, tier_val)
         _pending_touches.pop(key, None)
         _flush_pending_touches(conn)
         conn.commit()
         _writes_since_cleanup += 1
-        _maybe_cleanup(conn)
+        _maybe_cleanup(conn, pack_key)
 
 
-def put_batch(texts, translations, src_lang, dest_lang, tier=''):
-    """批量写入缓存（单次事务 + executemany + 刷新 L1 与待写回 LRU）"""
+def put_batch(texts, translations, src_lang, dest_lang, tier='', game_pack=None):
+    """批量写入缓存（单次事务 + executemany + 按 game_pack 隔离 + 刷新 L1 与待写回 LRU）"""
     global _writes_since_cleanup
     if not texts:
         return
     now = time.time()
     tier_val = str(tier or '')
+    pack_key = _resolve_game_pack(game_pack)
     rows = []
     written = []
     for text, translated in zip(texts, translations):
         if translated and translated != text:
             h = _hash_text(text)
-            rows.append((h, src_lang, dest_lang, text, translated, now, now, tier_val))
+            rows.append((h, src_lang, dest_lang, pack_key, text, translated, now, now, tier_val))
             written.append((h, translated))
 
     if not rows:
@@ -281,37 +322,39 @@ def put_batch(texts, translations, src_lang, dest_lang, tier=''):
         conn = _get_conn()
         conn.executemany(
             'INSERT OR REPLACE INTO cache '
-            '(text_hash, src_lang, dest_lang, original, translated, created_at, last_used_at, tier) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            '(text_hash, src_lang, dest_lang, game_pack, original, translated, created_at, last_used_at, tier) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             rows
         )
         for h, translated in written:
-            key = (h, src_lang, dest_lang)
+            key = (h, src_lang, dest_lang, pack_key)
             _l1_put(key, translated, tier_val)
             _pending_touches.pop(key, None)
         _flush_pending_touches(conn)
         conn.commit()
         _writes_since_cleanup += len(rows)
-        _maybe_cleanup(conn)
+        _maybe_cleanup(conn, pack_key)
 
 
-def _maybe_cleanup(conn):
-    """按写入节流检查容量：超过最大条目时按 LRU 淘汰最久未使用的 20%，并同步失效 L1"""
+def _maybe_cleanup(conn, game_pack=None):
+    """按写入节流检查容量：单游戏分区超过最大条目时仅淘汰该游戏最久未使用的 20%，并同步失效 L1"""
     global _writes_since_cleanup
     check_every = min(50, max(1, _MAX_ENTRIES // 5))
     if _writes_since_cleanup < check_every:
         return
     _writes_since_cleanup = 0
+    pack_key = _resolve_game_pack(game_pack)
     try:
-        cur = conn.execute('SELECT COUNT(*) FROM cache')
+        cur = conn.execute('SELECT COUNT(*) FROM cache WHERE game_pack=?', (pack_key,))
         count = cur.fetchone()[0]
         if count > _MAX_ENTRIES:
             _flush_pending_touches(conn)
             remove_count = max(1, count - _MAX_ENTRIES, int(count * 0.2))
             evict_rows = conn.execute(
-                'SELECT rowid, text_hash, src_lang, dest_lang FROM cache '
+                'SELECT rowid, text_hash, src_lang, dest_lang, game_pack FROM cache '
+                'WHERE game_pack=? '
                 'ORDER BY COALESCE(last_used_at, created_at) ASC LIMIT ?',
-                (remove_count,),
+                (pack_key, remove_count),
             ).fetchall()
             if evict_rows:
                 rowids = [r[0] for r in evict_rows]
@@ -320,63 +363,129 @@ def _maybe_cleanup(conn):
                     ph = ','.join('?' * len(chunk_ids))
                     conn.execute(f'DELETE FROM cache WHERE rowid IN ({ph})', chunk_ids)
                 conn.commit()
-                for _rid, eh, es, ed in evict_rows:
-                    k = (eh, es, ed)
+                for _rid, eh, es, ed, egp in evict_rows:
+                    k = (eh, es, ed, egp)
                     _l1_cache.pop(k, None)
                     _pending_touches.pop(k, None)
     except Exception:
         pass
 
 
-def clear():
-    """清空缓存并回收磁盘空间"""
-    global _conn, _writes_since_cleanup, _l1_db_path
+def _drop_db_files(conn):
+    """清空全库后执行 VACUUM、关闭连接并删除库及 WAL/SHM 文件以回收磁盘空间"""
+    global _conn
+    try:
+        conn.execute('VACUUM')
+        conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    except sqlite3.Error:
+        pass
+    try:
+        conn.close()
+    finally:
+        _conn = None
+    for suffix in ('', '-wal', '-shm'):
+        path = _CACHE_DB + suffix
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def clear(game_pack=None):
+    """清空缓存：game_pack=None 清空全部游戏并回收磁盘；指定 game_pack 时仅清空该游戏分区"""
+    global _writes_since_cleanup, _l1_db_path
     with _lock:
-        _writes_since_cleanup = 0
-        _l1_cache.clear()
-        _pending_touches.clear()
-        _l1_db_path = _CACHE_DB
+        _sync_l1_db()
+        if game_pack is None:
+            _writes_since_cleanup = 0
+            _l1_cache.clear()
+            _pending_touches.clear()
+            _l1_db_path = _CACHE_DB
+            if _conn is None and not os.path.exists(_CACHE_DB):
+                return
+            conn = _get_conn()
+            conn.execute('DELETE FROM cache')
+            conn.commit()
+            _drop_db_files(conn)
+            return
+
+        pack_key = _resolve_game_pack(game_pack)
+        for k in [k for k in _l1_cache.keys() if len(k) == 4 and k[3] == pack_key]:
+            _l1_cache.pop(k, None)
+        for k in [k for k in _pending_touches.keys() if len(k) == 4 and k[3] == pack_key]:
+            _pending_touches.pop(k, None)
         if _conn is None and not os.path.exists(_CACHE_DB):
             return
         conn = _get_conn()
-        conn.execute('DELETE FROM cache')
+        conn.execute('DELETE FROM cache WHERE game_pack=?', (pack_key,))
         conn.commit()
-        try:
-            conn.execute('VACUUM')
-            conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-        except sqlite3.Error:
-            pass
-        try:
-            conn.close()
-        finally:
-            _conn = None
-        for suffix in ('', '-wal', '-shm'):
-            path = _CACHE_DB + suffix
+        remaining = conn.execute('SELECT COUNT(*) FROM cache').fetchone()[0]
+        if remaining == 0:
+            _writes_since_cleanup = 0
+            _l1_cache.clear()
+            _pending_touches.clear()
+            _drop_db_files(conn)
+        else:
             try:
-                if os.path.exists(path):
-                    os.remove(path)
-            except OSError:
+                conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            except sqlite3.Error:
                 pass
 
 
-def stats():
-    """返回缓存统计（条目数与实际磁盘占用大小）"""
+def stats(game_pack=None):
+    """返回缓存统计；game_pack=None 返回全局统计，指定 game_pack 时附带该游戏分区条目数"""
     with _lock:
         if _conn is None and not os.path.exists(_CACHE_DB):
+            if game_pack is None:
+                return {
+                    'entries': 0,
+                    'size_bytes': 0,
+                    'size_kb': 0.0,
+                    'size_text': '0 B',
+                }
+            pack_key = _resolve_game_pack(game_pack)
             return {
                 'entries': 0,
+                'total_entries': 0,
+                'game_pack': pack_key,
                 'size_bytes': 0,
                 'size_kb': 0.0,
                 'size_text': '0 B',
             }
         conn = _get_conn()
-        cur = conn.execute('SELECT COUNT(*) FROM cache')
-        count = cur.fetchone()[0]
+        total_count = conn.execute('SELECT COUNT(*) FROM cache').fetchone()[0]
         disk_bytes = _get_disk_size_bytes()
-    size_bytes = 0 if (count == 0 and disk_bytes == 0) else disk_bytes
-    return {
-        'entries': count,
-        'size_bytes': size_bytes,
-        'size_kb': round(size_bytes / 1024, 1),
-        'size_text': format_size(size_bytes),
-    }
+        size_bytes = 0 if (total_count == 0 and disk_bytes == 0) else disk_bytes
+        if game_pack is None:
+            return {
+                'entries': total_count,
+                'size_bytes': size_bytes,
+                'size_kb': round(size_bytes / 1024, 1),
+                'size_text': format_size(size_bytes),
+            }
+        pack_key = _resolve_game_pack(game_pack)
+        pack_count = conn.execute(
+            'SELECT COUNT(*) FROM cache WHERE game_pack=?',
+            (pack_key,),
+        ).fetchone()[0]
+        return {
+            'entries': pack_count,
+            'total_entries': total_count,
+            'game_pack': pack_key,
+            'size_bytes': size_bytes,
+            'size_kb': round(size_bytes / 1024, 1),
+            'size_text': format_size(size_bytes),
+        }
+
+
+def stats_by_pack():
+    """返回各游戏词库包分区的缓存条目数映射 {game_pack: count}"""
+    with _lock:
+        if _conn is None and not os.path.exists(_CACHE_DB):
+            return {}
+        conn = _get_conn()
+        rows = conn.execute(
+            'SELECT game_pack, COUNT(*) FROM cache GROUP BY game_pack'
+        ).fetchall()
+        return {str(r[0] or 'none'): int(r[1]) for r in rows}

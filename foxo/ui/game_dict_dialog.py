@@ -47,9 +47,18 @@ from foxo.ui.motion import (
 
 _REF_DISPLAY_LIMIT = 200
 
-_ENTRY_CAT_ITEMS = ['skill', 'anima', 'equipment', 'item', 'gift', 'dish', 'kibo', 'ui']
+_ENTRY_CAT_ITEMS = [
+    'ui', 'system', 'story', 'location', 'character', 'dialogue',
+    'skill', 'anima', 'equipment', 'item', 'gift', 'dish', 'kibo', 'other',
+]
 
 _ENTRY_CAT_NAMES = {
+    'ui': '界面',
+    'system': '系统',
+    'story': '剧情',
+    'location': '场景',
+    'character': '角色',
+    'dialogue': '短句',
     'skill': '技能',
     'anima': '灵子',
     'equipment': '装备',
@@ -59,7 +68,7 @@ _ENTRY_CAT_NAMES = {
     'kibo': '奇波',
     'saddle': '鞍具',
     'tool': '工具',
-    'ui': '界面',
+    'other': '其他',
 }
 
 _REF_CAT_NAMES = {
@@ -597,16 +606,15 @@ class GameDictDialog(QWidget):
     def _ref_cat_display(self, cat):
         return tr(_REF_CAT_NAMES.get(cat, cat or 'item'))
 
-    def _reload_targets(self):
+    def _reload_targets(self, select_pack_id=None):
         pack_manager.reload()
         self.target_combo.blockSignals(True)
         self.target_combo.clear()
-        active_id = config.get('active_game_pack', 'azur_promilia')
+        active_id = select_pack_id if select_pack_id is not None else config.get('active_game_pack', 'azur_promilia')
         selected_idx = 0
 
         for idx, (pid, name, n_terms, n_entries) in enumerate(pack_manager.list_packs()):
-            label = tr('{name} ({t}词/{e}段)', name=name, t=n_terms, e=n_entries)
-            self.target_combo.addItem(label, pid)
+            self.target_combo.addItem(name, pid)
             if pid == active_id:
                 selected_idx = idx
         self.target_combo.addItem(tr('通用全局词典 (game_dict.json)'), '__global__')
@@ -625,8 +633,7 @@ class GameDictDialog(QWidget):
             return
         idx = self.target_combo.currentIndex()
         if idx >= 0:
-            label = tr('{name} ({t}词/{e}段)', name=pack.name, t=len(pack.terms), e=len(pack.entries))
-            self.target_combo.setItemText(idx, label)
+            self.target_combo.setItemText(idx, pack.name)
 
     def _current_target_id(self):
         return self.target_combo.currentData() or '__global__'

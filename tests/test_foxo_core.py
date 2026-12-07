@@ -540,7 +540,7 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
                     win.settings_panel.show()
                     app.processEvents()
 
-                    for tab in ('provider', 'ui', 'perf', 'about'):
+                    for tab in ('provider', 'packs', 'ui', 'perf', 'about'):
                         win.settings_panel._switch_tab(tab)
                         app.processEvents()
                         cf = win.settings_panel._content_frame
@@ -3690,9 +3690,10 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                 win.show()
                 app.processEvents()
 
+                self.assertFalse(hasattr(win, '_home_dict_btn'))
                 for btn in (
                     win._hk_custom_btn,
-                    win._home_dict_btn,
+                    win._game_pack_btn,
                     win.btn_toggle,
                     win.btn_manual_once,
                 ):

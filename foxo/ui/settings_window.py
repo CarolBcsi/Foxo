@@ -14,9 +14,9 @@ from PySide6.QtGui import (
     QAction, QDesktopServices,
 )
 from PySide6.QtWidgets import (
-    QWidget, QLabel, QVBoxLayout, QPushButton, QComboBox, QHBoxLayout,
+    QApplication, QWidget, QLabel, QVBoxLayout, QPushButton, QComboBox, QHBoxLayout,
     QSystemTrayIcon, QMenu, QFrame, QRadioButton, QButtonGroup,
-    QInputDialog, QMessageBox, QLineEdit, QDialog,
+    QInputDialog, QMessageBox, QLineEdit, QTextEdit, QFileDialog, QDialog,
     QGridLayout, QCheckBox, QSlider, QScrollArea, QSizePolicy,
     QGraphicsOpacityEffect, QCompleter, QLayout, QProgressBar,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
@@ -42,7 +42,20 @@ from foxo.updater import (
 )
 from foxo.translation import (
     PROVIDERS, translate_one, translate_pool, fetch_ai_models,
-    get_last_ai_latency, warmup_ai_connection,
+    get_last_ai_latency, warmup_ai_connection, abort_cancel_event,
+)
+from foxo.pack_builder import (
+    BUILTIN_PROTECTED_PACK_IDS,
+    resolve_pack_builder_provider,
+    build_game_pack_with_ai,
+    update_game_pack_with_ai,
+    build_external_pack_prompt,
+    build_external_update_prompt,
+    scan_and_validate_packs,
+    import_pack_from_json_text,
+    import_pack_from_file,
+    delete_custom_pack,
+    save_pack_data,
 )
 from foxo.capture import (
     enum_visible_windows, capture_fullscreen, capture_region,
@@ -271,6 +284,7 @@ from foxo.ui.widgets import (
     RinoTopTabBar,
     _RinoTopTabItem,
     SectionDivider,
+    GamePackDropdownButton,
     THEME,
     FOXO_INPUT_QSS,
     FOXO_TABLE_QSS,
@@ -1610,6 +1624,71 @@ class _FlatPresetTableWidget(QTableWidget):
         return super().viewportEvent(event)
 
 
+class _PackBuildThread(QThread):
+    """后台运行专属游戏词库包 AI 制作流程，支持实时进度与立即中断"""
+
+    progress = Signal(int, int, str, dict)
+    finished_result = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        game_name: str,
+        ai_cfg: dict,
+        translation_source: str,
+        tier: str = 'standard',
+        enable_search: bool = True,
+        reference_text: str = '',
+        src_lang: str = 'ja',
+        dest_lang: str = 'zh-CN',
+        update_pack_id: str = '',
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._game_name = str(game_name or '').strip()
+        self._ai_cfg = dict(ai_cfg or {})
+        self._translation_source = str(translation_source or 'ai')
+        self._tier = str(tier or 'standard')
+        self._enable_search = bool(enable_search)
+        self._reference_text = str(reference_text or '')
+        self._src_lang = str(src_lang or 'ja')
+        self._dest_lang = str(dest_lang or 'zh-CN')
+        self._update_pack_id = str(update_pack_id or '').strip()
+        self._cancel_event = threading.Event()
+
+    def cancel(self):
+        abort_cancel_event(self._cancel_event)
+
+    def run(self):
+        try:
+            if self._update_pack_id:
+                res = update_game_pack_with_ai(
+                    pack_id=self._update_pack_id,
+                    ai_cfg=self._ai_cfg,
+                    translation_source=self._translation_source,
+                    enable_search=self._enable_search,
+                    reference_text=self._reference_text,
+                    cancel_event=self._cancel_event,
+                    on_progress=lambda step, total, msg, usage: self.progress.emit(step, total, msg, usage),
+                )
+            else:
+                res = build_game_pack_with_ai(
+                    game_name=self._game_name,
+                    ai_cfg=self._ai_cfg,
+                    translation_source=self._translation_source,
+                    tier=self._tier,
+                    enable_search=self._enable_search,
+                    reference_text=self._reference_text,
+                    src_lang=self._src_lang,
+                    dest_lang=self._dest_lang,
+                    cancel_event=self._cancel_event,
+                    on_progress=lambda step, total, msg, usage: self.progress.emit(step, total, msg, usage),
+                )
+            self.finished_result.emit(res)
+        except Exception as e:
+            self.failed.emit(str(e))
+
+
 class SettingsPanel(QFrame):
     ai_latency = Signal(str, int, int)
     update_install_requested = Signal(str)
@@ -1617,6 +1696,7 @@ class SettingsPanel(QFrame):
     hotkeys_changed = Signal()
     hotkey_capture_toggled = Signal(bool)
     relaunch_admin_requested = Signal()
+    packs_changed = Signal()
 
     _CTRL_COL_W = 280
     _FORM_LABEL_W = 86
@@ -1633,6 +1713,14 @@ class SettingsPanel(QFrame):
         self._update_check_thread = None
         self._update_download_thread = None
         self._ocr_model_download_thread = None
+        self._pack_build_thread = None
+        self._pack_build_mode = 'builtin'
+        self._pack_build_tier = 'standard'
+        self._pack_enable_search = True
+        self._pack_game_name_cache = ''
+        self._pack_ref_cache = ''
+        self._pack_known_ids = set()
+        self._reset_pack_tab_refs()
         self._update_info = None
         self._update_checking = False
         self._update_downloading = False
@@ -1724,6 +1812,7 @@ class SettingsPanel(QFrame):
         self._cascade = CascadeEntranceController(self)
         self._cache_size_label = None
         self._clear_cache_btn = None
+        self._clear_current_cache_btn = None
         self._current_tab = 'provider'
         self._settings_mode = config.get('settings_mode', 'simple')
         if self._settings_mode not in ('simple', 'pro'):
@@ -1818,6 +1907,7 @@ class SettingsPanel(QFrame):
         # 导航项（AnimatedNavButton 60fps 动效 + 浮动滑行背景指示器）
         for key, text in [
             ('provider', tr('翻译源')),
+            ('packs', tr('词库包')),
             ('ui', tr('界面')),
             ('perf', tr('性能')),
             ('hotkeys', tr('快捷键')),
@@ -1978,15 +2068,18 @@ class SettingsPanel(QFrame):
         self.cancel_hotkey_recording()
         self._cache_size_label = None
         self._clear_cache_btn = None
+        self._clear_current_cache_btn = None
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
         self._about_widgets = {}
         self._hotkey_rows = {}
+        self._reset_pack_tab_refs()
         self._clear_layout(self.content_container)
 
         is_pro = self._is_pro_mode()
         subtitles = {
-            'provider': tr('配置 AI 兼容接口、游戏术语词库与免费翻译源'),
+            'provider': tr('配置 AI 兼容接口与免费翻译源'),
+            'packs': tr('切换游戏专属词库包，使用百炼 / DeepSeek 联网自动制作，或复制提示词交由外部 AI 工具制作'),
             'ui': (
                 tr('调整原位覆盖层外观、边距与位置容差')
                 if is_pro else tr('调整原位覆盖层外观、字号与界面动效')
@@ -2004,6 +2097,9 @@ class SettingsPanel(QFrame):
         if tab_key == 'provider':
             self.tab_title.setText(tr('翻译源'))
             self._build_provider_tab()
+        elif tab_key == 'packs':
+            self.tab_title.setText(tr('词库包'))
+            self._build_packs_tab()
         elif tab_key == 'perf':
             self.tab_title.setText(tr('性能'))
             self._build_perf_tab()
@@ -2732,40 +2828,1117 @@ class SettingsPanel(QFrame):
                     tip=tr('短词每批条数；默认 6 兼顾速度与流式上屏，高首字延迟接口会自动合并为大流式批'),
                 )
 
-            # 游戏专属词库包选择
-            pack_row = QHBoxLayout()
-            pack_row.setSpacing(8)
-            pack_lbl = QLabel(tr('游戏词库包'))
-            pack_lbl.setFixedWidth(self._FORM_LABEL_W)
-            pack_lbl.setFont(ui_font(10.0, QFont.Medium))
-            pack_lbl.setStyleSheet('color: #57534E;')
-            pack_combo = NoWheelComboBox()
-            pack_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            pack_combo.setMinimumContentsLength(14)
-            pack_combo.addItem(tr('无（仅通用日语词典）'), 'none')
-            from foxo.game_pack import pack_manager
-            pack_manager.reload()
-            cur_pack = config.get('active_game_pack', 'azur_promilia')
-            sel_idx = 0
-            for pid, pname, nt, ne in pack_manager.list_packs():
-                pack_combo.addItem(f'{pname} ({nt}词/{ne}段)', pid)
-                if pid == cur_pack:
-                    sel_idx = pack_combo.count() - 1
-            pack_combo.setCurrentIndex(sel_idx)
-            pack_combo.currentIndexChanged.connect(lambda _i, c=pack_combo: (
-                config.__setitem__('active_game_pack', c.currentData() or 'none'),
-                save_config(config),
-            ))
-            pack_row.addWidget(pack_lbl)
-            pack_row.addWidget(pack_combo, 1)
-            self.api_layout.addLayout(pack_row)
-
-    def _open_game_dict(self):
+    def _open_game_dict(self, pack_id=None):
         if not hasattr(self, '_dict_dialog') or self._dict_dialog is None:
             self._dict_dialog = GameDictDialog()
+            self._dict_dialog.dict_changed.connect(self._on_dict_dialog_changed)
+        self._dict_dialog._reload_targets(select_pack_id=pack_id)
         self._dict_dialog.show()
         self._dict_dialog.raise_()
         self._dict_dialog.activateWindow()
+
+    def _on_dict_dialog_changed(self, _data=None):
+        self.packs_changed.emit()
+        if self._current_tab == 'packs':
+            self._refresh_existing_packs_list()
+
+    # ============== 词库包页 ==============
+
+    def _reset_pack_tab_refs(self):
+        self._pack_mode_seg = None
+        self._pack_game_name_edit = None
+        self._pack_ref_edit = None
+        self._pack_builtin_box = None
+        self._pack_external_box = None
+        self._pack_provider_banner = None
+        self._pack_search_sw = None
+        self._pack_start_btn = None
+        self._pack_cancel_btn = None
+        self._pack_progress_wrap = None
+        self._pack_progress_bar = None
+        self._pack_status_lbl = None
+        self._pack_token_lbl = None
+        self._pack_prompt_preview = None
+        self._pack_ext_status_lbl = None
+        self._pack_copy_btn = None
+        self._pack_scan_btn = None
+        self._pack_paste_btn = None
+        self._pack_import_btn = None
+        self._pack_open_dir_btn = None
+        self._pack_edit_btn = None
+        self._pack_list_layout = None
+
+    def focus_pack_creator(self):
+        """切换至「词库包」页并聚焦游戏名称输入框"""
+        if self._current_tab != 'packs':
+            self._switch_tab('packs')
+        if self._pack_game_name_edit is not None:
+            self._pack_game_name_edit.setFocus()
+            self._pack_game_name_edit.selectAll()
+
+    def refresh_packs_view(self):
+        """外部切换当前游戏后同步刷新词库包列表状态"""
+        if self._current_tab == 'packs':
+            self._refresh_existing_packs_list()
+
+    def _build_packs_tab(self):
+        from foxo.game_pack import pack_manager
+        pack_manager.reload()
+        self._pack_known_ids = {pid for pid, _n, _t, _e in pack_manager.list_packs()}
+
+        c = self.content_container
+
+        # ---- 分节 1：创建专属游戏词库包 ----
+        c.addWidget(SectionDivider(tr('创建专属游戏词库包')))
+
+        self._pack_mode_seg = AnimatedSegmentedControl(
+            [
+                ('builtin', tr('软件内 AI 制作（百炼 / DeepSeek）')),
+                ('external', tr('外部 AI 工具制作（复制提示词）')),
+            ],
+            current_key=self._pack_build_mode,
+            height=34,
+            font_size=9.2,
+            radius=9.0,
+        )
+        self._pack_mode_seg.changed.connect(self._on_pack_build_mode_changed)
+        c.addWidget(self._pack_mode_seg)
+
+        # 共用输入区：游戏名称 + 可选参考资料
+        form_card = QFrame()
+        form_card.setObjectName('packFormCard')
+        form_card.setStyleSheet('''
+            QFrame#packFormCard {
+                background: #F9ECE6;
+                border: 1px solid #EADAD3;
+                border-radius: 12px;
+            }
+        ''')
+        form_lay = QVBoxLayout(form_card)
+        form_lay.setContentsMargins(14, 12, 14, 12)
+        form_lay.setSpacing(10)
+
+        name_row = QHBoxLayout()
+        name_row.setSpacing(10)
+        name_lbl = QLabel(tr('游戏名称'))
+        name_lbl.setFixedWidth(self._FORM_LABEL_W)
+        name_lbl.setFont(ui_font(9.8, QFont.Bold))
+        name_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
+        self._pack_game_name_edit = QLineEdit(self._pack_game_name_cache)
+        self._pack_game_name_edit.setPlaceholderText(
+            tr('输入要翻译的游戏名称，例如：赛马娘 / ウマ娘 / Fate/Grand Order')
+        )
+        self._pack_game_name_edit.setFont(ui_font(9.6, QFont.Medium))
+        self._pack_game_name_edit.setStyleSheet('''
+            QLineEdit {
+                padding: 7px 12px;
+                border: 1px solid #DECBC2;
+                border-radius: 8px;
+                background: #FDF8F5;
+                color: #1D1D1F;
+            }
+            QLineEdit:focus {
+                border: 1.5px solid #FF9500;
+                background: #FDF8F5;
+            }
+        ''')
+        self._pack_game_name_edit.textChanged.connect(self._on_pack_inputs_changed)
+        name_row.addWidget(name_lbl)
+        name_row.addWidget(self._pack_game_name_edit, 1)
+        form_lay.addLayout(name_row)
+
+        ref_row = QHBoxLayout()
+        ref_row.setSpacing(10)
+        ref_lbl = QLabel(tr('参考资料'))
+        ref_lbl.setFixedWidth(self._FORM_LABEL_W)
+        ref_lbl.setFont(ui_font(9.6, QFont.Medium))
+        ref_lbl.setStyleSheet('color: #57534E; background: transparent;')
+        ref_lbl.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self._pack_ref_edit = QTextEdit()
+        self._pack_ref_edit.setPlainText(self._pack_ref_cache)
+        self._pack_ref_edit.setPlaceholderText(
+            tr('可选：粘贴 Wiki 链接、角色表或术语片段，减少新游幻觉并提高译名准确度')
+        )
+        self._pack_ref_edit.setFixedHeight(62)
+        self._pack_ref_edit.setFont(ui_font(9.0, QFont.Medium))
+        self._pack_ref_edit.setStyleSheet('''
+            QTextEdit {
+                padding: 6px 10px;
+                border: 1px solid #DECBC2;
+                border-radius: 8px;
+                background: #FDF8F5;
+                color: #1D1D1F;
+            }
+            QTextEdit:focus {
+                border: 1.5px solid #FF9500;
+            }
+        ''')
+        attach_smooth_scroll(self._pack_ref_edit)
+        self._pack_ref_edit.textChanged.connect(self._on_pack_inputs_changed)
+        ref_row.addWidget(ref_lbl)
+        ref_row.addWidget(self._pack_ref_edit, 1)
+        form_lay.addLayout(ref_row)
+
+        c.addWidget(form_card)
+
+        # ---- 子面板 A：软件内 AI 制作（仅百炼 / DeepSeek） ----
+        builtin_box = QWidget()
+        builtin_box.setStyleSheet('background: transparent;')
+        bi_lay = QVBoxLayout(builtin_box)
+        bi_lay.setContentsMargins(0, 0, 0, 0)
+        bi_lay.setSpacing(10)
+        self._pack_builtin_box = builtin_box
+
+        prov = resolve_pack_builder_provider(
+            ai_cfg=config.get('ai'),
+            translation_source=config.get('translation_source'),
+        )
+        banner = QFrame()
+        banner.setObjectName('packProviderBanner')
+        if prov['supported']:
+            banner.setStyleSheet('''
+                QFrame#packProviderBanner {
+                    background: #FAEBDD;
+                    border: 1px solid #F0C999;
+                    border-radius: 10px;
+                }
+            ''')
+        else:
+            banner.setStyleSheet('''
+                QFrame#packProviderBanner {
+                    background: #F9ECE6;
+                    border: 1px solid #DECBC2;
+                    border-radius: 10px;
+                }
+            ''')
+        bn_lay = QVBoxLayout(banner)
+        bn_lay.setContentsMargins(12, 10, 12, 10)
+        bn_lay.setSpacing(6)
+
+        if prov['supported']:
+            hdr_txt = tr(
+                '当前可用接口：{provider} / {model}。制作专属游戏词库会调用您的 API，消耗一定量 Token 与联网搜索费用。',
+                provider=prov['provider_label'],
+                model=prov['model'],
+            )
+            bn_lbl = QLabel(hdr_txt)
+            bn_lbl.setWordWrap(True)
+            bn_lbl.setFont(ui_font(9.2, QFont.Bold))
+            bn_lbl.setStyleSheet('color: #C46A00; background: transparent;')
+            bn_lay.addWidget(bn_lbl)
+            if prov.get('borrowed_model') and prov.get('reason'):
+                sub_lbl = QLabel(prov['reason'])
+                sub_lbl.setWordWrap(True)
+                sub_lbl.setFont(ui_font(8.8, QFont.Medium))
+                sub_lbl.setStyleSheet('color: #57534E; background: transparent;')
+                bn_lay.addWidget(sub_lbl)
+        else:
+            bn_lbl = QLabel(prov['reason'])
+            bn_lbl.setWordWrap(True)
+            bn_lbl.setFont(ui_font(9.2, QFont.Medium))
+            bn_lbl.setStyleSheet('color: #57534E; background: transparent;')
+            bn_lay.addWidget(bn_lbl)
+
+            bn_btns = QHBoxLayout()
+            bn_btns.setSpacing(8)
+            go_prov_btn = AnimatedSecondaryButton(tr('前往配置翻译源'), variant='outline', radius=8)
+            go_prov_btn.setFont(ui_font(8.8, QFont.Bold))
+            go_prov_btn.setFixedHeight(32)
+            go_prov_btn.clicked.connect(lambda: self._switch_tab('provider'))
+            bn_btns.addWidget(go_prov_btn)
+
+            go_ext_btn = AnimatedSecondaryButton(tr('改用外部 AI 工具制作'), variant='ghost', radius=8)
+            go_ext_btn.setFont(ui_font(8.8, QFont.Medium))
+            go_ext_btn.setFixedHeight(32)
+            go_ext_btn.clicked.connect(lambda: self._on_pack_build_mode_changed('external'))
+            bn_btns.addWidget(go_ext_btn)
+            bn_btns.addStretch(1)
+            bn_lay.addLayout(bn_btns)
+
+        self._pack_provider_banner = banner
+        bi_lay.addWidget(banner)
+
+        self._pack_search_sw = self._add_toggle_row(
+            bi_lay,
+            tr('启用官方联网搜索（推荐）'),
+            self._pack_enable_search,
+            self._on_pack_search_toggled,
+            desc=tr('调用百炼 / DeepSeek 服务端联网搜索检索官方与 Wiki 译名，会额外产生联网搜索费与输入 Token'),
+        )
+
+        act_row = QHBoxLayout()
+        act_row.setSpacing(10)
+        self._pack_start_btn = AnimatedPrimaryButton(tr('开始制作词库包'), variant='primary', radius=10)
+        self._pack_start_btn.setFont(ui_font(10.0, QFont.Bold))
+        self._pack_start_btn.setFixedHeight(38)
+        self._pack_start_btn.setEnabled(bool(prov['supported']) and not _is_thread_running(self._pack_build_thread))
+        self._pack_start_btn.clicked.connect(self._on_start_pack_build)
+        act_row.addWidget(self._pack_start_btn)
+
+        self._pack_cancel_btn = AnimatedSecondaryButton(tr('停止制作'), variant='danger_ghost', radius=10)
+        self._pack_cancel_btn.setFont(ui_font(9.4, QFont.Bold))
+        self._pack_cancel_btn.setFixedHeight(38)
+        self._pack_cancel_btn.setVisible(_is_thread_running(self._pack_build_thread))
+        self._pack_cancel_btn.clicked.connect(self._on_cancel_pack_build)
+        act_row.addWidget(self._pack_cancel_btn)
+        act_row.addStretch(1)
+        bi_lay.addLayout(act_row)
+
+        prog_wrap = QFrame()
+        prog_wrap.setObjectName('packProgressCard')
+        prog_wrap.setStyleSheet('''
+            QFrame#packProgressCard {
+                background: #F9ECE6;
+                border: 1px solid #EADAD3;
+                border-radius: 10px;
+            }
+        ''')
+        pw_lay = QVBoxLayout(prog_wrap)
+        pw_lay.setContentsMargins(12, 10, 12, 10)
+        pw_lay.setSpacing(6)
+
+        pw_top = QHBoxLayout()
+        self._pack_status_lbl = QLabel(tr('等待开始...'))
+        self._pack_status_lbl.setFont(ui_font(9.2, QFont.Medium))
+        self._pack_status_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
+        self._pack_status_lbl.setWordWrap(True)
+        pw_top.addWidget(self._pack_status_lbl, 1)
+
+        self._pack_token_lbl = QLabel('')
+        self._pack_token_lbl.setFont(mono_font(8.6, QFont.Bold))
+        self._pack_token_lbl.setStyleSheet('color: #C46A00; background: transparent;')
+        pw_top.addWidget(self._pack_token_lbl, 0)
+        pw_lay.addLayout(pw_top)
+
+        self._pack_progress_bar = QProgressBar()
+        self._pack_progress_bar.setRange(0, 100)
+        self._pack_progress_bar.setValue(0)
+        self._pack_progress_bar.setTextVisible(False)
+        self._pack_progress_bar.setFixedHeight(6)
+        self._pack_progress_bar.setStyleSheet('''
+            QProgressBar {
+                background: #F3E3DC;
+                border: none;
+                border-radius: 3px;
+            }
+            QProgressBar::chunk {
+                background: #FF9500;
+                border-radius: 3px;
+            }
+        ''')
+        pw_lay.addWidget(self._pack_progress_bar)
+        prog_wrap.setVisible(_is_thread_running(self._pack_build_thread))
+        self._pack_progress_wrap = prog_wrap
+        bi_lay.addWidget(prog_wrap)
+
+        c.addWidget(builtin_box)
+
+        # ---- 子面板 B：外部 AI 工具制作（零 API 额度，复制提示词 + 检测/导入） ----
+        ext_box = QWidget()
+        ext_box.setStyleSheet('background: transparent;')
+        ex_lay = QVBoxLayout(ext_box)
+        ex_lay.setContentsMargins(0, 0, 0, 0)
+        ex_lay.setSpacing(10)
+        self._pack_external_box = ext_box
+
+        ext_guide = QLabel(
+            tr(
+                '1. 在上方输入游戏名称后点击「复制制作提示词」；\n'
+                '2. 粘贴至外部 AI 助手或网页版 AI（如 DeepSeek 网页版、通义千问、Claude、ChatGPT 等）生成词库 JSON；\n'
+                '3. 若外部工具已直接保存到词库目录，点「检测词库包」即可加入可选游戏；若是网页版 AI 输出的代码块，可点「从剪贴板导入 JSON」或「导入 JSON 文件」。'
+            )
+        )
+        ext_guide.setWordWrap(True)
+        ext_guide.setFont(ui_font(9.0, QFont.Medium))
+        ext_guide.setStyleSheet(
+            'color: #57534E; background: #F9ECE6; border: 1px solid #EADAD3; '
+            'border-radius: 10px; padding: 10px 12px;'
+        )
+        ex_lay.addWidget(ext_guide)
+
+        self._pack_prompt_preview = QTextEdit()
+        self._pack_prompt_preview.setReadOnly(True)
+        self._pack_prompt_preview.setFixedHeight(106)
+        self._pack_prompt_preview.setFont(mono_font(8.5, QFont.Medium))
+        self._pack_prompt_preview.setStyleSheet('''
+            QTextEdit {
+                padding: 8px 10px;
+                border: 1px solid #DECBC2;
+                border-radius: 9px;
+                background: #F9ECE6;
+                color: #57534E;
+            }
+        ''')
+        attach_smooth_scroll(self._pack_prompt_preview)
+        ex_lay.addWidget(self._pack_prompt_preview)
+
+        ext_btn_row1 = QHBoxLayout()
+        ext_btn_row1.setSpacing(8)
+        self._pack_copy_btn = AnimatedPrimaryButton(tr('复制制作提示词'), variant='primary', radius=9)
+        self._pack_copy_btn.setFont(ui_font(9.4, QFont.Bold))
+        self._pack_copy_btn.setFixedHeight(36)
+        self._pack_copy_btn.clicked.connect(self._on_copy_external_prompt)
+        ext_btn_row1.addWidget(self._pack_copy_btn)
+
+        self._pack_scan_btn = AnimatedSecondaryButton(tr('检测词库包'), variant='outline', radius=9)
+        self._pack_scan_btn.setFont(ui_font(9.2, QFont.Bold))
+        self._pack_scan_btn.setFixedHeight(36)
+        self._pack_scan_btn.clicked.connect(self._on_scan_external_packs)
+        ext_btn_row1.addWidget(self._pack_scan_btn)
+        ext_btn_row1.addStretch(1)
+        ex_lay.addLayout(ext_btn_row1)
+
+        ext_btn_row2 = QHBoxLayout()
+        ext_btn_row2.setSpacing(8)
+        self._pack_paste_btn = AnimatedSecondaryButton(tr('从剪贴板导入 JSON'), variant='outline', radius=8)
+        self._pack_paste_btn.setFont(ui_font(8.8, QFont.Medium))
+        self._pack_paste_btn.setFixedHeight(32)
+        self._pack_paste_btn.clicked.connect(self._on_import_pack_from_clipboard)
+        ext_btn_row2.addWidget(self._pack_paste_btn)
+
+        self._pack_import_btn = AnimatedSecondaryButton(tr('导入 JSON 文件'), variant='outline', radius=8)
+        self._pack_import_btn.setFont(ui_font(8.8, QFont.Medium))
+        self._pack_import_btn.setFixedHeight(32)
+        self._pack_import_btn.clicked.connect(self._on_import_pack_from_file)
+        ext_btn_row2.addWidget(self._pack_import_btn)
+
+        self._pack_open_dir_btn = AnimatedSecondaryButton(tr('打开词库目录'), variant='ghost', radius=8)
+        self._pack_open_dir_btn.setFont(ui_font(8.8, QFont.Medium))
+        self._pack_open_dir_btn.setFixedHeight(32)
+        self._pack_open_dir_btn.clicked.connect(self._on_open_packs_dir)
+        ext_btn_row2.addWidget(self._pack_open_dir_btn)
+        ext_btn_row2.addStretch(1)
+        ex_lay.addLayout(ext_btn_row2)
+
+        self._pack_ext_status_lbl = QLabel('')
+        self._pack_ext_status_lbl.setWordWrap(True)
+        self._pack_ext_status_lbl.setFont(ui_font(8.9, QFont.Medium))
+        self._pack_ext_status_lbl.setStyleSheet('color: #57534E; background: transparent;')
+        self._pack_ext_status_lbl.hide()
+        ex_lay.addWidget(self._pack_ext_status_lbl)
+
+        c.addWidget(ext_box)
+
+        # ---- 分节 2：已有词库包管理 ----
+        self._pack_edit_btn = AnimatedSecondaryButton(tr('编辑词库 / 技能直替'), variant='outline', radius=8)
+        self._pack_edit_btn.setFont(ui_font(8.8, QFont.Bold))
+        self._pack_edit_btn.setFixedHeight(30)
+        self._pack_edit_btn.clicked.connect(lambda: self._open_game_dict())
+
+        refresh_btn = AnimatedSecondaryButton(tr('刷新'), variant='ghost', radius=8)
+        refresh_btn.setFont(ui_font(8.8, QFont.Medium))
+        refresh_btn.setFixedHeight(30)
+        refresh_btn.clicked.connect(self._on_refresh_packs_clicked)
+
+        c.addWidget(SectionDivider(tr('已有词库包'), right_widgets=[self._pack_edit_btn, refresh_btn]))
+
+        list_wrap = QWidget()
+        list_wrap.setStyleSheet('background: transparent;')
+        self._pack_list_layout = QVBoxLayout(list_wrap)
+        self._pack_list_layout.setContentsMargins(0, 0, 0, 0)
+        self._pack_list_layout.setSpacing(8)
+        c.addWidget(list_wrap)
+        c.addStretch(1)
+
+        self._sync_pack_mode_visibility()
+        self._refresh_external_prompt_preview()
+        self._refresh_existing_packs_list()
+
+    def _on_pack_build_mode_changed(self, mode_key: str):
+        self._pack_build_mode = 'external' if mode_key == 'external' else 'builtin'
+        if self._pack_mode_seg is not None and self._pack_mode_seg.current_key() != self._pack_build_mode:
+            self._pack_mode_seg.set_current(self._pack_build_mode, animate=True)
+        self._sync_pack_mode_visibility()
+        if self._pack_build_mode == 'external':
+            self._refresh_external_prompt_preview()
+
+    def _sync_pack_mode_visibility(self):
+        is_builtin = (self._pack_build_mode == 'builtin')
+        if self._pack_builtin_box is not None:
+            self._pack_builtin_box.setVisible(is_builtin)
+        if self._pack_external_box is not None:
+            self._pack_external_box.setVisible(not is_builtin)
+
+    def _on_pack_search_toggled(self, checked: bool):
+        self._pack_enable_search = bool(checked)
+
+    def _on_pack_inputs_changed(self):
+        if self._pack_game_name_edit is not None:
+            self._pack_game_name_cache = self._pack_game_name_edit.text()
+        if self._pack_ref_edit is not None:
+            self._pack_ref_cache = self._pack_ref_edit.toPlainText()
+        if self._pack_build_mode == 'external':
+            self._refresh_external_prompt_preview()
+
+    def _refresh_external_prompt_preview(self):
+        if self._pack_prompt_preview is None:
+            return
+        gname = self._pack_game_name_cache.strip()
+        prompt_text, _pid, _tpath = build_external_pack_prompt(
+            game_name=gname or tr('请输入游戏名称'),
+            src_lang=config.get('src_lang', 'ja'),
+            dest_lang=config.get('dest_lang', 'zh-CN'),
+            reference_text=self._pack_ref_cache,
+        )
+        self._pack_prompt_preview.setPlainText(prompt_text)
+
+    def _set_external_status(self, text: str, is_error: bool = False):
+        if self._pack_ext_status_lbl is None:
+            return
+        color = '#D70015' if is_error else '#1F8E3D'
+        self._pack_ext_status_lbl.setStyleSheet(f'color: {color}; background: transparent;')
+        self._pack_ext_status_lbl.setText(text)
+        self._pack_ext_status_lbl.show()
+
+    def _on_copy_external_prompt(self):
+        gname = self._pack_game_name_cache.strip()
+        if not gname:
+            _show_message_box(self, QMessageBox.Warning, tr('提示'), tr('请先在上方输入要翻译的游戏名称。'))
+            if self._pack_game_name_edit is not None:
+                self._pack_game_name_edit.setFocus()
+            return
+        prompt_text, pid, target_path = build_external_pack_prompt(
+            game_name=gname,
+            src_lang=config.get('src_lang', 'ja'),
+            dest_lang=config.get('dest_lang', 'zh-CN'),
+            reference_text=self._pack_ref_cache,
+        )
+        if self._pack_prompt_preview is not None:
+            self._pack_prompt_preview.setPlainText(prompt_text)
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(prompt_text)
+        self._set_external_status(
+            tr('已复制制作提示词到剪贴板。目标文件：{fname}，制作完成后点击「检测词库包」或导入 JSON。', fname=f'{pid}.json')
+        )
+
+    def _on_scan_external_packs(self):
+        report = scan_and_validate_packs(known_ids=self._pack_known_ids)
+        new_packs = report.get('new_packs') or []
+        invalid_files = report.get('invalid_files') or []
+        self._pack_known_ids = {p['pack_id'] for p in (report.get('valid_packs') or [])}
+        self._refresh_existing_packs_list()
+        self.packs_changed.emit()
+
+        if new_packs:
+            names = ', '.join(
+                f"{p['name']} ({p['terms_count']}/{p['entries_count']})" for p in new_packs
+            )
+            self._set_external_status(tr('已检测到新词库包并加入可选游戏：{names}', names=names))
+            newest = new_packs[0]
+            ret = _show_message_box(
+                self,
+                QMessageBox.Question,
+                tr('检测到新词库包'),
+                tr(
+                    '已检测到新的游戏词库包「{name}」（{nt} 术语 / {ne} 直替）并加入顶栏可选游戏。\n\n是否立即切换为当前游戏？',
+                    name=newest['name'],
+                    nt=newest['terms_count'],
+                    ne=newest['entries_count'],
+                ),
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if ret == QMessageBox.Yes:
+                self._activate_game_pack(newest['pack_id'])
+        elif invalid_files:
+            err_lines = '\n'.join(f'- {fn}: {err}' for fn, err in invalid_files[:5])
+            self._set_external_status(tr('检测到格式有误的词库文件，请检查 JSON 语法。'), is_error=True)
+            _show_message_box(
+                self,
+                QMessageBox.Warning,
+                tr('词库文件校验失败'),
+                tr('以下文件无法作为 Foxo 词库包加载：\n{errs}', errs=err_lines),
+            )
+        else:
+            self._set_external_status(
+                tr('未发现新增词库包（当前共 {n} 个有效词库包）。请确认外部工具已保存至 data/packs/ 目录。', n=len(self._pack_known_ids))
+            )
+
+    def _on_import_pack_from_clipboard(self):
+        cb = QApplication.clipboard()
+        raw = cb.text() if cb is not None else ''
+        if not str(raw or '').strip():
+            _show_message_box(self, QMessageBox.Warning, tr('提示'), tr('剪贴板为空，请先复制外部 AI 生成的词库包 JSON 内容。'))
+            return
+        try:
+            info = import_pack_from_json_text(raw, fallback_name=self._pack_game_name_cache.strip())
+        except Exception as e:
+            self._set_external_status(str(e), is_error=True)
+            _show_message_box(self, QMessageBox.Warning, tr('导入失败'), str(e))
+            return
+        self._pack_known_ids.add(info['pack_id'])
+        self._refresh_existing_packs_list()
+        self.packs_changed.emit()
+        self._set_external_status(
+            tr(
+                '已导入词库包「{name}」（{nt} 术语 / {ne} 直替），已加入可选游戏。',
+                name=info['name'], nt=info['terms_count'], ne=info['entries_count'],
+            )
+        )
+        ret = _show_message_box(
+            self,
+            QMessageBox.Question,
+            tr('导入成功'),
+            tr(
+                '已保存专属游戏词库包「{name}」（{nt} 术语 / {ne} 直替）。\n\n是否立即切换为当前游戏？',
+                name=info['name'], nt=info['terms_count'], ne=info['entries_count'],
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if ret == QMessageBox.Yes:
+            self._activate_game_pack(info['pack_id'])
+
+    def _on_import_pack_from_file(self):
+        fpath, _ = QFileDialog.getOpenFileName(
+            self,
+            tr('选择游戏词库包 JSON 文件'),
+            '',
+            tr('JSON 词库包 (*.json)'),
+        )
+        if not fpath:
+            return
+        try:
+            info = import_pack_from_file(fpath)
+        except Exception as e:
+            self._set_external_status(str(e), is_error=True)
+            _show_message_box(self, QMessageBox.Warning, tr('导入失败'), str(e))
+            return
+        self._pack_known_ids.add(info['pack_id'])
+        self._refresh_existing_packs_list()
+        self.packs_changed.emit()
+        self._set_external_status(
+            tr(
+                '已导入词库包「{name}」（{nt} 术语 / {ne} 直替），已加入可选游戏。',
+                name=info['name'], nt=info['terms_count'], ne=info['entries_count'],
+            )
+        )
+        ret = _show_message_box(
+            self,
+            QMessageBox.Question,
+            tr('导入成功'),
+            tr(
+                '已保存专属游戏词库包「{name}」（{nt} 术语 / {ne} 直替）。\n\n是否立即切换为当前游戏？',
+                name=info['name'], nt=info['terms_count'], ne=info['entries_count'],
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if ret == QMessageBox.Yes:
+            self._activate_game_pack(info['pack_id'])
+
+    def _on_open_packs_dir(self):
+        from foxo.game_pack import PACKS_DIR
+        os.makedirs(PACKS_DIR, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(PACKS_DIR))
+
+    def _on_start_pack_build(self):
+        if _is_thread_running(self._pack_build_thread):
+            return
+        gname = self._pack_game_name_cache.strip()
+        if not gname:
+            _show_message_box(self, QMessageBox.Warning, tr('提示'), tr('请先输入要翻译的游戏名称。'))
+            if self._pack_game_name_edit is not None:
+                self._pack_game_name_edit.setFocus()
+            return
+
+        prov = resolve_pack_builder_provider(
+            ai_cfg=config.get('ai'),
+            translation_source=config.get('translation_source'),
+        )
+        if not prov['supported']:
+            _show_message_box(self, QMessageBox.Warning, tr('当前接口不支持'), prov['reason'])
+            return
+
+        tier_text = tr('标准完整包（约 12k-25k Token）')
+        search_text = tr('开启（将额外产生官方联网搜索调用费与网页输入 Token）') if self._pack_enable_search else tr('关闭（仅使用模型已有知识）')
+        confirm_msg = tr(
+            '即将使用您的 API 制作《{game}》专属词库包，此操作会消耗一定量 Token：\n\n'
+            '接口与模型：{provider} / {model}\n'
+            '制作规模：{tier}\n'
+            '联网搜索：{search}\n\n'
+            '确认开始制作吗？',
+            game=gname,
+            provider=prov['provider_label'],
+            model=prov['model'],
+            tier=tier_text,
+            search=search_text,
+        )
+        ret = _show_message_box(
+            self,
+            QMessageBox.Question,
+            tr('确认消耗 Token 制作词库包'),
+            confirm_msg,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if ret != QMessageBox.Yes:
+            return
+
+        if self._pack_start_btn is not None:
+            self._pack_start_btn.setEnabled(False)
+        if self._pack_cancel_btn is not None:
+            self._pack_cancel_btn.show()
+        if self._pack_progress_wrap is not None:
+            self._pack_progress_wrap.show()
+        if self._pack_progress_bar is not None:
+            self._pack_progress_bar.setValue(8)
+        if self._pack_status_lbl is not None:
+            self._pack_status_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
+            self._pack_status_lbl.setText(tr('正在准备制作《{game}》词库包...', game=gname))
+        if self._pack_token_lbl is not None:
+            self._pack_token_lbl.setText('')
+
+        th = _PackBuildThread(
+            game_name=gname,
+            ai_cfg=config.get('ai') or {},
+            translation_source=config.get('translation_source', 'ai'),
+            tier='standard',
+            enable_search=self._pack_enable_search,
+            reference_text=self._pack_ref_cache,
+            src_lang=config.get('src_lang', 'ja'),
+            dest_lang=config.get('dest_lang', 'zh-CN'),
+            parent=self,
+        )
+        th.progress.connect(self._on_pack_build_progress)
+        th.finished_result.connect(self._on_pack_build_finished)
+        th.failed.connect(self._on_pack_build_failed)
+        self._pack_build_thread = th
+        th.start()
+
+    def _on_cancel_pack_build(self):
+        if _is_thread_running(self._pack_build_thread):
+            self._pack_build_thread.cancel()
+            if self._pack_status_lbl is not None:
+                self._pack_status_lbl.setText(tr('正在停止制作，请稍候...'))
+
+    def _on_pack_build_progress(self, step: int, total: int, msg: str, usage: dict):
+        if self._pack_status_lbl is not None:
+            self._pack_status_lbl.setText(f'[{step}/{total}] {msg}')
+        if self._pack_progress_bar is not None and total > 0:
+            pct = max(10, min(95, int((step - 0.35) / total * 100)))
+            self._pack_progress_bar.setValue(pct)
+        if self._pack_token_lbl is not None and isinstance(usage, dict):
+            tt = int(usage.get('total_tokens') or 0)
+            req = int(usage.get('requests') or 0)
+            if tt > 0:
+                self._pack_token_lbl.setText(tr('{tt} Tokens / {req} 次', tt=tt, req=req))
+
+    def _finish_pack_build_ui_state(self):
+        self._pack_build_thread = None
+        prov = resolve_pack_builder_provider(
+            ai_cfg=config.get('ai'),
+            translation_source=config.get('translation_source'),
+        )
+        if self._pack_start_btn is not None:
+            self._pack_start_btn.setEnabled(bool(prov['supported']))
+        if self._pack_cancel_btn is not None:
+            self._pack_cancel_btn.hide()
+
+    def _on_pack_build_finished(self, res: dict):
+        self._finish_pack_build_ui_state()
+        usage = res.get('usage') or {}
+        tt = int(usage.get('total_tokens') or 0)
+        req = int(usage.get('requests') or 0)
+        if self._pack_token_lbl is not None and tt > 0:
+            self._pack_token_lbl.setText(tr('{tt} Tokens / {req} 次', tt=tt, req=req))
+
+        if res.get('cancelled'):
+            if self._pack_progress_bar is not None:
+                self._pack_progress_bar.setValue(0)
+            if self._pack_status_lbl is not None:
+                self._pack_status_lbl.setText(tr('已停止词库包制作。'))
+            partial = res.get('partial_pack')
+            if isinstance(partial, dict):
+                ret = _show_message_box(
+                    self,
+                    QMessageBox.Question,
+                    tr('保留已生成的词条'),
+                    tr(
+                        '制作已中止，但已完成部分词条（{nt} 术语 / {ne} 直替，已消耗约 {tt} Tokens）。\n\n是否保存这些已生成的词条以免浪费额度？',
+                        nt=len(partial.get('terms') or {}),
+                        ne=len(partial.get('entries') or []),
+                        tt=tt,
+                    ),
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.Yes,
+                )
+                if ret == QMessageBox.Yes:
+                    pid, _fp, _nt, _ne = save_pack_data(partial, merge_existing=True)
+                    from foxo.game_pack import pack_manager
+                    pack_manager.reload()
+                    self._pack_known_ids.add(pid)
+                    self._refresh_existing_packs_list()
+                    self.packs_changed.emit()
+            return
+
+        if self._pack_progress_bar is not None:
+            self._pack_progress_bar.setValue(100)
+
+        pid = res.get('pack_id', '')
+        if pid:
+            self._pack_known_ids.add(pid)
+        self._refresh_existing_packs_list()
+        self.packs_changed.emit()
+
+        if res.get('is_update'):
+            if res.get('up_to_date'):
+                if self._pack_status_lbl is not None:
+                    self._pack_status_lbl.setStyleSheet('color: #1F8E3D; background: transparent;')
+                    self._pack_status_lbl.setText(
+                        tr('词库已是最新：{name}（未检出新增词条）', name=res.get('name', ''))
+                    )
+                _show_message_box(
+                    self,
+                    QMessageBox.Information,
+                    tr('词库已是最新'),
+                    tr(
+                        '已完成《{name}》联网检查，未发现需要补充的新增词条。\n\n'
+                        '- 当前总计：{nt} 术语 / {ne} 直替\n'
+                        '- 本次消耗：约 {tt} Tokens（{req} 次请求）',
+                        name=res.get('name', ''),
+                        nt=res.get('terms_count', 0),
+                        ne=res.get('entries_count', 0),
+                        tt=tt,
+                        req=req,
+                    ),
+                    QMessageBox.Ok,
+                    QMessageBox.Ok,
+                )
+            else:
+                at = res.get('added_terms', 0)
+                ae = res.get('added_entries', 0)
+                if self._pack_status_lbl is not None:
+                    self._pack_status_lbl.setStyleSheet('color: #1F8E3D; background: transparent;')
+                    self._pack_status_lbl.setText(
+                        tr('词库更新完成：{name}（新增 {at} 术语 / {ae} 直替）', name=res.get('name', ''), at=at, ae=ae)
+                    )
+                _show_message_box(
+                    self,
+                    QMessageBox.Information,
+                    tr('专属游戏词库包更新完成'),
+                    tr(
+                        '已增量更新「{name}」（v{ver}），原有词条已完整保留：\n'
+                        '- 本次新增：{at} 条术语 / {ae} 条直替\n'
+                        '- 更新后总计：{nt} 条术语 / {ne} 条直替\n'
+                        '- 累计消耗：约 {tt} Tokens（{req} 次请求）',
+                        name=res.get('name', ''),
+                        ver=res.get('version', '1.0.1'),
+                        at=at,
+                        ae=ae,
+                        nt=res.get('terms_count', 0),
+                        ne=res.get('entries_count', 0),
+                        tt=tt,
+                        req=req,
+                    ),
+                    QMessageBox.Ok,
+                    QMessageBox.Ok,
+                )
+            return
+
+        if self._pack_status_lbl is not None:
+            self._pack_status_lbl.setStyleSheet('color: #1F8E3D; background: transparent;')
+            self._pack_status_lbl.setText(
+                tr(
+                    '制作完成：{name}（{nt} 术语 / {ne} 直替）',
+                    name=res.get('name', ''),
+                    nt=res.get('terms_count', 0),
+                    ne=res.get('entries_count', 0),
+                )
+            )
+
+        fam_note = ''
+        if res.get('familiarity') == 'low':
+            fam_note = '\n\n' + tr('提示：模型对该游戏熟悉度较低，建议打开词库编辑器抽查译名准确度。')
+
+        ret = _show_message_box(
+            self,
+            QMessageBox.Question,
+            tr('专属游戏词库包制作完成'),
+            tr(
+                '已生成并保存「{name}」词库包：\n'
+                '- 核心术语：{nt} 条\n'
+                '- 本地直替：{ne} 条\n'
+                '- 累计消耗：约 {tt} Tokens（{req} 次请求）{fam}\n\n'
+                '是否立即切换为当前游戏？',
+                name=res.get('name', ''),
+                nt=res.get('terms_count', 0),
+                ne=res.get('entries_count', 0),
+                tt=tt,
+                req=req,
+                fam=fam_note,
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if ret == QMessageBox.Yes and pid:
+            self._activate_game_pack(pid)
+
+    def _on_pack_build_failed(self, err_msg: str):
+        self._finish_pack_build_ui_state()
+        if self._pack_progress_bar is not None:
+            self._pack_progress_bar.setValue(0)
+        if self._pack_status_lbl is not None:
+            self._pack_status_lbl.setStyleSheet('color: #D70015; background: transparent;')
+            self._pack_status_lbl.setText(tr('制作失败：{err}', err=err_msg))
+        _show_message_box(self, QMessageBox.Warning, tr('制作失败'), err_msg)
+
+    def _on_refresh_packs_clicked(self):
+        from foxo.game_pack import pack_manager
+        pack_manager.reload()
+        self._refresh_existing_packs_list()
+        self.packs_changed.emit()
+
+    def _activate_game_pack(self, pack_id: str):
+        config['active_game_pack'] = pack_id or 'none'
+        save_config(config)
+        self._refresh_existing_packs_list()
+        self._activate_game_pack_cache_refresh()
+        self.packs_changed.emit()
+
+    def _activate_game_pack_cache_refresh(self):
+        if self._current_tab == 'perf':
+            self._refresh_cache_stats()
+
+    def _delete_custom_pack_clicked(self, pack_id: str, pack_name: str):
+        ret = _show_message_box(
+            self,
+            QMessageBox.Warning,
+            tr('删除自定义词库包'),
+            tr('确定删除专属游戏词库包「{name}」吗？删除后将无法恢复。', name=pack_name),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if ret != QMessageBox.Yes:
+            return
+        if delete_custom_pack(pack_id):
+            if _CACHE_AVAILABLE:
+                try:
+                    from foxo.translate_cache import clear as clear_cache
+                    clear_cache(game_pack=pack_id)
+                except Exception:
+                    pass
+            if config.get('active_game_pack') == pack_id:
+                config['active_game_pack'] = 'azur_promilia'
+                save_config(config)
+            self._pack_known_ids.discard(pack_id)
+            self._refresh_existing_packs_list()
+            self._activate_game_pack_cache_refresh()
+            self.packs_changed.emit()
+
+    def _on_update_pack_clicked(self, pack_id: str, pack_name: str):
+        """增量更新已有游戏词库包（内置模式走百炼/DeepSeek联网增量更新，否则自动生成并复制外部增量更新提示词）"""
+        if _is_thread_running(self._pack_build_thread):
+            _show_message_box(
+                self,
+                QMessageBox.Information,
+                tr('提示'),
+                tr('词库包正在制作或更新中，请等待当前任务完成或点击停止。'),
+            )
+            return
+
+        if self._pack_game_name_edit is not None:
+            self._pack_game_name_edit.setText(pack_name)
+
+        prov = resolve_pack_builder_provider(
+            ai_cfg=config.get('ai'),
+            translation_source=config.get('translation_source'),
+        )
+        if self._pack_build_mode != 'builtin' or not prov['supported']:
+            self._on_pack_build_mode_changed('external')
+            prompt_text, _pid, _tpath = build_external_update_prompt(
+                pack_id, reference_text=self._pack_ref_cache,
+            )
+            if self._pack_prompt_preview is not None:
+                self._pack_prompt_preview.setPlainText(prompt_text)
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(prompt_text)
+            self._set_external_status(
+                tr(
+                    '已复制《{name}》的增量更新提示词到剪贴板。完成后点「检测词库包」或「从剪贴板导入 JSON」将自动无损合并新增词条。',
+                    name=pack_name,
+                )
+            )
+            return
+
+        from foxo.game_pack import pack_manager
+        pack = pack_manager.get_pack(pack_id)
+        updated_str = ''
+        if pack is not None and isinstance(pack.meta, dict):
+            updated_str = str(pack.meta.get('updated_at') or '').strip()
+        search_text = (
+            tr('开启（将额外产生官方联网搜索调用费与网页输入 Token）')
+            if self._pack_enable_search else tr('关闭（仅使用模型已有知识）')
+        )
+        confirm_msg = tr(
+            '即将使用您的 API 联网增量更新《{game}》词库包（上次更新：{updated}），此操作会消耗一定量 Token：\n\n'
+            '接口与模型：{provider} / {model}\n'
+            '联网搜索：{search}\n\n'
+            '说明：仅增量补充新版本未收录词条，不会覆盖您已有的词条。\n'
+            '确认开始更新吗？',
+            game=pack_name,
+            updated=updated_str or '--',
+            provider=prov['provider_label'],
+            model=prov['model'],
+            search=search_text,
+        )
+        ret = _show_message_box(
+            self,
+            QMessageBox.Question,
+            tr('确认消耗 Token 增量更新词库包'),
+            confirm_msg,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if ret != QMessageBox.Yes:
+            return
+
+        if self._pack_start_btn is not None:
+            self._pack_start_btn.setEnabled(False)
+        if self._pack_cancel_btn is not None:
+            self._pack_cancel_btn.show()
+        if self._pack_progress_wrap is not None:
+            self._pack_progress_wrap.show()
+        if self._pack_progress_bar is not None:
+            self._pack_progress_bar.setValue(8)
+        if self._pack_status_lbl is not None:
+            self._pack_status_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
+            self._pack_status_lbl.setText(tr('正在增量更新《{game}》词库包...', game=pack_name))
+        if self._pack_token_lbl is not None:
+            self._pack_token_lbl.setText('')
+
+        th = _PackBuildThread(
+            game_name=pack_name,
+            ai_cfg=config.get('ai') or {},
+            translation_source=config.get('translation_source', 'ai'),
+            enable_search=self._pack_enable_search,
+            reference_text=self._pack_ref_cache,
+            update_pack_id=pack_id,
+            parent=self,
+        )
+        th.progress.connect(self._on_pack_build_progress)
+        th.finished_result.connect(self._on_pack_build_finished)
+        th.failed.connect(self._on_pack_build_failed)
+        self._pack_build_thread = th
+        th.start()
+
+    def _refresh_existing_packs_list(self):
+        if self._pack_list_layout is None:
+            return
+        self._clear_layout(self._pack_list_layout)
+
+        from foxo.game_pack import pack_manager
+        packs = pack_manager.list_packs()
+        active_id = config.get('active_game_pack', 'azur_promilia')
+
+        def _add_pack_row(pid: str, title: str, subtitle: str, is_active: bool, can_update: bool, can_edit: bool, can_delete: bool):
+            row_card = QFrame()
+            row_card.setObjectName('packRowCard')
+            if is_active:
+                row_card.setStyleSheet('''
+                    QFrame#packRowCard {
+                        background: #FDF8F5;
+                        border: 1.25px solid #FF9500;
+                        border-radius: 10px;
+                    }
+                ''')
+            else:
+                row_card.setStyleSheet('''
+                    QFrame#packRowCard {
+                        background: #F9ECE6;
+                        border: 1px solid #EADAD3;
+                        border-radius: 10px;
+                    }
+                ''')
+            rl = QHBoxLayout(row_card)
+            rl.setContentsMargins(12, 9, 12, 9)
+            rl.setSpacing(10)
+
+            info_col = QVBoxLayout()
+            info_col.setContentsMargins(0, 0, 0, 0)
+            info_col.setSpacing(2)
+
+            title_row = QHBoxLayout()
+            title_row.setContentsMargins(0, 0, 0, 0)
+            title_row.setSpacing(6)
+            t_lbl = QLabel(title)
+            t_lbl.setFont(ui_font(9.8, QFont.Bold if is_active else QFont.Medium))
+            t_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
+            title_row.addWidget(t_lbl)
+            if is_active:
+                badge = QLabel(tr('当前启用'))
+                badge.setFont(ui_font(8.0, QFont.Bold))
+                badge.setStyleSheet(
+                    'color: #C46A00; background: #FAEBDD; border: 1px solid #F0C999; '
+                    'border-radius: 6px; padding: 1px 6px;'
+                )
+                title_row.addWidget(badge)
+            title_row.addStretch(1)
+            info_col.addLayout(title_row)
+
+            sub_lbl = QLabel(subtitle)
+            sub_lbl.setFont(ui_font(8.5, QFont.Medium))
+            sub_lbl.setStyleSheet('color: #8A827C; background: transparent;')
+            info_col.addWidget(sub_lbl)
+
+            rl.addLayout(info_col, 1)
+
+            if not is_active:
+                use_btn = AnimatedSecondaryButton(tr('启用'), variant='outline', radius=8)
+                use_btn.setFont(ui_font(8.6, QFont.Bold))
+                use_btn.setFixedHeight(30)
+                use_btn.clicked.connect(lambda _c=False, target=pid: self._activate_game_pack(target))
+                rl.addWidget(use_btn)
+
+            if can_update:
+                upd_btn = AnimatedSecondaryButton(tr('更新词库'), variant='outline', radius=8)
+                upd_btn.setFont(ui_font(8.6, QFont.Medium))
+                upd_btn.setFixedHeight(30)
+                upd_btn.clicked.connect(
+                    lambda _c=False, target=pid, nm=title: self._on_update_pack_clicked(target, nm)
+                )
+                rl.addWidget(upd_btn)
+
+            if can_edit:
+                ed_btn = AnimatedSecondaryButton(tr('编辑'), variant='ghost', radius=8)
+                ed_btn.setFont(ui_font(8.6, QFont.Medium))
+                ed_btn.setFixedHeight(30)
+                ed_btn.clicked.connect(lambda _c=False, target=pid: self._open_game_dict(pack_id=target))
+                rl.addWidget(ed_btn)
+
+            if can_delete:
+                del_btn = AnimatedSecondaryButton(tr('删除'), variant='danger_ghost', radius=8)
+                del_btn.setFont(ui_font(8.6, QFont.Medium))
+                del_btn.setFixedHeight(30)
+                del_btn.clicked.connect(
+                    lambda _c=False, target=pid, nm=title: self._delete_custom_pack_clicked(target, nm)
+                )
+                rl.addWidget(del_btn)
+
+            self._pack_list_layout.addWidget(row_card)
+
+        for pid, pname, nt, ne in packs:
+            _add_pack_row(
+                pid,
+                pname,
+                tr('ID: {pid} · {nt} 术语 / {ne} 直替', pid=pid, nt=nt, ne=ne),
+                is_active=(pid == active_id),
+                can_update=True,
+                can_edit=True,
+                can_delete=(pid not in BUILTIN_PROTECTED_PACK_IDS),
+            )
+
+        _add_pack_row(
+            'none',
+            tr('无（仅通用词典）'),
+            tr('不加载任何游戏专属词库包，仅使用通用术语词典'),
+            is_active=(active_id == 'none' or not active_id),
+            can_update=False,
+            can_edit=False,
+            can_delete=False,
+        )
 
     def _test_translation(self):
         dlg = _TranslationTestDialog(
@@ -2806,6 +3979,7 @@ class SettingsPanel(QFrame):
             self._update_check_thread,
             self._update_download_thread,
             self._ocr_model_download_thread,
+            self._pack_build_thread,
         ):
             if th is not None and th not in threads:
                 threads.append(th)
@@ -3339,6 +4513,12 @@ class SettingsPanel(QFrame):
         self._cache_size_label.setWordWrap(True)
         bar_lay.addWidget(self._cache_size_label, 1)
 
+        self._clear_current_cache_btn = AnimatedSecondaryButton(tr('清除当前游戏'), variant='outline', radius=8)
+        self._clear_current_cache_btn.setFont(ui_font(9.2, QFont.Bold))
+        self._clear_current_cache_btn.setFixedHeight(32)
+        self._clear_current_cache_btn.clicked.connect(self._on_clear_current_cache_clicked)
+        bar_lay.addWidget(self._clear_current_cache_btn, 0, Qt.AlignVCenter)
+
         self._clear_cache_btn = AnimatedSecondaryButton(tr('清除缓存'), variant='danger_ghost', radius=8)
         self._clear_cache_btn.setFont(ui_font(9.5, QFont.Bold))
         self._clear_cache_btn.setFixedHeight(32)
@@ -3348,28 +4528,129 @@ class SettingsPanel(QFrame):
         target_layout.addWidget(bar)
         self._refresh_cache_stats()
 
+    @staticmethod
+    def _active_game_display_name():
+        active_pid = str(config.get('active_game_pack', 'none') or 'none').strip() or 'none'
+        if active_pid == 'none':
+            return 'none', tr('通用词典')
+        from foxo.game_pack import pack_manager
+        pack = pack_manager.get_pack(active_pid)
+        if pack is not None:
+            pname = str(pack.name or active_pid).strip()
+            if '(' in pname and pname.index('(') >= 2:
+                pname = pname[:pname.index('(')].strip()
+            return active_pid, pname
+        return active_pid, active_pid
+
     def _refresh_cache_stats(self):
-        """刷新翻译结果缓存大小与条目数显示"""
+        """刷新翻译结果缓存大小与条目数显示（区分当前游戏分区与总缓存）"""
         if self._cache_size_label is None or self._clear_cache_btn is None:
             return
         if not _CACHE_AVAILABLE:
             self._cache_size_label.setText(tr('当前缓存：不可用'))
             self._clear_cache_btn.setEnabled(False)
             self._clear_cache_btn.setToolTip('')
+            if self._clear_current_cache_btn is not None:
+                self._clear_current_cache_btn.setEnabled(False)
+                self._clear_current_cache_btn.setToolTip('')
             return
         try:
             from foxo.translate_cache import stats as cache_stats
+            active_pid, game_label = self._active_game_display_name()
             cs = cache_stats()
+            cs_cur = cache_stats(game_pack=active_pid)
             self._cache_size_label.setText(
-                tr('当前缓存：{size}（{entries} 条）', size=cs['size_text'], entries=cs['entries'])
+                tr(
+                    '当前游戏：{game}（{cur} 条） · 总缓存：{size}（{entries} 条）',
+                    game=game_label,
+                    cur=cs_cur['entries'],
+                    size=cs['size_text'],
+                    entries=cs['entries'],
+                )
             )
             has_cache = (cs.get('entries', 0) > 0) or (cs.get('size_bytes', 0) > 0)
+            has_cur = cs_cur.get('entries', 0) > 0
             self._clear_cache_btn.setEnabled(has_cache)
             self._clear_cache_btn.setToolTip('' if has_cache else tr('当前暂无可清除的缓存'))
+            if self._clear_current_cache_btn is not None:
+                self._clear_current_cache_btn.setEnabled(has_cur)
+                self._clear_current_cache_btn.setToolTip(
+                    '' if has_cur else tr('当前游戏暂无可清除的缓存')
+                )
         except Exception:
             self._cache_size_label.setText(tr('当前缓存：不可用'))
             self._clear_cache_btn.setEnabled(False)
             self._clear_cache_btn.setToolTip('')
+            if self._clear_current_cache_btn is not None:
+                self._clear_current_cache_btn.setEnabled(False)
+                self._clear_current_cache_btn.setToolTip('')
+
+    def _on_clear_current_cache_clicked(self):
+        """仅清除当前激活游戏的翻译缓存，保留其他游戏缓存"""
+        if not _CACHE_AVAILABLE:
+            return
+        active_pid, game_label = self._active_game_display_name()
+        try:
+            from foxo.translate_cache import stats as cache_stats, clear as clear_cache
+            cs_cur = cache_stats(game_pack=active_pid)
+        except Exception as e:
+            _show_message_box(
+                self,
+                QMessageBox.Warning,
+                tr('清除失败'),
+                tr('清除翻译缓存时出错：{err}', err=str(e)),
+                QMessageBox.Ok,
+                QMessageBox.Ok,
+            )
+            return
+
+        if cs_cur.get('entries', 0) == 0:
+            self._refresh_cache_stats()
+            return
+
+        confirm = _show_message_box(
+            self,
+            QMessageBox.Warning,
+            tr('确认清除当前游戏缓存？'),
+            tr(
+                '确定仅清除「{game}」的 {entries} 条翻译缓存吗？\n\n'
+                '其他游戏的翻译缓存将完好保留；该游戏已缓存的文本后续需要重新翻译。',
+                game=game_label,
+                entries=cs_cur['entries'],
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if confirm != QMessageBox.Yes:
+            return
+
+        try:
+            clear_cache(game_pack=active_pid)
+        except Exception as e:
+            self._refresh_cache_stats()
+            _show_message_box(
+                self,
+                QMessageBox.Warning,
+                tr('清除失败'),
+                tr('清除翻译缓存时出错：{err}', err=str(e)),
+                QMessageBox.Ok,
+                QMessageBox.Ok,
+            )
+            return
+
+        self._refresh_cache_stats()
+        _show_message_box(
+            self,
+            QMessageBox.Information,
+            tr('当前游戏缓存已清除'),
+            tr(
+                '已清除「{game}」的 {entries} 条翻译缓存（其他游戏缓存不受影响）。',
+                game=game_label,
+                entries=cs_cur['entries'],
+            ),
+            QMessageBox.Ok,
+            QMessageBox.Ok,
+        )
 
     def _on_clear_cache_clicked(self):
         """点击清除缓存：明确提示危害与影响，经用户二次确认后再清空"""
@@ -5305,11 +6586,10 @@ class SettingsWindow(QWidget):
         lang_row.addWidget(lbl_zh)
         self._top_tabs.right_layout.addWidget(lang_bar)
 
-        self._home_dict_btn = AnimatedSecondaryButton(tr('词库管理'), variant='outline', radius=8)
-        self._home_dict_btn.setFont(ui_font(9.0, QFont.Medium))
-        self._home_dict_btn.setFixedHeight(30)
-        self._home_dict_btn.clicked.connect(self._open_game_dict_from_home)
-        self._top_tabs.right_layout.addWidget(self._home_dict_btn)
+        self._game_pack_btn = GamePackDropdownButton(self)
+        self._game_pack_btn.pack_selected.connect(self._on_top_game_pack_selected)
+        self._game_pack_btn.create_requested.connect(self._on_create_custom_game_requested)
+        self._top_tabs.right_layout.addWidget(self._game_pack_btn)
 
         nav_lay.addWidget(self._top_tabs)
         cl.addWidget(nav_wrap)
@@ -5669,12 +6949,14 @@ class SettingsWindow(QWidget):
         self.settings_panel.hotkeys_changed.connect(self._apply_hotkeys_from_config)
         self.settings_panel.hotkey_capture_toggled.connect(self._on_hotkey_capture_toggled)
         self.settings_panel.relaunch_admin_requested.connect(self._relaunch_as_admin)
+        self.settings_panel.packs_changed.connect(self._refresh_game_pack_selector)
         self.settings_panel.installEventFilter(self)
 
         self._page_stack.addWidget(self._home_page)
         self._page_stack.addWidget(self.settings_panel)
         self._page_stack.setCurrentWidget(self._home_page)
 
+        self._refresh_game_pack_selector()
         self._update_trans_mode_desc()
         self._refresh_model_latency_bar()
         self._refresh_hotkey_hints()
@@ -5714,9 +6996,45 @@ class SettingsWindow(QWidget):
         else:
             self._hide_settings()
 
-    def _open_game_dict_from_home(self):
+    def _refresh_game_pack_selector(self):
+        if not hasattr(self, '_game_pack_btn') or self._game_pack_btn is None:
+            return
+        from foxo.game_pack import pack_manager
+        packs = pack_manager.list_packs()
+        active_id = config.get('active_game_pack', 'azur_promilia')
+        self._game_pack_btn.set_packs(packs, active_id)
+
+    def _on_top_game_pack_selected(self, pack_id: str):
+        config['active_game_pack'] = pack_id or 'none'
+        save_config(config)
+        self._refresh_game_pack_selector()
         if hasattr(self, 'settings_panel') and self.settings_panel is not None:
-            self.settings_panel._open_game_dict()
+            self.settings_panel.refresh_packs_view()
+            self.settings_panel._activate_game_pack_cache_refresh()
+
+    def _on_create_custom_game_requested(self):
+        ret = _show_message_box(
+            self,
+            QMessageBox.Information,
+            tr('创建专属游戏词库'),
+            tr(
+                '即将进入「设置 -> 词库包」页面创建专属游戏词库包。\n\n'
+                '在页面内可使用阿里云百炼（Qwen）或 DeepSeek 联网自动制作（会消耗一定量 Token 与联网搜索费用），'
+                '也可复制提示词交由外部 AI 工具免费制作。'
+            ),
+            QMessageBox.Ok | QMessageBox.Cancel,
+            QMessageBox.Ok,
+        )
+        if ret == QMessageBox.Ok:
+            self._open_packs_settings(focus_creator=True)
+
+    def _open_packs_settings(self, focus_creator: bool = False):
+        self._show_settings()
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            if focus_creator:
+                self.settings_panel.focus_pack_creator()
+            else:
+                self.settings_panel._switch_tab('packs')
 
     def _open_hotkeys_settings(self):
         self._show_settings()

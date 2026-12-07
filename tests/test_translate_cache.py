@@ -312,6 +312,109 @@ class CacheSettingsUiAndI18nTests(_IsolatedCacheMixin, unittest.TestCase):
             # 验证英文模板可正常 format
             en.format(size='1.0 KB', entries=5, err='err')
 
+    def test_per_game_pack_isolation_eviction_migration_and_selective_clear(self):
+        import sqlite3 as _sqlite3
+        import time as _t
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from foxo.config import config
+        from foxo.translation import _cache_key
+        from foxo.ui.settings_window import SettingsPanel
+
+        orig_pack = config.get('active_game_pack', 'azur_promilia')
+        orig_max = tc._MAX_ENTRIES
+        try:
+            # 1. 不同游戏写入相同原文互不串译（含 L1 与 SQLite）
+            tc.put('ブレイク', '失衡', 'ja', 'zh-CN', tier='ai', game_pack='azur_promilia')
+            tc.put('ブレイク', '破防', 'ja', 'zh-CN', tier='ai', game_pack='umamusume')
+            self.assertEqual(tc.get('ブレイク', 'ja', 'zh-CN', game_pack='azur_promilia'), '失衡')
+            self.assertEqual(tc.get('ブレイク', 'ja', 'zh-CN', game_pack='umamusume'), '破防')
+            self.assertIsNone(tc.get('ブレイク', 'ja', 'zh-CN', game_pack='none'))
+
+            # 切换 config['active_game_pack'] 自动路由到对应分区，且 translation._cache_key 同步隔离
+            config['active_game_pack'] = 'azur_promilia'
+            k_ap = _cache_key('ブレイク', 'ja', 'zh-CN')
+            self.assertEqual(tc.get('ブレイク', 'ja', 'zh-CN'), '失衡')
+            config['active_game_pack'] = 'umamusume'
+            k_uma = _cache_key('ブレイク', 'ja', 'zh-CN')
+            self.assertEqual(tc.get('ブレイク', 'ja', 'zh-CN'), '破防')
+            self.assertNotEqual(k_ap, k_uma)
+
+            # 2. stats(game_pack=...) 与 stats_by_pack() 分别统计
+            self.assertEqual(tc.stats(game_pack='azur_promilia')['entries'], 1)
+            self.assertEqual(tc.stats(game_pack='umamusume')['entries'], 1)
+            self.assertEqual(tc.stats()['entries'], 2)
+            self.assertEqual(tc.stats_by_pack(), {'azur_promilia': 1, 'umamusume': 1})
+
+            # 3. 每游戏独立 LRU 淘汰配额：game_a 写满淘汰不影响 game_b
+            tc._MAX_ENTRIES = 2
+            tc.put('a1', '译1', 'ja', 'zh-CN', tier='ai', game_pack='game_a')
+            _t.sleep(0.01)
+            tc.put('a2', '译2', 'ja', 'zh-CN', tier='ai', game_pack='game_a')
+            _t.sleep(0.01)
+            tc.put('a3', '译3', 'ja', 'zh-CN', tier='ai', game_pack='game_a')
+            self.assertEqual(tc.get('ブレイク', 'ja', 'zh-CN', game_pack='azur_promilia'), '失衡')
+            self.assertEqual(tc.get('ブレイク', 'ja', 'zh-CN', game_pack='umamusume'), '破防')
+
+            # 4. clear(game_pack=...) 仅清空目标游戏，保留其他游戏
+            tc.clear(game_pack='umamusume')
+            self.assertIsNone(tc.get('ブレイク', 'ja', 'zh-CN', game_pack='umamusume'))
+            self.assertEqual(tc.get('ブレイク', 'ja', 'zh-CN', game_pack='azur_promilia'), '失衡')
+
+            # 5. 设置「性能」页「清除当前游戏」按钮仅清当前游戏缓存
+            tc.put('専用詞', '专属词', 'ja', 'zh-CN', tier='ai', game_pack='umamusume')
+            config['active_game_pack'] = 'umamusume'
+            app = QApplication.instance() or QApplication([])
+            panel = None
+            try:
+                with patch('foxo.ui.settings_window.save_config'):
+                    panel = SettingsPanel(logo_icon=QIcon())
+                    panel._switch_tab('perf')
+                    app.processEvents()
+                    self.assertIsNotNone(panel._clear_current_cache_btn)
+                    self.assertTrue(panel._clear_current_cache_btn.isEnabled())
+                    with patch(
+                        'foxo.ui.settings_window._show_message_box',
+                        side_effect=[QMessageBox.Yes, QMessageBox.Ok],
+                    ):
+                        panel._clear_current_cache_btn.click()
+                    self.assertIsNone(tc.get('専用詞', 'ja', 'zh-CN', game_pack='umamusume'))
+                    self.assertEqual(tc.get('ブレイク', 'ja', 'zh-CN', game_pack='azur_promilia'), '失衡')
+            finally:
+                if panel is not None:
+                    panel.close()
+
+            # 6. 旧版无 game_pack 列的 SQLite 库自动无损迁移至 azur_promilia
+            tc.clear()
+            raw = _sqlite3.connect(tc._CACHE_DB)
+            try:
+                raw.execute('''
+                    CREATE TABLE cache (
+                        text_hash TEXT,
+                        src_lang TEXT,
+                        dest_lang TEXT,
+                        original TEXT,
+                        translated TEXT,
+                        created_at REAL,
+                        last_used_at REAL,
+                        tier TEXT,
+                        PRIMARY KEY (text_hash, src_lang, dest_lang)
+                    )
+                ''')
+                raw.execute(
+                    'INSERT INTO cache VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    (tc._hash_text('星臨者'), 'ja', 'zh-CN', '星臨者', '星临者', 100.0, 100.0, 'ai'),
+                )
+                raw.commit()
+            finally:
+                raw.close()
+
+            self.assertEqual(tc.get('星臨者', 'ja', 'zh-CN', game_pack='azur_promilia'), '星临者')
+            self.assertIsNone(tc.get('星臨者', 'ja', 'zh-CN', game_pack='umamusume'))
+        finally:
+            tc._MAX_ENTRIES = orig_max
+            config['active_game_pack'] = orig_pack
+
 
 if __name__ == '__main__':
     unittest.main()

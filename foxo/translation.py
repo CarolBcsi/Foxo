@@ -1590,7 +1590,8 @@ def _normalize_text(text):
 
 
 def _cache_key(text, src, dest):
-    return f"{src}|{dest}|{_normalize_text(text)}"
+    pack_key = str(config.get('active_game_pack', 'none') or 'none').strip() or 'none'
+    return f"{pack_key}|{src}|{dest}|{_normalize_text(text)}"
 
 
 def split_sentences(text, max_len=480):
