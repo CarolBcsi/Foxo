@@ -5,11 +5,11 @@ from unittest.mock import patch, MagicMock
 
 from foxo.config import config, AI_PRESETS
 from foxo.translation import (
+    PROVIDERS,
     split_sentences,
     is_target_language,
-    is_valid_email,
-    translate_mymemory,
     lookup_glossary_exact,
+    translate_one,
     build_ai_system_prompt,
     _parse_batch_response,
     _apply_ai_speed_options,
@@ -290,57 +290,54 @@ class TestGlossaryAndAIBatch(unittest.TestCase):
         sse_resp.close.assert_called()
 
 
-class TestMyMemoryEmail(unittest.TestCase):
-    def test_is_valid_email(self):
-        self.assertTrue(is_valid_email('user@example.com'))
-        self.assertTrue(is_valid_email('  foo.bar+1@sub.domain.org  '))
-        self.assertFalse(is_valid_email(''))
-        self.assertFalse(is_valid_email('invalid'))
-        self.assertFalse(is_valid_email('user@localhost'))
-        self.assertFalse(is_valid_email('user @example.com'))
+class TestFreeProvidersRemoved(unittest.TestCase):
+    def test_free_providers_absent_from_registry_and_module(self):
+        from foxo import translation as trans_mod
+        self.assertNotIn('mymemory', PROVIDERS)
+        self.assertNotIn('google_free', PROVIDERS)
+        self.assertFalse(hasattr(trans_mod, 'translate_mymemory'))
+        self.assertFalse(hasattr(trans_mod, 'translate_google_free'))
+        self.assertIn('ai', PROVIDERS)
+
+    def test_load_config_migrates_legacy_free_providers(self):
+        import json
+        import os
+        import tempfile
+        from foxo import config as config_mod
+
+        self.assertNotIn('mymemory', config_mod.DEFAULT_CONFIG)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_path = os.path.join(tmpdir, 'config.json')
+            for legacy in ('mymemory', 'google_free', '', 'unknown_provider'):
+                with open(cfg_path, 'w', encoding='utf-8') as f:
+                    json.dump({
+                        'translation_source': legacy,
+                        'mymemory': {'email': 'old@example.com'},
+                    }, f)
+                with patch.object(config_mod, 'CONFIG_FILE', cfg_path):
+                    loaded = config_mod.load_config()
+                self.assertEqual(loaded['translation_source'], 'ai')
+                self.assertNotIn('mymemory', loaded)
 
     @patch('foxo.translation._session.get')
-    def test_mymemory_uses_config_email(self, mock_get):
-        mock_resp = MagicMock()
-        mock_resp.json.return_value = {
-            'responseStatus': 200,
-            'quotaFinished': False,
-            'responseData': {'translatedText': '魔法攻击力提升'},
-        }
-        mock_get.return_value = mock_resp
-
-        orig_mm = config.get('mymemory')
+    @patch('foxo.translation._session.post')
+    def test_translate_one_unconfigured_ai_does_not_fallback_to_free(self, mock_post, mock_get):
+        orig_ai = dict(config.get('ai') or {})
+        orig_pack = config.get('active_game_pack')
         try:
-            config['mymemory'] = {'email': '  player@example.com  '}
-            res = translate_mymemory('魔法攻撃力上昇', src='ja', dest='zh-CN')
-            self.assertEqual(res, '魔法攻击力提升')
-            params = mock_get.call_args.kwargs['params']
-            self.assertEqual(params.get('de'), 'player@example.com')
-
-            config['mymemory'] = {'email': 'not-an-email'}
-            translate_mymemory('魔法攻撃力上昇', src='ja', dest='zh-CN')
-            params_invalid = mock_get.call_args.kwargs['params']
-            self.assertNotIn('de', params_invalid)
-
-            config['mymemory'] = {'email': ''}
-            translate_mymemory('魔法攻撃力上昇', src='ja', dest='zh-CN')
-            params_empty = mock_get.call_args.kwargs['params']
-            self.assertNotIn('de', params_empty)
+            config['active_game_pack'] = 'none'
+            config['ai'] = {
+                'base_url': 'https://api.openai.com/v1',
+                'api_key': '',
+                'model': 'gpt-4o-mini',
+            }
+            res = translate_one('未登録テスト文字列XYZ', src='ja', dest='zh-CN', provider='ai')
+            self.assertEqual(res, '未登録テスト文字列XYZ')
+            mock_get.assert_not_called()
+            mock_post.assert_not_called()
         finally:
-            config['mymemory'] = orig_mm if orig_mm is not None else {'email': ''}
-
-    @patch('foxo.translation._session.get')
-    def test_mymemory_quota_warning_returns_none(self, mock_get):
-        mock_resp = MagicMock()
-        mock_resp.json.return_value = {
-            'responseStatus': 429,
-            'quotaFinished': True,
-            'responseData': {
-                'translatedText': 'MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY.'
-            },
-        }
-        mock_get.return_value = mock_resp
-        self.assertIsNone(translate_mymemory('テスト', src='ja', dest='zh-CN', email=''))
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
 
 
 class TestFetchAiModelsAndPresets(unittest.TestCase):

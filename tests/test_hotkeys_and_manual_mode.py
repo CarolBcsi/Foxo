@@ -18,9 +18,9 @@ from foxo import hotkey as hotkey_mod
 from foxo import worker as worker_mod
 from foxo.config import DEFAULT_CONFIG, DEFAULT_HOTKEYS, config
 from foxo.hotkey import (
+    HOTKEY_ID_CLIPBOARD_TRANSLATE,
     HOTKEY_ID_FORCE_REFRESH,
     HOTKEY_ID_MANUAL_TRANSLATE,
-    HOTKEY_ID_TOGGLE_OVERLAY,
     HOTKEY_ID_TOGGLE_TRANSLATE,
     GlobalHotkeyManager,
     normalize_hotkey,
@@ -41,7 +41,7 @@ class TestHotkeyParserAndManager(unittest.TestCase):
         self.assertEqual(DEFAULT_CONFIG['hotkeys'], DEFAULT_HOTKEYS)
         self.assertEqual(
             set(DEFAULT_HOTKEYS.keys()),
-            {'toggle_translate', 'toggle_overlay', 'force_refresh', 'manual_translate'},
+            {'toggle_translate', 'force_refresh', 'manual_translate', 'clipboard_translate'},
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             cfg_path = os.path.join(tmpdir, 'config.json')
@@ -50,15 +50,17 @@ class TestHotkeyParserAndManager(unittest.TestCase):
                     'trigger_mode': 'manual',
                     'hotkeys': {
                         'manual_translate': '  Alt+T  ',
-                        'toggle_overlay': '',
+                        'toggle_overlay': 'F7',
+                        'clipboard_translate': '',
                         'force_refresh': 123,
                     },
                 }, f)
             with patch.object(config_mod, 'CONFIG_FILE', cfg_path):
                 loaded = config_mod.load_config()
             self.assertNotIn('trigger_mode', loaded)
+            self.assertNotIn('toggle_overlay', loaded['hotkeys'])
             self.assertEqual(loaded['hotkeys']['manual_translate'], 'Alt+T')
-            self.assertEqual(loaded['hotkeys']['toggle_overlay'], '')
+            self.assertEqual(loaded['hotkeys']['clipboard_translate'], '')
             self.assertEqual(loaded['hotkeys']['force_refresh'], DEFAULT_HOTKEYS['force_refresh'])
             self.assertEqual(loaded['hotkeys']['toggle_translate'], DEFAULT_HOTKEYS['toggle_translate'])
 
@@ -110,12 +112,12 @@ class TestHotkeyParserAndManager(unittest.TestCase):
              patch.object(hotkey_mod.user32, 'UnregisterHotKey', side_effect=fake_unregister):
             status = mgr.apply_bindings({
                 'toggle_translate': 'F6',
-                'toggle_overlay': 'f6',
+                'clipboard_translate': 'f6',
                 'force_refresh': '',
                 'manual_translate': 'Alt+Z',
             })
             self.assertEqual(status['toggle_translate'], (True, ''))
-            self.assertEqual(status['toggle_overlay'], (False, 'conflict'))
+            self.assertEqual(status['clipboard_translate'], (False, 'conflict'))
             self.assertEqual(status['force_refresh'], (True, 'unbound'))
             self.assertEqual(status['manual_translate'], (False, 'occupied'))
             self.assertEqual(mgr.get_binding('toggle_translate'), 'F6')
@@ -132,18 +134,18 @@ class TestHotkeyParserAndManager(unittest.TestCase):
 
             fired = []
             mgr.toggle_translate.connect(lambda: fired.append('toggle'))
-            mgr.toggle_overlay.connect(lambda: fired.append('overlay'))
             mgr.force_refresh.connect(lambda: fired.append('refresh'))
             mgr.manual_translate.connect(lambda: fired.append('manual'))
+            mgr.clipboard_translate.connect(lambda: fired.append('clipboard'))
 
             for hk_id in (
                 HOTKEY_ID_TOGGLE_TRANSLATE,
-                HOTKEY_ID_TOGGLE_OVERLAY,
                 HOTKEY_ID_FORCE_REFRESH,
                 HOTKEY_ID_MANUAL_TRANSLATE,
+                HOTKEY_ID_CLIPBOARD_TRANSLATE,
             ):
                 mgr._on_hotkey_id(hk_id)
-            self.assertEqual(fired, ['toggle', 'overlay', 'refresh', 'manual'])
+            self.assertEqual(fired, ['toggle', 'refresh', 'manual', 'clipboard'])
             mgr.unregister_all()
 
     def test_global_hotkey_manager_async_poll_fallback_and_dedup(self):
@@ -159,7 +161,6 @@ class TestHotkeyParserAndManager(unittest.TestCase):
                  patch.object(hotkey_mod.user32, 'GetAsyncKeyState', side_effect=fake_get_async_key_state):
                 mgr.apply_bindings({
                     'toggle_translate': 'F6',
-                    'toggle_overlay': '',
                     'force_refresh': '',
                     'manual_translate': 'Alt+K',
                 })
@@ -431,8 +432,9 @@ class TestSingleShotWorkerAndMutualExclusion(unittest.TestCase):
                     self.assertIn('hotkeys', win.settings_panel._nav_buttons)
                     self.assertEqual(
                         set(win.settings_panel._hotkey_rows.keys()),
-                        {'toggle_translate', 'manual_translate', 'toggle_overlay', 'force_refresh'},
+                        {'toggle_translate', 'manual_translate', 'force_refresh', 'clipboard_translate'},
                     )
+                    self.assertNotIn('toggle_overlay', win._home_hotkey_badges)
 
                 manual_btn = win.settings_panel._hotkey_rows['manual_translate']['btn']
                 self.assertIsInstance(manual_btn, HotkeyCaptureButton)
@@ -491,8 +493,6 @@ class TestSingleShotWorkerAndMutualExclusion(unittest.TestCase):
             '开启或关闭自动持续翻译；自动翻译运行期间按键翻译失效',
             '按键翻译（单页）',
             '关闭自动翻译时激活：按一次仅翻译当前页，再按一次关闭本页译文',
-            '显示 / 隐藏覆盖层',
-            '临时隐藏或恢复当前译文覆盖层（不中断后台状态）',
             '强制刷新当前画面',
             '立即忽略缓存帧差并重新识别翻译当前屏幕',
             '全局快捷键',
@@ -502,7 +502,8 @@ class TestSingleShotWorkerAndMutualExclusion(unittest.TestCase):
             '注册失败：可能已被其他程序占用',
             '与其他快捷键冲突',
             '无效按键组合',
-            '{toggle} 自动 · {overlay} 隐身 · {manual} 单页',
+            '{toggle} 自动 · {refresh} 刷新 · {manual} 单页',
+            '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n强制刷新：{refresh}\n剪贴板翻译：{clipboard}',
             '单页翻译',
             '关闭本页译文',
             '按键翻译本页',

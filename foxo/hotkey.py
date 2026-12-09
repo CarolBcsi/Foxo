@@ -2,9 +2,9 @@
 
 即使游戏处于前台焦点（无边框窗口化 / 窗口化），按下热键依然可立即响应：
   - toggle_translate (默认 F6): 全局开始 / 停止自动翻译
-  - toggle_overlay (默认 F7): 全局一键显示 / 隐藏覆盖层
   - force_refresh (默认 F8): 立即强制刷新当前画面翻译
   - manual_translate (默认 F9): 按键翻译（关闭自动翻译时激活，按一次仅译本页，再按一次关闭本页译文）
+  - clipboard_translate (默认 F10): 翻译剪贴板中文为日语并写回剪贴板
 """
 
 import ctypes
@@ -43,27 +43,27 @@ VK_RWIN = 0x5C
 
 # Virtual-Key Codes（保留旧常量名以兼容既有引用）
 VK_F6 = 0x75
-VK_F7 = 0x76
 VK_F8 = 0x77
 VK_F9 = 0x78
+VK_F10 = 0x79
 
 HOTKEY_ID_TOGGLE_TRANSLATE = 9001
-HOTKEY_ID_TOGGLE_OVERLAY = 9002
 HOTKEY_ID_FORCE_REFRESH = 9003
 HOTKEY_ID_MANUAL_TRANSLATE = 9004
+HOTKEY_ID_CLIPBOARD_TRANSLATE = 9005
 
 HOTKEY_ACTIONS = (
     'toggle_translate',
-    'toggle_overlay',
     'force_refresh',
     'manual_translate',
+    'clipboard_translate',
 )
 
 HOTKEY_IDS = {
     'toggle_translate': HOTKEY_ID_TOGGLE_TRANSLATE,
-    'toggle_overlay': HOTKEY_ID_TOGGLE_OVERLAY,
     'force_refresh': HOTKEY_ID_FORCE_REFRESH,
     'manual_translate': HOTKEY_ID_MANUAL_TRANSLATE,
+    'clipboard_translate': HOTKEY_ID_CLIPBOARD_TRANSLATE,
 }
 HOTKEY_ID_TO_ACTION = {v: k for k, v in HOTKEY_IDS.items()}
 
@@ -342,9 +342,9 @@ class GlobalHotkeyManager(QObject):
     """管理全局热键注册与 Qt 信号分发（专用隐藏 HWND + GetAsyncKeyState 轮询兜底）"""
 
     toggle_translate = Signal()
-    toggle_overlay = Signal()
     force_refresh = Signal()
     manual_translate = Signal()
+    clipboard_translate = Signal()
 
     _POLL_INTERVAL_MS = 35
     _DEDUP_WINDOW_SEC = 0.25
@@ -573,12 +573,12 @@ class GlobalHotkeyManager(QObject):
         self._last_emit_source[action] = source
         if action == 'toggle_translate':
             self.toggle_translate.emit()
-        elif action == 'toggle_overlay':
-            self.toggle_overlay.emit()
         elif action == 'force_refresh':
             self.force_refresh.emit()
         elif action == 'manual_translate':
             self.manual_translate.emit()
+        elif action == 'clipboard_translate':
+            self.clipboard_translate.emit()
 
     def _on_hotkey_id(self, hk_id):
         action = HOTKEY_ID_TO_ACTION.get(int(hk_id))

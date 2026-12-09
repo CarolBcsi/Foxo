@@ -22,7 +22,7 @@
   <!-- Title + Version Pill + Subtitle -->
   <text x="126" y="68" font-family="Noto Sans SC, PingFang SC, Segoe UI, sans-serif" font-size="36" font-weight="700" fill="#1D1D1F" letter-spacing="-0.4">Foxo</text>
   <rect x="222" y="44" width="66" height="24" rx="12" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
-  <text x="255" y="60" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="700" fill="#C46A00">v0.4.0</text>
+  <text x="255" y="60" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="700" fill="#C46A00">v0.5.0</text>
   <text x="126" y="96" font-family="Noto Sans SC, PingFang SC, Segoe UI, sans-serif" font-size="13.5" font-weight="500" fill="#57534E">Real-Time In-Place OCR Overlay Translator for Windows PC Games</text>
 
   <!-- Right-aligned Platform & License Meta Pills -->
@@ -35,7 +35,7 @@
 
   <!-- Main Positioning Headline -->
   <text x="40" y="138" font-family="Noto Sans SC, PingFang SC, Segoe UI, sans-serif" font-size="20" font-weight="700" fill="#1D1D1F">Zero-Injection, Safer Real-Time Game Translation</text>
-  <text x="40" y="164" font-family="Noto Sans SC, PingFang SC, Segoe UI, sans-serif" font-size="13" font-weight="500" fill="#57534E">DXGI Dirty-Rect · DirectML FP16 / WinRT OCR · Offline Packs &amp; Streaming AI</text>
+  <text x="40" y="164" font-family="Noto Sans SC, PingFang SC, Segoe UI, sans-serif" font-size="13" font-weight="500" fill="#57534E">DXGI Dirty-Rect · DirectML FP16 / WinRT OCR · Offline Packs, Streaming AI &amp; F10 Chat</text>
 
   <!-- Bottom Row of 5 Evenly-Spaced Feature Pills -->
   <g font-family="Noto Sans SC, PingFang SC, Segoe UI, sans-serif" font-size="12" font-weight="600">
@@ -52,6 +52,6 @@
     <text x="652" y="201.5" text-anchor="middle" fill="#1D1D1F">Online / Offline Mode</text>
 
     <rect x="758" y="182" width="162" height="30" rx="15" fill="#F9ECE6" stroke="#DECBC2" stroke-width="1"/>
-    <text x="839" y="201.5" text-anchor="middle" fill="#57534E">Custom F6–F9 Keys</text>
+    <text x="839" y="201.5" text-anchor="middle" fill="#57534E">Custom Global Hotkeys</text>
   </g>
 </svg>

@@ -13,6 +13,9 @@ rapidfuzz>=3.0.0
 # DXGI 高速截图与脏矩形增量 OCR（Windows 10 1903+，未安装时自动回退到 mss）
 dxcam>=0.0.5
 
+# Windows Graphics Capture 窗口级独立抓取（开发者「允许录屏（演示模式）」防自捕获）
+windows-capture>=2.0.0
+
 # Windows 原生 OCR（极速日文/多语言识别，推荐 Windows 10/11 安装）
 winrt-runtime>=2.0.0
 winrt-Windows.Foundation>=2.0.0

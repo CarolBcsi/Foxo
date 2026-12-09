@@ -1,8 +1,8 @@
 """翻译覆盖层 - 原位底色融合、精准复用防闪烁、鼠标穿透 + 防截屏自捕获"""
 
-from PySide6.QtCore import Qt, QRect, QRectF, Property, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QRect, QRectF, Property, QPropertyAnimation, QEasingCurve, QTimer
 from PySide6.QtGui import (
-    QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QColor, QPen,
+    QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QColor, QPen, QCursor,
 )
 from PySide6.QtWidgets import QWidget, QLabel
 
@@ -12,7 +12,7 @@ except ImportError:
     def _qt_is_valid(obj):
         return obj is not None
 
-from foxo.capture import make_click_through
+from foxo.capture import make_click_through, raise_window_topmost, set_exclude_from_capture
 from foxo.config import config
 from foxo.ui.widgets import ui_font, ui_font_family
 
@@ -285,7 +285,6 @@ class TranslationOverlay(QWidget):
         self.labels = []
         self._old_labels = []
         self._visible = False
-        self._user_hidden = False  # F7 全局临时隐藏开关
         self._stale_labels = {}    # id(label) -> label, 待确认是否复用
         self._phys_rect = None     # (px, py, pw, ph) 覆盖层对应的物理像素矩形
         self._dpr = 1.0
@@ -325,22 +324,14 @@ class TranslationOverlay(QWidget):
         px, py, pw, ph = screen_physical_rect(screen)
         self.set_geometry(px, py, pw, ph)
 
-    def set_user_hidden(self, hidden):
-        """F7 全局一键隐藏/恢复覆盖层（不停止后台翻译）"""
-        self._user_hidden = bool(hidden)
-        if self._user_hidden:
-            if self.isVisible():
-                self.hide()
-            self._visible = False
-        else:
-            if self.labels and not self.isVisible():
-                make_click_through(self, exclude_from_capture=True)
-                self.show()
-                make_click_through(self, exclude_from_capture=True)
-                self._visible = True
-
-    def is_user_hidden(self):
-        return self._user_hidden
+    def sync_capture_affinity(self):
+        """根据「允许录屏（演示模式）」配置立即同步覆盖层的防截屏属性"""
+        if self.testAttribute(Qt.WA_DontShowOnScreen):
+            return
+        if not (self.testAttribute(Qt.WA_WState_Created) or self.isVisible()):
+            return
+        exclude = not bool(config.get('allow_screen_recording', False))
+        set_exclude_from_capture(self, exclude)
 
     def begin_batch(self, count):
         """新批次开始：若为空批次立即清屏；否则合并未清理旧标签与当前标签，杜绝游离僵尸子控件"""
@@ -415,7 +406,7 @@ class TranslationOverlay(QWidget):
             self.setUpdatesEnabled(was_enabled)
 
     def clear_labels(self):
-        """立即清空所有译文与任何游离残余子标签并隐藏覆盖层，保留用户 F7 手动隐藏状态"""
+        """立即清空所有译文与任何游离残余子标签并隐藏覆盖层"""
         was_enabled = self.updatesEnabled()
         self.setUpdatesEnabled(False)
         try:
@@ -909,10 +900,11 @@ class TranslationOverlay(QWidget):
                     label._fade_anim = anim
                     anim.start()
 
-        if not self._visible and not self._user_hidden:
-            make_click_through(self, exclude_from_capture=True)
+        if not self._visible:
+            exclude = not bool(config.get('allow_screen_recording', False))
+            make_click_through(self, exclude_from_capture=exclude)
             self.show()
-            make_click_through(self, exclude_from_capture=True)
+            make_click_through(self, exclude_from_capture=exclude)
             self._visible = True
 
     def add_results_batch(self, items):
@@ -934,4 +926,139 @@ class TranslationOverlay(QWidget):
 
     def hide_overlay(self):
         self.clear_labels()
-        self._user_hidden = False
+
+
+class ClipboardStatusToast(QWidget):
+    """极简无焦点状态提示胶囊（仅展示剪贴板翻译状态，不展示译文预览，不抢焦点且防截屏自捕获）"""
+
+    _DOT_COLORS = {
+        'busy': QColor('#FF9500'),
+        'success': QColor('#34C759'),
+        'error': QColor('#FF3B30'),
+        'info': QColor('#8A827C'),
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(
+            Qt.WindowStaysOnTopHint
+            | Qt.FramelessWindowHint
+            | Qt.Tool
+            | Qt.WindowDoesNotAcceptFocus
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+        self._message = ''
+        self._kind = 'info'
+        self._font = ui_font(9.6, QFont.Medium)
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self.hide)
+
+    def current_message(self) -> str:
+        return self._message
+
+    def current_kind(self) -> str:
+        return self._kind
+
+    def show_status(self, message: str, kind: str = 'info', auto_hide_ms: int = 1800):
+        """展示极简状态提示并在指定毫秒后自动隐藏（auto_hide_ms <= 0 表示保持直至下次更新）"""
+        text = str(message or '').strip()
+        if not text:
+            self.hide()
+            return
+        self._message = text
+        self._kind = kind if kind in self._DOT_COLORS else 'info'
+        self._hide_timer.stop()
+
+        fm = QFontMetrics(self._font)
+        text_w = fm.horizontalAdvance(self._message)
+        text_h = fm.height()
+        # 左侧状态圆点 + 间距 + 文本 + 左右留白
+        w = max(140, min(420, text_w + 48))
+        h = max(36, text_h + 18)
+        self.resize(w, h)
+        self._position_on_screen()
+
+        if not self.testAttribute(Qt.WA_DontShowOnScreen):
+            self.show()
+            make_click_through(self, exclude_from_capture=True)
+            raise_window_topmost(self)
+            self.raise_()
+        self.update()
+
+        if auto_hide_ms and int(auto_hide_ms) > 0:
+            self._hide_timer.start(int(auto_hide_ms))
+
+    def _position_on_screen(self):
+        cursor_pos = None
+        screen = None
+        try:
+            cursor_pos = QCursor.pos()
+            screen = QGuiApplication.screenAt(cursor_pos)
+        except Exception:
+            cursor_pos = None
+            screen = None
+        if screen is None:
+            screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        margin = 8
+        max_x = max(avail.left() + margin, avail.right() - self.width() - margin)
+        max_y = max(avail.top() + margin, avail.bottom() - self.height() - margin)
+        if cursor_pos is None:
+            self.move(max_x, max(avail.top() + margin, avail.bottom() - self.height() - 56))
+            return
+
+        # 优先显示在鼠标指针右下方，不遮挡指针本体；临近屏幕边缘时自动翻转到左/上方并钳位
+        x = cursor_pos.x() + 16
+        if x + self.width() > avail.right() - margin:
+            x = cursor_pos.x() - self.width() - 14
+        y = cursor_pos.y() + 18
+        if y + self.height() > avail.bottom() - margin:
+            y = cursor_pos.y() - self.height() - 14
+
+        x = max(avail.left() + margin, min(max_x, x))
+        y = max(avail.top() + margin, min(max_y, y))
+        self.move(int(x), int(y))
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setCompositionMode(QPainter.CompositionMode_Clear)
+        p.fillRect(self.rect(), Qt.transparent)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+
+        rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+        radius = min(11.0, rect.height() / 2.0)
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+
+        p.fillPath(path, QColor(255, 244, 240, 242))
+        p.setPen(QPen(QColor('#EADAD3'), 1.0))
+        p.drawPath(path)
+
+        dot_col = self._DOT_COLORS.get(self._kind, self._DOT_COLORS['info'])
+        p.setPen(Qt.NoPen)
+        p.setBrush(dot_col)
+        dot_r = 4.0
+        dot_cx = rect.left() + 16.0
+        dot_cy = rect.center().y()
+        p.drawEllipse(QRectF(dot_cx - dot_r, dot_cy - dot_r, dot_r * 2.0, dot_r * 2.0))
+
+        p.setFont(self._font)
+        p.setPen(QColor('#1D1D1F'))
+        text_rect = QRectF(rect.left() + 28.0, rect.top(), rect.width() - 40.0, rect.height())
+        fm = QFontMetrics(self._font)
+        elided = fm.elidedText(self._message, Qt.ElideRight, int(max(40.0, text_rect.width())))
+        p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, elided)
+        p.end()
+
+    def closeEvent(self, event):
+        self._hide_timer.stop()
+        super().closeEvent(event)

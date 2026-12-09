@@ -17,11 +17,20 @@ user32 = ctypes.windll.user32
 
 # Win32 窗口扩展样式与防截屏常量
 GWL_EXSTYLE = -20
+WS_EX_TOPMOST = 0x00000008
 WS_EX_LAYERED = 0x00080000
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
 WS_EX_NOACTIVATE = 0x08000000
+
+HWND_TOPMOST = -1
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
+SWP_SHOWWINDOW = 0x0040
+SWP_NOOWNERZORDER = 0x0200
 
 WDA_NONE = 0x00000000
 WDA_MONITOR = 0x00000001
@@ -107,6 +116,16 @@ def _configure_win32_prototypes():
         user32.IsChild.restype = wintypes.BOOL
         user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
         user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
         user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
         user32.MonitorFromWindow.restype = wintypes.HMONITOR
         user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
@@ -531,17 +550,23 @@ def is_window_process_elevated(hwnd) -> bool:
             pass
 
 
-def relaunch_as_admin() -> bool:
-    """请求 UAC 提权以管理员身份重启 Foxo（仅在用户主动触发时调用）"""
+def relaunch_as_admin(extra_args=None) -> bool:
+    """请求 UAC 提权以管理员身份重启 Foxo"""
     try:
         shell32 = getattr(ctypes.windll, 'shell32', None)
         if shell32 is None:
             return False
         exe = sys.executable
+        tail_args = list(sys.argv[1:])
+        if extra_args:
+            for item in extra_args:
+                arg_s = str(item)
+                if arg_s and arg_s not in tail_args:
+                    tail_args.append(arg_s)
         if getattr(sys, 'frozen', False):
-            params = subprocess.list2cmdline(sys.argv[1:])
+            params = subprocess.list2cmdline(tail_args)
         else:
-            params = subprocess.list2cmdline(['-m', 'foxo'] + sys.argv[1:])
+            params = subprocess.list2cmdline(['-m', 'foxo'] + tail_args)
         cwd = os.getcwd()
         shell32.ShellExecuteW.argtypes = [
             wintypes.HWND,
@@ -737,5 +762,47 @@ def make_click_through(widget, exclude_from_capture=True):
         | WS_EX_NOACTIVATE
     )
     user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+    set_exclude_from_capture(widget, bool(exclude_from_capture))
+
+
+def configure_non_activating_popup(widget, exclude_from_capture=True):
+    """配置浮动通知弹窗为不抢焦点、不在任务栏占位，且防截屏自捕获（允许鼠标悬停与点击）"""
+    try:
+        hwnd = int(widget.winId())
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        new_style = style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+    except Exception:
+        pass
     if exclude_from_capture:
         set_exclude_from_capture(widget, True)
+
+
+def raise_window_topmost(widget) -> bool:
+    """将浮窗通过 Win32 SetWindowPos 强制提升至 HWND_TOPMOST 最顶层且不抢占焦点"""
+    try:
+        hwnd = int(widget.winId())
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if not (style & WS_EX_TOPMOST):
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_TOPMOST)
+        flags = (
+            SWP_NOMOVE
+            | SWP_NOSIZE
+            | SWP_NOACTIVATE
+            | SWP_NOOWNERZORDER
+            | SWP_FRAMECHANGED
+            | SWP_SHOWWINDOW
+        )
+        return bool(
+            user32.SetWindowPos(
+                wintypes.HWND(hwnd),
+                wintypes.HWND(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                flags,
+            )
+        )
+    except Exception:
+        return False

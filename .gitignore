@@ -38,6 +38,7 @@ models/
 
 # 日志
 *.log
+logs/
 
 # OS
 .DS_Store
@@ -56,4 +57,5 @@ test_*.py.bak
 
 # 打包临时产物
 *.manifest
+!installer/src/app.manifest
 *.pkg

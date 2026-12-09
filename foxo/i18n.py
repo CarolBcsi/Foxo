@@ -315,8 +315,6 @@ _TRANSLATIONS = {
     '百度翻译': {'en': 'Baidu Translate'},
     '有道翻译': {'en': 'Youdao Translate'},
     'DeepL': {'en': 'DeepL'},
-    'MyMemory 免费': {'en': 'MyMemory Free'},
-    'Google 免费（需代理）': {'en': 'Google Free (proxy required)'},
 
 
     # ===== 语言代码显示名 =====
@@ -360,22 +358,6 @@ _TRANSLATIONS = {
     '正在获取官方模型列表...': {'en': 'Fetching official model list...'},
     '已获取 {n} 个模型，可下拉选择或手动输入': {'en': 'Loaded {n} models. Pick from list or type manually'},
     '获取失败：{err}': {'en': 'Fetch failed: {err}'},
-    '✓ 此翻译源无需配置 API Key，可直接使用': {
-        'en': '✓ This provider requires no API Key. Ready to use.'
-    },
-    '邮箱': {'en': 'Email'},
-    '选填：输入邮箱将每日免费额度提至 50,000 字符（无需注册）': {
-        'en': 'Optional: enter email to boost free quota to 50,000 chars/day (no signup)'
-    },
-    '当前档位：匿名模式（5,000 字符/天）。填写任意有效邮箱即可免费扩容 10 倍。': {
-        'en': 'Current tier: Anonymous (5,000 chars/day). Enter any valid email for 10x free quota.'
-    },
-    '✓ 邮箱格式有效，已启用高配额模式（50,000 字符/天）': {
-        'en': '✓ Valid email format. High-quota mode enabled (50,000 chars/day).'
-    },
-    '⚠ 邮箱格式不正确，请求时将暂按匿名模式（5,000 字符/天）发送': {
-        'en': '⚠ Invalid email format. Requests will fall back to anonymous mode (5,000 chars/day).'
-    },
     '百度 AppID': {'en': 'Baidu AppID'},
     '百度 Secret Key': {'en': 'Baidu Secret Key'},
     '有道 AppID（应用ID）': {'en': 'Youdao AppID'},
@@ -446,8 +428,8 @@ _TRANSLATIONS = {
     '确认清除翻译结果缓存？': {
         'en': 'Confirm Clear Translation Cache?'
     },
-    '当前缓存：{size}（共 {entries} 条记录）。\n\n清除翻译缓存会带来以下影响与风险：\n1. 历史译文全部丢失：已缓存的游戏文本需要重新请求翻译，无法再 0 延迟直接复用。\n2. 翻译速度明显变慢：再次进入相同游戏界面或对话时，需重新等待网络与 AI 响应，画面刷新延迟增加。\n3. 增加接口费用与额度消耗：使用付费 AI API（按 Token 计费）或有每日额度限制的免费翻译源时，重复内容将重新计费或扣减额度。\n4. 不可撤销：缓存数据库清空后无法恢复（不影响游戏词库包与软件设置）。\n\n确定要继续清除吗？': {
-        'en': 'Current cache: {size} ({entries} entries).\n\nClearing the translation cache has the following impacts and risks:\n1. All cached translations will be lost: previously translated game text must be translated again instead of instant 0ms reuse.\n2. Noticeably slower translation: revisiting the same game screens or dialogues will wait for network/AI responses again, increasing latency.\n3. Extra API cost and quota usage: paid AI APIs (billed per token) or rate-limited free providers will be charged or consume quota again for repeated text.\n4. Irreversible: cleared cache records cannot be recovered (game packs and app settings are not affected).\n\nAre you sure you want to continue?'
+    '当前缓存：{size}（共 {entries} 条记录）。\n\n清除翻译缓存会带来以下影响与风险：\n1. 历史译文全部丢失：已缓存的游戏文本需要重新请求翻译，无法再 0 延迟直接复用。\n2. 翻译速度明显变慢：再次进入相同游戏界面或对话时，需重新等待网络与 AI 响应，画面刷新延迟增加。\n3. 增加接口费用与额度消耗：使用付费 AI API（按 Token 计费）时，重复内容将重新计费或消耗额度。\n4. 不可撤销：缓存数据库清空后无法恢复（不影响游戏词库包与软件设置）。\n\n确定要继续清除吗？': {
+        'en': 'Current cache: {size} ({entries} entries).\n\nClearing the translation cache has the following impacts and risks:\n1. All cached translations will be lost: previously translated game text must be translated again instead of instant 0ms reuse.\n2. Noticeably slower translation: revisiting the same game screens or dialogues will wait for network/AI responses again, increasing latency.\n3. Extra API cost and quota usage: paid AI APIs (billed per token) will be charged or consume quota again for repeated text.\n4. Irreversible: cleared cache records cannot be recovered (game packs and app settings are not affected).\n\nAre you sure you want to continue?'
     },
     '缓存已清除': {
         'en': 'Cache Cleared'
@@ -625,9 +607,6 @@ _TRANSLATIONS = {
         'en': 'All settings have been restored to defaults.'
     },
     '调试信息': {'en': 'Debug Info'},
-    '配置 AI 兼容接口、游戏术语词库与免费翻译源': {
-        'en': 'Configure AI-compatible endpoints, game glossaries, and free providers'
-    },
     '调整原位覆盖层外观、边距、容差与全局热键说明': {
         'en': 'Customize overlay appearance, padding, reuse tolerance, and hotkeys'
     },
@@ -774,7 +753,7 @@ _TRANSLATIONS = {
     '响应延迟': {'en': 'Response Latency'},
     '正在请求翻译，等待首字响应...': {'en': 'Requesting translation, waiting for first token...'},
     '已收到首字，正在生成译文...': {'en': 'First token received, generating translation...'},
-    '正在请求免费翻译接口...': {'en': 'Requesting free translation service...'},
+    '正在请求翻译接口...': {'en': 'Requesting translation service...'},
     '测试完成': {'en': 'Test completed'},
     '测试失败：{err}': {'en': 'Test failed: {err}'},
     '原文 (日语)': {'en': 'Source (Japanese)'},
@@ -787,7 +766,6 @@ _TRANSLATIONS = {
     '首字响应': {'en': 'First token'},
     '流式输出': {'en': 'Streaming'},
     '接口未返回译文': {'en': 'No translation returned'},
-    '免费翻译接口请求失败或今日额度已用尽': {'en': 'Free translation failed or daily quota exhausted'},
     '已取消测试': {'en': 'Test cancelled'},
 
     # ===== 关于与自动更新 =====
@@ -1033,6 +1011,9 @@ _TRANSLATIONS = {
     '点击「开始翻译」或按开始快捷键时进入自动持续翻译，此时按键翻译失效；关闭自动翻译后按键翻译自动激活，按一次仅翻译当前页，再按一次关闭。': {
         'en': 'Starting translation runs continuous Auto mode (hotkey translation disabled). Stopping Auto mode activates Hotkey mode: press once to translate the current page, press again to close.'
     },
+    '{toggle} 自动 · {refresh} 刷新 · {manual} 单页': {
+        'en': '{toggle} Auto · {refresh} Refresh · {manual} Page'
+    },
     '{toggle} 自动 · {overlay} 隐身 · {manual} 单页': {
         'en': '{toggle} Auto · {overlay} Hide · {manual} Page'
     },
@@ -1096,12 +1077,6 @@ _TRANSLATIONS = {
     '软件信息': {
         'en': 'About Software'
     },
-    '免配置免费体验': {
-        'en': 'Zero-Config Free Providers'
-    },
-    '免费接口配置': {
-        'en': 'Free API Configuration'
-    },
     '自动推荐：优先 DirectML GPU 日文模型，未就绪时自动回退 WinRT': {
         'en': 'Auto Recommended: prefers DirectML GPU Japanese model and falls back to WinRT if unavailable'
     },
@@ -1111,11 +1086,11 @@ _TRANSLATIONS = {
     '通用兼容截屏方式，支持窗口与多屏兼容': {
         'en': 'Universal compatible capture supporting windows and multi-monitor setups'
     },
-    'AI 智能翻译（推荐）': {
-        'en': 'AI Smart Translation (Recommended)'
-    },
     '无（仅通用日语词典）': {
         'en': 'None (General Japanese Dictionary Only)'
+    },
+    '最小化': {
+        'en': 'Minimize'
     },
     '最小化到托盘': {
         'en': 'Minimize to Tray'
@@ -1203,15 +1178,18 @@ _TRANSLATIONS = {
     'ID: {pid} · {nt} 术语 / {ne} 直替': {'en': 'ID: {pid} · {nt} terms / {ne} entries'},
     '当前游戏：{name}（{nt} 术语 / {ne} 直替）': {'en': 'Active Game: {name} ({nt} terms / {ne} entries)'},
     '当前未启用游戏专属词库包，点击选择或创建专属游戏': {'en': 'No game pack enabled. Click to select or create a custom game pack.'},
-    '配置 AI 兼容接口与免费翻译源': {'en': 'Configure AI-compatible APIs and free translation providers'},
-    '切换游戏专属词库包，使用百炼 / DeepSeek 联网自动制作，或复制提示词交由外部 AI 工具制作': {
-        'en': 'Switch game packs, build packs via Alibaba Bailian / DeepSeek web search, or copy a prompt for external AI tools'
+    '配置 AI 兼容接口与快捷预设': {'en': 'Configure AI-compatible APIs and quick presets'},
+    '支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok / 本地 Ollama，结合词库精准翻译日语游戏。': {
+        'en': 'Supports Alibaba Bailian / DeepSeek / Doubao / OpenAI / OpenRouter / OpenCode / Gemini / Grok / Local Ollama with game glossary support.'
     },
-    '即将进入「设置 -> 词库包」页面创建专属游戏词库包。\n\n在页面内可使用阿里云百炼（Qwen）或 DeepSeek 联网自动制作（会消耗一定量 Token 与联网搜索费用），也可复制提示词交由外部 AI 工具免费制作。': {
-        'en': 'You are about to open Settings -> Game Packs to create a custom game pack.\n\nYou can build one automatically with Alibaba Bailian (Qwen) or DeepSeek web search (consumes API tokens and search fees), or copy a prompt to generate it with external AI tools for free.'
+    '切换游戏专属词库包，使用百炼 / DeepSeek 联网自动制作，或复制 Skill 提示词交由 AI 编程工具制作': {
+        'en': 'Switch game packs, build packs via Alibaba Bailian / DeepSeek web search, or copy a Skill prompt for AI coding tools'
+    },
+    '即将进入「设置 -> 词库包」页面创建专属游戏词库包。\n\n在页面内可使用阿里云百炼（Qwen）或 DeepSeek 联网自动制作（会消耗一定量 Token 与联网搜索费用），也可复制提示词交由 AI 编程工具调用内置 Skill 制作。': {
+        'en': 'You are about to open Settings -> Game Packs to create a custom game pack.\n\nYou can build one automatically with Alibaba Bailian (Qwen) or DeepSeek web search (consumes API tokens and search fees), or copy a prompt for an AI coding tool to run the built-in Skill.'
     },
     '软件内 AI 制作（百炼 / DeepSeek）': {'en': 'In-App AI Builder (Qwen / DeepSeek)'},
-    '外部 AI 工具制作（复制提示词）': {'en': 'External AI Tool (Copy Prompt)'},
+    'AI 编程工具制作（Skill）': {'en': 'AI Coding Tool (Skill)'},
     '游戏名称': {'en': 'Game Name'},
     '输入要翻译的游戏名称，例如：赛马娘 / ウマ娘 / Fate/Grand Order': {
         'en': 'Enter the game name, e.g. Umamusume / Fate/Grand Order'
@@ -1221,14 +1199,14 @@ _TRANSLATIONS = {
         'en': 'Optional: paste Wiki URLs, character lists, or glossary snippets to improve accuracy'
     },
     '阿里云百炼 (Qwen)': {'en': 'Alibaba Bailian (Qwen)'},
-    '当前翻译源不是 AI 接口。软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek，请先切换并配置翻译源，或改用「外部 AI 工具制作」。': {
-        'en': 'Current provider is not an AI API. In-app pack building supports Alibaba Bailian (Qwen) and DeepSeek only. Configure one in Providers or switch to External AI Tool.'
+    '当前翻译源不是 AI 接口。软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek，请先切换并配置翻译源，或改用「AI 编程工具制作」。': {
+        'en': 'Current provider is not an AI API. In-app pack building supports Alibaba Bailian (Qwen) and DeepSeek only. Configure one in Providers or switch to AI Coding Tool.'
     },
-    '软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek 官方接口；当前接口地址不受支持，可前往「翻译源」切换或改用「外部 AI 工具制作」。': {
-        'en': 'In-app pack building supports official Alibaba Bailian (Qwen) and DeepSeek endpoints only. Switch provider or use External AI Tool.'
+    '软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek 官方接口；当前接口地址不受支持，可前往「翻译源」切换或改用「AI 编程工具制作」。': {
+        'en': 'In-app pack building supports official Alibaba Bailian (Qwen) and DeepSeek endpoints only. Switch provider or use AI Coding Tool.'
     },
-    '尚未填写 {provider} 的 API Key，请先在「翻译源」页面填写后再制作，或改用「外部 AI 工具制作」。': {
-        'en': 'API Key for {provider} is empty. Enter it in Providers first, or use External AI Tool.'
+    '尚未填写 {provider} 的 API Key，请先在「翻译源」页面填写后再制作，或改用「AI 编程工具制作」。': {
+        'en': 'API Key for {provider} is empty. Enter it in Providers first, or use AI Coding Tool.'
     },
     '当前翻译模型 {orig} 为专用翻译模型，制作词库将临时借用同账号的 {eff}（不改动日常翻译配置）。': {
         'en': 'Your translation model {orig} is MT-only. Pack building will temporarily use {eff} on the same key without changing your daily translation settings.'
@@ -1237,7 +1215,7 @@ _TRANSLATIONS = {
         'en': 'Active API: {provider} / {model}. Building a custom pack calls your API and consumes tokens and web search fees.'
     },
     '前往配置翻译源': {'en': 'Configure Provider'},
-    '改用外部 AI 工具制作': {'en': 'Use External AI Tool'},
+    '改用 AI 编程工具制作': {'en': 'Use AI Coding Tool'},
     '制作规模': {'en': 'Build Size'},
     '轻量核心包（约 3k-8k Token）': {'en': 'Core Pack (~3k-8k Tokens)'},
     '标准完整包（约 12k-25k Token）': {'en': 'Standard Pack (~12k-25k Tokens)'},
@@ -1248,12 +1226,11 @@ _TRANSLATIONS = {
     '开始制作词库包': {'en': 'Start Building Pack'},
     '停止制作': {'en': 'Stop'},
     '等待开始...': {'en': 'Ready...'},
-    '1. 在上方输入游戏名称后点击「复制制作提示词」；\n2. 粘贴至外部 AI 助手或网页版 AI（如 DeepSeek 网页版、通义千问、Claude、ChatGPT 等）生成词库 JSON；\n3. 若外部工具已直接保存到词库目录，点「检测词库包」即可加入可选游戏；若是网页版 AI 输出的代码块，可点「从剪贴板导入 JSON」或「导入 JSON 文件」。': {
-        'en': '1. Enter the game name above and click "Copy Builder Prompt".\n2. Paste it into any external AI tool or web chat (DeepSeek, Qwen, Claude, ChatGPT, etc.) to generate the pack JSON.\n3. Click "Detect Packs" if the tool saved directly to data/packs/, or use "Import JSON from Clipboard" / "Import JSON File" for web chat output.'
+    '1. 在上方输入游戏名称后点击「复制制作提示词」；\n2. 粘贴给 AI 编程工具（如 Claude Code、Codex、Cursor、Trae、OpenCode 等），工具会自动读取软件内置 Skill 制作词库并直接写入词库目录；\n3. 制作完成后回到这里点击「检测词库包」，即可校验并加入可选游戏。': {
+        'en': '1. Enter the game name above and click "Copy Builder Prompt".\n2. Paste it into an AI coding tool (Claude Code, Codex, Cursor, Trae, OpenCode, etc.). It will read Foxo\'s built-in Skill and save the pack directly into data/packs/.\n3. Return here and click "Detect Packs" to validate and add the game to the selector.'
     },
     '复制制作提示词': {'en': 'Copy Builder Prompt'},
     '检测词库包': {'en': 'Detect Packs'},
-    '从剪贴板导入 JSON': {'en': 'Import JSON from Clipboard'},
     '导入 JSON 文件': {'en': 'Import JSON File'},
     '打开词库目录': {'en': 'Open Packs Folder'},
     '已有词库包': {'en': 'Installed Game Packs'},
@@ -1266,8 +1243,8 @@ _TRANSLATIONS = {
     '目标游戏': {'en': 'Target Game'},
     '请先输入要翻译的游戏名称。': {'en': 'Please enter the target game name first.'},
     '请先在上方输入要翻译的游戏名称。': {'en': 'Please enter the target game name above first.'},
-    '已复制制作提示词到剪贴板。目标文件：{fname}，制作完成后点击「检测词库包」或导入 JSON。': {
-        'en': 'Builder prompt copied to clipboard. Target file: {fname}. Click "Detect Packs" or import JSON once generated.'
+    '已复制 Skill 制作提示词到剪贴板。粘贴给 AI 编程工具生成 {fname} 后，点击「检测词库包」即可启用。': {
+        'en': 'Copied Skill builder prompt to clipboard. Paste it into your AI coding tool to generate {fname}, then click "Detect Packs".'
     },
     '已检测到新词库包并加入可选游戏：{names}': {'en': 'New game packs detected and added: {names}'},
     '检测到新词库包': {'en': 'New Game Pack Detected'},
@@ -1277,11 +1254,8 @@ _TRANSLATIONS = {
     '检测到格式有误的词库文件，请检查 JSON 语法。': {'en': 'Invalid pack JSON detected. Please check JSON syntax.'},
     '词库文件校验失败': {'en': 'Pack Validation Failed'},
     '以下文件无法作为 Foxo 词库包加载：\n{errs}': {'en': 'The following files could not be loaded as Foxo game packs:\n{errs}'},
-    '未发现新增词库包（当前共 {n} 个有效词库包）。请确认外部工具已保存至 data/packs/ 目录。': {
-        'en': 'No new game packs found ({n} valid packs installed). Make sure the file was saved to data/packs/.'
-    },
-    '剪贴板为空，请先复制外部 AI 生成的词库包 JSON 内容。': {
-        'en': 'Clipboard is empty. Copy the JSON output generated by the external AI first.'
+    '未发现新增词库包（当前共 {n} 个有效词库包）。请确认 AI 编程工具已保存至 data/packs/ 目录。': {
+        'en': 'No new game packs found ({n} valid packs installed). Make sure your AI coding tool saved the file to data/packs/.'
     },
     '导入失败': {'en': 'Import Failed'},
     '导入成功': {'en': 'Import Succeeded'},
@@ -1385,8 +1359,8 @@ _TRANSLATIONS = {
         'en': 'About to incrementally update the "{game}" pack (last updated: {updated}) using your API. This will consume API tokens:\n\nProvider / Model: {provider} / {model}\nWeb Search: {search}\n\nNote: Only missing entries from newer updates will be added; existing entries will not be overwritten.\nStart updating now?'
     },
     '正在增量更新《{game}》词库包...': {'en': 'Updating game pack "{game}"...'},
-    '已复制《{name}》的增量更新提示词到剪贴板。完成后点「检测词库包」或「从剪贴板导入 JSON」将自动无损合并新增词条。': {
-        'en': 'Copied incremental update prompt for "{name}" to clipboard. Use "Detect Packs" or "Import JSON from Clipboard" afterward to merge new entries safely.'
+    '已复制《{name}》的 Skill 增量更新提示词到剪贴板。粘贴给 AI 编程工具原地更新后，点击「检测词库包」刷新词库。': {
+        'en': 'Copied Skill incremental update prompt for "{name}" to clipboard. After your AI coding tool updates the file in place, click "Detect Packs" to reload.'
     },
     '词库已是最新': {'en': 'Pack Already Up to Date'},
     '词库已是最新：{name}（未检出新增词条）': {'en': 'Up to date: {name} (no new entries found)'},
@@ -1399,6 +1373,112 @@ _TRANSLATIONS = {
     '专属游戏词库包更新完成': {'en': 'Game Pack Updated'},
     '已增量更新「{name}」（v{ver}），原有词条已完整保留：\n- 本次新增：{at} 条术语 / {ae} 条直替\n- 更新后总计：{nt} 条术语 / {ne} 条直替\n- 累计消耗：约 {tt} Tokens（{req} 次请求）': {
         'en': 'Incrementally updated "{name}" (v{ver}) with all existing entries preserved:\n- Newly added: +{at} terms / +{ae} entries\n- New total: {nt} terms / {ne} entries\n- Usage: ~{tt} tokens ({req} requests)'
+    },
+    '请先选择目标窗口': {'en': 'Select Target Window'},
+    '请先框选翻译区域': {'en': 'Select Translation Region'},
+    '翻译已开始': {'en': 'Translation Started'},
+    '主窗口已隐藏，点击此弹窗或托盘图标可恢复': {
+        'en': 'Main window hidden. Click here or the tray icon to restore.'
+    },
+    '点击此弹窗或托盘图标可恢复主窗口': {
+        'en': 'Click here or the tray icon to restore the window.'
+    },
+    '点击打开设置「关于」页，查看更新公告并一键自动更新': {
+        'en': 'Click to open Settings -> About for release notes and one-click update.'
+    },
+    '关闭通知': {'en': 'Dismiss notification'},
+    # ===== 剪贴板翻译 =====
+    '剪贴板翻译（中 -> 日）': {'en': 'Clipboard Translate (ZH -> JA)'},
+    '将剪贴板中的中文口语翻译为日语并写回，支持当前游戏词库；按 Ctrl+V 直接粘贴': {
+        'en': 'Translate copied Chinese chat to natural Japanese using the active game pack and write back to clipboard for Ctrl+V'
+    },
+    '剪贴板翻译': {'en': 'Clipboard Translation'},
+    '剪贴板语气': {'en': 'Clipboard Tone'},
+    '礼貌': {'en': 'Polite'},
+    '口语': {'en': 'Casual'},
+    '礼貌适合野队与陌生玩家，口语适合熟人与公会聊天；不写入屏幕缓存，发出的日语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。': {
+        'en': 'Polite suits random teammates; Casual suits friends and guild chat. Not saved to screen cache; sent Japanese echoes back to your original Chinese during this session. Auto-borrows qwen-flash when using DashScope qwen-mt.'
+    },
+    '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n强制刷新：{refresh}\n剪贴板翻译：{clipboard}': {
+        'en': 'Start/Stop Auto Translate: {toggle}\nSingle-Page Translate (when auto is off): {manual}\nForce Refresh: {refresh}\nClipboard Translate: {clipboard}'
+    },
+    '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n显示/隐藏覆盖层：{overlay}\n强制刷新：{refresh}\n剪贴板翻译：{clipboard}': {
+        'en': 'Start/Stop Auto Translate: {toggle}\nSingle-Page Translate (when auto is off): {manual}\nShow/Hide Overlay: {overlay}\nForce Refresh: {refresh}\nClipboard Translate: {clipboard}'
+    },
+    '翻译剪贴板': {'en': 'Translate Clipboard'},
+    '正在翻译剪贴板...': {'en': 'Translating clipboard...'},
+    '剪贴板内容已变更，已取消覆盖': {'en': 'Clipboard changed; overwrite cancelled'},
+    '剪贴板已翻译，可按 Ctrl+V 粘贴': {'en': 'Clipboard translated; press Ctrl+V to paste'},
+    '当前处于本地离线模式，无法使用剪贴板 AI 翻译': {
+        'en': 'Local offline mode is active; AI clipboard translation is unavailable'
+    },
+    '剪贴板口语翻译需要 AI 翻译源，请先在设置中切换为 AI 接口': {
+        'en': 'Clipboard translation requires an AI provider; please switch to AI in Settings'
+    },
+    '尚未配置 AI 模型，请先在设置中填写模型名称': {
+        'en': 'No AI model configured; please set a model in Settings'
+    },
+    '尚未填写 AI API Key，请先在设置中配置': {
+        'en': 'Missing AI API Key; please configure it in Settings'
+    },
+    '剪贴板为空，请先复制要翻译的中文': {'en': 'Clipboard is empty; copy Chinese text first'},
+    '剪贴板文本过长（上限 {limit} 字），已跳过': {
+        'en': 'Clipboard text too long (limit {limit} chars); skipped'
+    },
+    '当前剪贴板已是刚翻译好的内容': {'en': 'Clipboard already contains the translated text'},
+    '当前剪贴板内容已是日文，已跳过': {'en': 'Clipboard text is already Japanese; skipped'},
+    '已取消剪贴板翻译': {'en': 'Clipboard translation cancelled'},
+    '剪贴板翻译失败': {'en': 'Clipboard translation failed'},
+    '网络请求失败：{err}': {'en': 'Network request failed: {err}'},
+    '响应解析失败：{err}': {'en': 'Failed to parse response: {err}'},
+    'AI 返回为空': {'en': 'AI returned an empty response'},
+
+    # ===== 开发者页与允许录屏（演示模式） =====
+    '录屏演示模式、调试信息与恢复出厂配置': {
+        'en': 'Screen recording demo mode, debug info, and factory reset'
+    },
+    '录屏与演示': {'en': 'Recording & Demo'},
+    '允许录屏（演示模式）': {'en': 'Allow Screen Recording (Demo Mode)'},
+    '关闭覆盖层防截屏保护以便 OBS 等录屏软件采集，同时自动改用 Windows 窗口级独立抓取避免自捕获闪烁（建议游戏窗口化或无边框全屏）': {
+        'en': 'Disables overlay capture protection so OBS can record translations, while switching to Windows Graphics Capture (WGC) per-window capture to prevent self-capture flicker (windowed or borderless fullscreen recommended)'
+    },
+    '开启允许录屏（演示模式）': {'en': 'Enable Allow Screen Recording (Demo Mode)'},
+    '开启后将允许 OBS 等录屏或直播软件直接采集到 Foxo 的翻译覆盖层（保留原位底色融合与淡入动效）：\n\n• 原理：关闭覆盖层的系统防截屏保护（WDA_EXCLUDEFROMCAPTURE），并自动改用 Windows 窗口级独立抓取（WGC）仅捕获游戏窗口本体，避免自动翻译时出现自捕获闪烁。\n• 建议：游戏使用窗口化或无边框全屏，并在 Foxo 中选择「应用窗口」模式（无边框全屏也可使用「全屏翻译」），OBS 使用「显示器采集」即可录到译文。\n• 注意：日常游玩无需开启此项；关闭后将立即恢复默认防截屏保护。\n\n确定要开启「允许录屏（演示模式）」吗？': {
+        'en': 'Enabling this allows OBS and other recording/streaming apps to capture Foxo translation overlays (preserving adaptive background blending and fade-in effects):\n\n• How it works: disables system capture exclusion (WDA_EXCLUDEFROMCAPTURE) on the overlay and automatically uses Windows Graphics Capture (WGC) to capture only the target game window, preventing self-capture flicker during auto-translation.\n• Recommended setup: run the game in windowed or borderless fullscreen mode, use App Window mode in Foxo (Fullscreen also works for borderless games), and record with Display Capture in OBS.\n• Note: not needed for normal gameplay; turning it off immediately restores default capture protection.\n\nEnable "Allow Screen Recording (Demo Mode)" now?'
+    },
+    '提示：当前环境未检测到 windows-capture 组件，开启后将无法使用 WGC 窗口级独立抓取，自动翻译可能出现自捕获闪烁。': {
+        'en': 'Note: windows-capture is not installed in this environment. WGC per-window capture will be unavailable and auto-translation may flicker.'
+    },
+    '允许录屏（演示模式）: 已开启': {'en': 'Allow Screen Recording (Demo Mode): On'},
+    '允许录屏（演示模式）: 未开启': {'en': 'Allow Screen Recording (Demo Mode): Off'},
+
+    # ===== 开发者页运行日志与导出 =====
+    '录屏演示模式、日志导出、调试信息与恢复出厂配置': {
+        'en': 'Screen recording demo mode, log export, debug info, and factory reset'
+    },
+    '运行日志': {'en': 'Runtime Logs'},
+    '日志文件数量上限': {'en': 'Max Log Files'},
+    '{v} 个': {'en': '{v} files'},
+    '超过上限时自动删除最早的日志文件（单文件上限 2 MB），避免长期运行占用过多空间': {
+        'en': 'Automatically deletes the oldest log files when the limit is exceeded (2 MB max per file) to prevent excess disk usage'
+    },
+    '当前日志：{count} 个文件 / {size}': {'en': 'Current logs: {count} files / {size}'},
+    '当前日志：不可用': {'en': 'Current logs: Unavailable'},
+    '导出日志': {'en': 'Export Logs'},
+    '打开目录': {'en': 'Open Folder'},
+    '清空日志': {'en': 'Clear Logs'},
+    '导出运行日志': {'en': 'Export Runtime Logs'},
+    '日志导出成功': {'en': 'Logs Exported'},
+    '已将 {count} 个日志文件与脱敏诊断信息导出至：\n{path}\n\n导出的日志已自动脱敏 API Key 与密钥，可直接上传反馈问题。\n是否立即打开所在文件夹？': {
+        'en': 'Exported {count} log file(s) and sanitized diagnostics to:\n{path}\n\nAPI keys and secrets are automatically redacted for safe sharing.\nOpen the containing folder now?'
+    },
+    '日志导出失败': {'en': 'Log Export Failed'},
+    '导出日志时出错：{err}': {'en': 'Failed to export logs: {err}'},
+    '打开日志目录失败': {'en': 'Failed to Open Logs Folder'},
+    '无法打开日志目录：{err}': {'en': 'Could not open logs folder: {err}'},
+    '确认清空日志？': {'en': 'Clear All Logs?'},
+    '将删除所有历史运行日志文件，仅保留当前会话的空白日志。是否继续？': {
+        'en': 'This will delete all historical log files, keeping only a fresh log for the current session. Continue?'
     },
 }
 

@@ -17,12 +17,16 @@ from foxo import __version__
 from foxo.config import AUTHOR_BILIBILI_URL, AUTHOR_NAME, DEFAULT_CONFIG, config
 from foxo.i18n import get_language, set_language, tr
 from foxo.updater import (
+    DEFAULT_RELEASE_ASSET_NAME,
+    FOXO_INSTALLER_TRAILER_MAGIC,
     UpdateInfo,
     build_mirror_url,
     check_for_updates,
+    cleanup_stale_update_dir,
     download_update_asset,
     get_github_repo_url,
     get_local_release_notes,
+    is_installer_asset,
     is_newer_version,
     normalize_repo,
     parse_version,
@@ -113,6 +117,14 @@ class TestUpdaterLogic(unittest.TestCase):
         selected = select_release_asset(assets)
         self.assertIsNotNone(selected)
         self.assertEqual(selected['name'], 'Foxo-1.1.0-win64.exe')
+
+        # 同时存在安装程序与便携单文件时，优先选择安装程序
+        assets_with_setup = assets + [
+            {'name': 'Foxo-Setup.exe', 'browser_download_url': 'https://example.com/Foxo-Setup.exe'},
+        ]
+        selected_setup = select_release_asset(assets_with_setup)
+        self.assertIsNotNone(selected_setup)
+        self.assertEqual(selected_setup['name'], 'Foxo-Setup.exe')
 
     def test_check_for_updates_unconfigured_does_not_call_network(self):
         session = _FakeSession({})
@@ -214,7 +226,7 @@ class TestUpdaterLogic(unittest.TestCase):
         self.assertEqual(info2.source_type, 'mirror')
         self.assertEqual(
             info2.asset_url,
-            'https://github.com/testuser/Foxo/releases/download/v1.3.0/Foxo.exe',
+            f'https://github.com/testuser/Foxo/releases/download/v1.3.0/{DEFAULT_RELEASE_ASSET_NAME}',
         )
 
     def test_check_for_updates_all_failed_returns_error(self):
@@ -329,6 +341,46 @@ class TestUpdaterLogic(unittest.TestCase):
             self.assertTrue(os.path.isfile(bat2))
             with open(staged2, 'rb') as f:
                 self.assertEqual(f.read(), valid_pe)
+
+            # 3) 安装程序 .exe（按文件名或 FOXOSFX1 尾部魔数识别）走静默覆盖更新参数
+            self.assertTrue(is_installer_asset('Foxo-Setup.exe'))
+            self.assertFalse(is_installer_asset('Foxo.exe'))
+            dl_setup = os.path.join(tmpdir, 'Foxo-Setup-0.5.0.exe')
+            with open(dl_setup, 'wb') as f:
+                f.write(valid_pe + FOXO_INSTALLER_TRAILER_MAGIC)
+            self.assertTrue(is_installer_asset(dl_setup))
+
+            renamed_setup = os.path.join(tmpdir, 'custom_release.exe')
+            with open(renamed_setup, 'wb') as f:
+                f.write(valid_pe + FOXO_INSTALLER_TRAILER_MAGIC)
+            self.assertTrue(is_installer_asset(renamed_setup))
+
+            stage_3 = os.path.join(tmpdir, 'stage3')
+            bat3, staged3 = prepare_windows_exe_update(
+                dl_setup,
+                target_exe=target_exe,
+                pid=77777,
+                staging_dir=stage_3,
+            )
+            self.assertTrue(os.path.isfile(bat3))
+            self.assertTrue(os.path.isfile(staged3))
+            with open(bat3, 'rb') as f:
+                raw_bat3 = f.read()
+            self.assertIn(b'\r\n', raw_bat3)
+            self.assertNotIn(b'chcp 65001', raw_bat3)
+            self.assertIn(b'/SILENT', raw_bat3)
+            self.assertIn(b'TARGET_PID=77777', raw_bat3)
+            self.assertIn(b'/WAITPID=%TARGET_PID%', raw_bat3)
+            self.assertIn(b'INSTALL_DIR=', raw_bat3)
+
+            # 4) 清理遗留 _update 目录
+            stale_dir = os.path.join(tmpdir, '_update')
+            os.makedirs(stale_dir, exist_ok=True)
+            with open(os.path.join(stale_dir, 'old.exe'), 'wb') as f:
+                f.write(b'test')
+            self.assertTrue(cleanup_stale_update_dir(tmpdir))
+            self.assertFalse(os.path.exists(stale_dir))
+            self.assertFalse(cleanup_stale_update_dir(tmpdir))
 
 
 class TestAboutTabAndI18n(unittest.TestCase):

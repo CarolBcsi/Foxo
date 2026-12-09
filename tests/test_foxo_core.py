@@ -581,7 +581,7 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
             config['translation_source'] = orig_source
 
     def test_tray_menu_syncs_live_state_and_ignores_context_restore(self):
-        """系统托盘菜单应随运行/隐身状态同步文案与可用性，且右键菜单呼出不误唤醒主窗口"""
+        """系统托盘菜单应随运行/停止状态同步文案与可用性，且右键菜单呼出不误唤醒主窗口"""
         from unittest.mock import patch
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QApplication, QSystemTrayIcon
@@ -618,38 +618,26 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
                 self.assertEqual(menu._card.height(), menu.height())
                 menu.hide()
 
-                # 1. 停止态：F7/F8 禁用，状态为已停止
+                # 1. 停止态：刷新禁用，状态为已停止，托盘菜单不再显示隐藏覆盖层项
                 win.running = False
                 win._sync_tray_menu_state()
                 self.assertEqual(menu._header._status_kind, 'idle')
                 self.assertEqual(menu._header._status_text, tr('已停止'))
                 self.assertEqual(win._tray_act_toggle._text, tr('开始翻译'))
                 self.assertEqual(win._tray_act_toggle._icon_kind, 'play')
-                self.assertFalse(win._tray_act_overlay.isEnabled())
+                self.assertFalse(hasattr(win, '_tray_act_overlay'))
                 self.assertFalse(win._tray_act_refresh.isEnabled())
 
                 # 2. 运行态 + 覆盖层可见
                 win.running = True
-                win.overlay.set_user_hidden(False)
                 win._sync_tray_menu_state()
                 self.assertEqual(menu._header._status_kind, 'running')
                 self.assertEqual(menu._header._status_text, tr('翻译中'))
                 self.assertEqual(win._tray_act_toggle._text, tr('停止翻译'))
                 self.assertEqual(win._tray_act_toggle._icon_kind, 'stop')
-                self.assertEqual(win._tray_act_overlay._text, tr('隐藏覆盖层'))
-                self.assertEqual(win._tray_act_overlay._icon_kind, 'eye_off')
-                self.assertTrue(win._tray_act_overlay.isEnabled())
                 self.assertTrue(win._tray_act_refresh.isEnabled())
 
-                # 3. 运行态 + 覆盖层隐藏（F7 隐身）
-                win.overlay.set_user_hidden(True)
-                win._sync_tray_menu_state()
-                self.assertEqual(menu._header._status_kind, 'hidden')
-                self.assertEqual(menu._header._status_text, tr('已隐身'))
-                self.assertEqual(win._tray_act_overlay._text, tr('显示覆盖层'))
-                self.assertEqual(win._tray_act_overlay._icon_kind, 'eye')
-
-                # 4. 右键 Context 激活不误打开设置主窗口
+                # 3. 右键 Context 激活不误打开设置主窗口
                 win.hide()
                 win.restore_from_tray(QSystemTrayIcon.Context)
                 self.assertFalse(win.isVisible())
@@ -697,8 +685,8 @@ class TestOverlayScrollFollowAndCleanup(unittest.TestCase):
             ov.hide_overlay()
             ov.close()
 
-    def test_clear_labels_hides_stale_text_and_preserves_user_hidden(self):
-        """关闭页面/窗口时 clear_labels 应清空所有译文且不破坏 F7 用户手动隐藏标记"""
+    def test_clear_labels_hides_stale_text(self):
+        """关闭页面/窗口时 clear_labels 应清空所有译文并隐藏覆盖层"""
         from PySide6.QtWidgets import QApplication
         from foxo.ui.overlay import TranslationOverlay
 
@@ -713,11 +701,9 @@ class TestOverlayScrollFollowAndCleanup(unittest.TestCase):
             ov.finish_batch()
             self.assertEqual(len(ov.labels), 1)
 
-            ov.set_user_hidden(True)
             ov.clear_labels()
             self.assertEqual(len(ov.labels), 0)
             self.assertFalse(ov.isVisible())
-            self.assertTrue(ov.is_user_hidden())
         finally:
             ov.hide_overlay()
             ov.close()
@@ -1182,10 +1168,13 @@ class TestPresetDifferentiation(unittest.TestCase):
         from foxo import worker as worker_mod
         from foxo.config import config
 
+        import copy
         app = QApplication.instance() or QApplication([])
         orig_scale = config.get('winrt_scale')
         orig_temp = config.get('temporal_confirm_frames')
         orig_pack = config.get('active_game_pack')
+        orig_mode = config.get('translation_mode')
+        orig_ai = copy.deepcopy(config.get('ai'))
         seen_shapes = []
 
         def _fake_winrt(img_in, lang='ja'):
@@ -1193,6 +1182,12 @@ class TestPresetDifferentiation(unittest.TestCase):
             return [([[15, 15], [150, 15], [150, 45], [15, 45]], '攻撃力アップ', 0.95)]
 
         try:
+            config['translation_mode'] = 'online'
+            config['ai'] = {
+                'base_url': 'https://example.com/v1',
+                'api_key': 'test-key',
+                'model': 'qwen-flash',
+            }
             config['winrt_scale'] = 1.5
             img = np.zeros((400, 600, 3), dtype=np.uint8)
             with patch.object(worker_mod, '_should_use_winrt', return_value=True), \
@@ -1235,6 +1230,8 @@ class TestPresetDifferentiation(unittest.TestCase):
             config['winrt_scale'] = orig_scale
             config['temporal_confirm_frames'] = orig_temp
             config['active_game_pack'] = orig_pack
+            config['translation_mode'] = orig_mode
+            config['ai'] = orig_ai
             worker_mod.reset_dedup_state()
 
 
@@ -1462,13 +1459,22 @@ class TestSubtitleStabilitySharpOverlayAndTTFT(unittest.TestCase):
         from foxo import worker as worker_mod
         from foxo.config import config
 
+        import copy
         app = QApplication.instance() or QApplication([])
         worker_mod.reset_dedup_state()
         orig_pack = config.get('active_game_pack')
         orig_cache = config.get('enable_cache')
         orig_inc = config.get('enable_incremental_ocr')
         orig_temp = config.get('temporal_confirm_frames')
+        orig_mode = config.get('translation_mode')
+        orig_ai = copy.deepcopy(config.get('ai'))
         try:
+            config['translation_mode'] = 'online'
+            config['ai'] = {
+                'base_url': 'https://example.com/v1',
+                'api_key': 'test-key',
+                'model': 'qwen-flash',
+            }
             config['active_game_pack'] = 'none'
             config['enable_cache'] = False
             config['enable_incremental_ocr'] = False
@@ -1510,6 +1516,8 @@ class TestSubtitleStabilitySharpOverlayAndTTFT(unittest.TestCase):
             config['enable_cache'] = orig_cache
             config['enable_incremental_ocr'] = orig_inc
             config['temporal_confirm_frames'] = orig_temp
+            config['translation_mode'] = orig_mode
+            config['ai'] = orig_ai
             worker_mod.reset_dedup_state()
 
     def test_prune_stale_keeps_pending_in_place_subtitle(self):
@@ -2552,6 +2560,9 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
         self.assertIn('ch_PP-OCRv4_rec_infer.onnx', spec_text)
         self.assertIn('ocr_model_files', spec_text)
         self.assertIn("if _fname.endswith('.json'):", spec_text)
+        self.assertIn('COLLECT(', spec_text)
+        self.assertIn('opencv_videoio_ffmpeg', spec_text)
+        self.assertIn('opengl32sw.dll', spec_text)
 
     def test_should_use_winrt_auto_prefers_directml_jp_model_and_falls_back(self):
         from unittest.mock import patch
@@ -3538,10 +3549,11 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                 self.assertEqual(win._tray_act_show._text, tr('隐藏主窗口'))
                 self.assertEqual(win._tray_act_show._icon_kind, 'window_hide')
 
-                # 最小化到托盘后应恢复为「显示主窗口」
-                with patch.object(win.tray, 'showMessage'):
+                # 最小化到托盘后应恢复为「显示主窗口」，且使用自绘弹窗而非原生托盘消息
+                with patch.object(win.tray, 'showMessage') as mock_native_msg:
                     win.toggle_main_window_visibility()
                 app.processEvents()
+                mock_native_msg.assert_not_called()
                 self.assertFalse(win.isVisible())
                 self.assertEqual(win._tray_act_show._text, tr('显示主窗口'))
                 self.assertEqual(win._tray_act_show._icon_kind, 'window')
@@ -3594,15 +3606,41 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                 win.show()
                 app.processEvents()
 
-                # 1. 点击右上角 X 按钮：隐藏到托盘，不销毁主窗、不隐藏托盘图标
-                with patch.object(win.tray, 'showMessage') as mock_msg, \
+                # 0. 点击右上角 - 按钮：仅最小化到任务栏，不隐藏到托盘、不弹通知，且支持还原
+                flags = win.windowFlags()
+                self.assertTrue(bool(flags & Qt.FramelessWindowHint))
+                self.assertTrue(bool(flags & Qt.WindowMinimizeButtonHint))
+                self.assertEqual(win._min_btn.toolTip(), tr('最小化'))
+                with patch.object(win.tray, 'showMessage') as mock_native_msg, \
+                     patch.object(win, '_show_toast', wraps=win._show_toast) as mock_toast, \
+                     patch.object(win.tray, 'hide', wraps=win.tray.hide) as mock_tray_hide:
+                    win._min_btn.clicked.emit()
+                    app.processEvents()
+                    self.assertTrue(win.isMinimized())
+                    self.assertTrue(win.isVisible())
+                    self.assertFalse(win._closing)
+                    mock_tray_hide.assert_not_called()
+                    mock_native_msg.assert_not_called()
+                    mock_toast.assert_not_called()
+                    self.assertEqual(win._tray_act_show._text, tr('显示主窗口'))
+
+                win.restore_from_tray()
+                app.processEvents()
+                self.assertFalse(win.isMinimized())
+                self.assertTrue(win.isVisible())
+                self.assertEqual(win._tray_act_show._text, tr('隐藏主窗口'))
+
+                # 1. 点击右上角 X 按钮：隐藏到托盘，不销毁主窗、不隐藏托盘图标，并弹出自绘通知
+                with patch.object(win.tray, 'showMessage') as mock_native_msg, \
+                     patch.object(win, '_show_toast', wraps=win._show_toast) as mock_toast, \
                      patch.object(win.tray, 'hide', wraps=win.tray.hide) as mock_tray_hide:
                     win._close_btn.clicked.emit()
                     app.processEvents()
                     self.assertFalse(win.isVisible())
                     self.assertFalse(win._closing)
                     mock_tray_hide.assert_not_called()
-                    mock_msg.assert_called_once()
+                    mock_native_msg.assert_not_called()
+                    mock_toast.assert_called_once()
                     self.assertEqual(win._tray_act_show._text, tr('显示主窗口'))
 
                 # 2. 系统自发关闭事件（如 Alt+F4 / 任务栏关闭窗口）：忽略退出并隐藏到托盘
@@ -3625,7 +3663,7 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                         self.accepted = True
 
                 ev = _SpontaneousCloseEvent()
-                with patch.object(win.tray, 'showMessage'), \
+                with patch.object(win.tray, 'showMessage') as mock_native_msg, \
                      patch.object(win.tray, 'hide', wraps=win.tray.hide) as mock_tray_hide:
                     win.closeEvent(ev)
                     app.processEvents()
@@ -3634,6 +3672,7 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                     self.assertFalse(win.isVisible())
                     self.assertFalse(win._closing)
                     mock_tray_hide.assert_not_called()
+                    mock_native_msg.assert_not_called()
 
                 # 3. 托盘「退出」菜单项：触发 quit_app，真正清理并退出应用
                 self.assertEqual(win._tray_act_quit._callback, win.quit_app)
@@ -3649,10 +3688,145 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                 # 4. 英文文案与入口防止末窗口关闭退出设置
                 with patch('foxo.config.save_config'):
                     set_language('en')
+                    self.assertEqual(tr('最小化'), 'Minimize')
                     self.assertNotEqual(tr('关闭窗口到托盘'), '关闭窗口到托盘')
                 main_src = pathlib.Path('foxo/__main__.py').read_text(encoding='utf-8')
                 self.assertIn('setQuitOnLastWindowClosed(False)', main_src)
         finally:
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            config['ocr_warmup'] = orig_warmup
+            config['auto_check_update'] = orig_auto
+            if win is not None and not win._closing:
+                win.overlay.close()
+                win.close()
+                app.processEvents()
+
+    def test_foxo_toast_popup_and_settings_integration(self):
+        """自绘暖瓷浮动通知弹窗应替代系统原生托盘弹窗，具备无焦点、四态渲染、点击回调与双语文案"""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt, QPointF
+        from PySide6.QtGui import QGuiApplication, QMouseEvent
+        from PySide6.QtWidgets import QApplication
+        from foxo.config import config
+        from foxo.i18n import tr, get_language, set_language
+        from foxo.logo import load_logo_icon
+        from foxo.ui.settings_window import SettingsWindow
+        from foxo.ui.widgets import FoxoToastPopup
+
+        app = QApplication.instance() or QApplication([])
+        orig_lang = get_language()
+        orig_warmup = config.get('ocr_warmup', True)
+        orig_auto = config.get('auto_check_update', True)
+        config['ocr_warmup'] = False
+        config['auto_check_update'] = False
+
+        toast = FoxoToastPopup(logo_icon=load_logo_icon(64))
+        toast.setAttribute(Qt.WA_DontShowOnScreen, True)
+        win = None
+        try:
+            # 1. 无焦点与无边框置顶属性
+            flags = toast.windowFlags()
+            self.assertTrue(bool(flags & Qt.FramelessWindowHint))
+            self.assertTrue(bool(flags & Qt.WindowStaysOnTopHint))
+            self.assertTrue(bool(flags & Qt.WindowDoesNotAcceptFocus))
+            self.assertTrue(toast.testAttribute(Qt.WA_ShowWithoutActivating))
+            self.assertTrue(toast.testAttribute(Qt.WA_TranslucentBackground))
+
+            # 2. 四种语义色调渲染与右下角工作区定位
+            avail = QGuiApplication.primaryScreen().availableGeometry()
+            for tone in ('info', 'success', 'warning', 'error'):
+                toast.show_toast(f'Title {tone}', f'Body {tone}', tone=tone, duration_ms=2500)
+                app.processEvents()
+                self.assertTrue(toast.isVisible())
+                self.assertEqual(toast._tone, tone)
+                self.assertGreaterEqual(toast.x(), avail.left())
+                self.assertGreaterEqual(toast.y(), avail.top())
+                self.assertFalse(toast.grab().isNull())
+
+            # 3. 悬停状态切换
+            toast.enterEvent(None)
+            self.assertTrue(toast._hovered)
+            toast.leaveEvent(None)
+            self.assertFalse(toast._hovered)
+
+            # 4. 点击关闭按钮仅隐藏不触发 on_click
+            clicked = []
+            toast.show_toast('Test', 'Close only', tone='info', duration_ms=2500,
+                             on_click=lambda: clicked.append('card'))
+            app.processEvents()
+            toast._close_btn.click()
+            app.processEvents()
+            self.assertFalse(toast.isVisible())
+            self.assertEqual(clicked, [])
+
+            # 5. 点击卡片主体触发 on_click 并隐藏
+            toast.show_toast('Test', 'Click card', tone='info', duration_ms=2500,
+                             on_click=lambda: clicked.append('card'))
+            app.processEvents()
+            pos = QPointF(toast.width() / 2.0, toast.height() / 2.0)
+            ev = QMouseEvent(
+                QMouseEvent.MouseButtonRelease,
+                pos,
+                pos,
+                Qt.LeftButton,
+                Qt.LeftButton,
+                Qt.NoModifier,
+            )
+            toast.mouseReleaseEvent(ev)
+            app.processEvents()
+            self.assertFalse(toast.isVisible())
+            self.assertEqual(clicked, ['card'])
+
+            # 6. 主窗口集成：错误与更新通知走自绘弹窗，恢复主窗自动收起弹窗，点击更新跳关于页
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.hide()
+                with patch.object(win.tray, 'showMessage') as mock_native:
+                    win.running = True
+                    win.on_error('rate limit')
+                    app.processEvents()
+                    self.assertIsNotNone(getattr(win, '_toast', None))
+                    self.assertTrue(win._toast.isVisible())
+                    self.assertEqual(win._toast._tone, 'error')
+                    mock_native.assert_not_called()
+
+                    win.running = False
+                    win._on_background_update_noticed(
+                        SimpleNamespace(has_update=True, latest_version='9.9.9')
+                    )
+                    app.processEvents()
+                    self.assertTrue(win._toast.isVisible())
+                    self.assertIn('9.9.9', win._toast._title_text)
+                    mock_native.assert_not_called()
+
+                    win._open_about_from_toast()
+                    app.processEvents()
+                    self.assertTrue(win.isVisible())
+                    self.assertFalse(win._toast.isVisible())
+                    self.assertEqual(win.settings_panel._current_tab, 'about')
+
+            # 7. 双语文案完整性
+            with patch('foxo.config.save_config'):
+                set_language('en')
+                for key in (
+                    '请先选择目标窗口',
+                    '请先框选翻译区域',
+                    '翻译已开始',
+                    '主窗口已隐藏，点击此弹窗或托盘图标可恢复',
+                    '点击此弹窗或托盘图标可恢复主窗口',
+                    '点击打开设置「关于」页，查看更新公告并一键自动更新',
+                    '关闭通知',
+                ):
+                    self.assertNotEqual(tr(key), key)
+        finally:
+            toast.dismiss(animate=False)
+            toast.close()
             with patch('foxo.config.save_config'):
                 set_language(orig_lang)
             config['ocr_warmup'] = orig_warmup
@@ -4030,6 +4204,74 @@ class TestPipelineOptimizations(unittest.TestCase):
         self.assertEqual(res[0][1], '高い文字')
         self.assertAlmostEqual(float(res[0][2]), 0.95)
         self.assertIn((False, True), calls)
+
+    def test_admin_only_startup_spec_and_elevation_guard(self):
+        import pathlib
+        from unittest.mock import patch
+        from foxo import __main__ as main_mod
+        from foxo import capture as capture_mod
+
+        spec_text = (pathlib.Path(__file__).resolve().parents[1] / 'foxo.spec').read_text(encoding='utf-8')
+        self.assertIn('uac_admin=True', spec_text)
+
+        # 1. 已是管理员：直接放行
+        args = ['foxo']
+        with patch.object(capture_mod, 'is_process_elevated', return_value=True), \
+             patch.object(capture_mod, 'relaunch_as_admin') as mock_relaunch, \
+             patch.object(main_mod, '_show_admin_required_notice') as mock_notice:
+            self.assertIsNone(main_mod.ensure_admin_privileges(args))
+        mock_relaunch.assert_not_called()
+        mock_notice.assert_not_called()
+
+        # 2. 非管理员首次启动且提权成功：返回 0 退出当前普通进程
+        args = ['foxo']
+        with patch.object(capture_mod, 'is_process_elevated', return_value=False), \
+             patch.object(capture_mod, 'relaunch_as_admin', return_value=True) as mock_relaunch, \
+             patch.object(main_mod, '_show_admin_required_notice') as mock_notice:
+            self.assertEqual(main_mod.ensure_admin_privileges(args), 0)
+        mock_relaunch.assert_called_once_with(extra_args=[main_mod.ELEVATION_RETRY_FLAG])
+        mock_notice.assert_not_called()
+
+        # 3. 非管理员取消 UAC 或提权失败：弹窗提示并拒绝启动（返回 1）
+        args = ['foxo']
+        with patch.object(capture_mod, 'is_process_elevated', return_value=False), \
+             patch.object(capture_mod, 'relaunch_as_admin', return_value=False), \
+             patch.object(main_mod, '_show_admin_required_notice') as mock_notice:
+            self.assertEqual(main_mod.ensure_admin_privileges(args), 1)
+        mock_notice.assert_called_once()
+
+        # 4. 重试标记存在仍非管理员：剥离标记且不再循环重启，直接提示并退出
+        args = ['foxo', main_mod.ELEVATION_RETRY_FLAG]
+        with patch.object(capture_mod, 'is_process_elevated', return_value=False), \
+             patch.object(capture_mod, 'relaunch_as_admin') as mock_relaunch, \
+             patch.object(main_mod, '_show_admin_required_notice') as mock_notice:
+            self.assertEqual(main_mod.ensure_admin_privileges(args), 1)
+        self.assertNotIn(main_mod.ELEVATION_RETRY_FLAG, args)
+        mock_relaunch.assert_not_called()
+        mock_notice.assert_called_once()
+
+    def test_developer_recording_toggle_is_flat_without_zero_margin_card(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.settings_window import SettingsPanel
+        from foxo.ui.widgets import AnimatedSettingCard
+
+        _app = QApplication.instance() or QApplication([])
+        panel = SettingsPanel(embedded=True)
+        panel.setAttribute(Qt.WA_DontShowOnScreen, True)
+        try:
+            panel.set_settings_mode('pro', animate=False)
+            panel._switch_tab('developer')
+            _app.processEvents()
+            sw = panel._recording_mode_switch
+            self.assertIsNotNone(sw)
+            # 确认允许录屏开关行未包裹在 AnimatedSettingCard 中导致文字贴边
+            parent = sw.parentWidget()
+            while parent is not None and parent is not panel:
+                self.assertNotIsInstance(parent, AnimatedSettingCard)
+                parent = parent.parentWidget()
+        finally:
+            panel.close()
 
 
 if __name__ == '__main__':

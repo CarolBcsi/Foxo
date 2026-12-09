@@ -27,9 +27,16 @@ from PySide6.QtWidgets import (
 from foxo import __version__
 from foxo.config import (
     config, save_config, DEFAULT_CONFIG, DEFAULT_HOTKEYS, AI_PRESETS, PROJECT_ROOT,
-    AUTHOR_NAME, AUTHOR_BILIBILI_URL, IS_FROZEN, APP_DIR,
+    AUTHOR_NAME, AUTHOR_BILIBILI_URL, IS_FROZEN, APP_DIR, LOGS_DIR,
 )
 from foxo.i18n import tr
+from foxo.logger import (
+    get_log_stats,
+    prune_old_logs,
+    export_logs_zip,
+    clear_logs,
+    flush_logging,
+)
 from foxo.updater import (
     UpdateInfo,
     check_for_updates,
@@ -52,7 +59,6 @@ from foxo.pack_builder import (
     build_external_pack_prompt,
     build_external_update_prompt,
     scan_and_validate_packs,
-    import_pack_from_json_text,
     import_pack_from_file,
     delete_custom_pack,
     save_pack_data,
@@ -65,6 +71,12 @@ from foxo.capture import (
 )
 from foxo.logo import load_logo_icon, load_logo_icon_tight
 from foxo.hotkey import GlobalHotkeyManager, HOTKEY_ACTIONS
+from foxo.clipboard_translate import (
+    clear_clipboard_echo,
+    translate_clipboard_text,
+    validate_clipboard_input,
+)
+from foxo.ui.overlay import ClipboardStatusToast
 
 # 黄金级引擎与 OCR 后端可用性检测（仅用于设置页显示状态与全屏/窗口 DXGI 预检）
 try:
@@ -82,6 +94,18 @@ except ImportError:
     _capture_region_dxgi = None
     _capture_fullscreen_dxgi_ex = None
     _capture_region_dxgi_ex = None
+try:
+    from foxo.wgc_capture import (
+        is_available as _wgc_is_available,
+        capture_window_wgc_ex as _capture_window_wgc_ex,
+        capture_fullscreen_wgc_ex as _capture_fullscreen_wgc_ex,
+        release_wgc_capture as _release_wgc_capture,
+    )
+except ImportError:
+    _wgc_is_available = lambda: False
+    _capture_window_wgc_ex = None
+    _capture_fullscreen_wgc_ex = None
+    _release_wgc_capture = None
 try:
     from foxo.ocr_winrt import is_available as _winrt_is_available, get_available_languages as _winrt_langs
     _WINRT_OCR_AVAILABLE = _winrt_is_available()
@@ -276,6 +300,7 @@ from foxo.ui.widgets import (
     NoWheelSlider,
     NoWheelComboBox,
     FoxoTrayMenu,
+    FoxoToastPopup,
     FoxoRoundedWindowFrame,
     FoxoTooltipPopup,
     RoundedTableFrame,
@@ -323,16 +348,12 @@ _PROVIDER_COLORS = {
     'baidu':       '#2932E1',
     'youdao':      '#E8380D',
     'deepl':       '#0F2B46',
-    'google_free': '#4285F4',
-    'mymemory':    '#7B1FA2',
 }
 _PROVIDER_SHORT = {
     'ai':           'AI',
     'baidu':       'du',
     'youdao':      'yd',
     'deepl':       'D',
-    'google_free': 'G',
-    'mymemory':    'M',
 }
 
 
@@ -824,11 +845,8 @@ class _TestTranslationThread(QThread):
                     self.done.emit(f'[失败] {err_msg}')
                 return
 
-            from foxo.translation import translate_mymemory, estimate_token_count
-            if self._provider == 'mymemory':
-                res = translate_mymemory(self._text, 'ja', 'zh-CN')
-            else:
-                res = translate_one(self._text, 'ja', 'zh-CN', self._provider)
+            from foxo.translation import estimate_token_count
+            res = translate_one(self._text, 'ja', 'zh-CN', self._provider)
             dt_ms = int(round((time.perf_counter() - t0) * 1000))
             if self._cancel_event.is_set():
                 self.completed.emit({
@@ -857,11 +875,7 @@ class _TestTranslationThread(QThread):
                 })
                 self.done.emit(translated)
             else:
-                err_msg = (
-                    tr('免费翻译接口请求失败或今日额度已用尽')
-                    if self._provider == 'mymemory'
-                    else tr('接口未返回译文')
-                )
+                err_msg = tr('接口未返回译文')
                 self.completed.emit({
                     'ok': False,
                     'cancelled': False,
@@ -1128,7 +1142,7 @@ class _TranslationTestDialog(QDialog):
         self.total_value_label.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
         self.total_sub_label.setText('')
         self.status_label.setText(
-            tr('正在请求翻译，等待首字响应...') if is_ai else tr('正在请求免费翻译接口...')
+            tr('正在请求翻译，等待首字响应...') if is_ai else tr('正在请求翻译接口...')
         )
         self.status_label.setStyleSheet('color: #8A827C; background: transparent;')
         self.result_label.setText(tr('等待返回...'))
@@ -1697,6 +1711,7 @@ class SettingsPanel(QFrame):
     hotkey_capture_toggled = Signal(bool)
     relaunch_admin_requested = Signal()
     packs_changed = Signal()
+    recording_mode_changed = Signal(bool)
 
     _CTRL_COL_W = 280
     _FORM_LABEL_W = 86
@@ -1813,13 +1828,20 @@ class SettingsPanel(QFrame):
         self._cache_size_label = None
         self._clear_cache_btn = None
         self._clear_current_cache_btn = None
+        self._recording_mode_switch = None
+        self._dev_recording_status_label = None
+        self._dev_log_stats_label = None
+        self._dev_export_log_btn = None
+        self._dev_open_log_btn = None
+        self._dev_clear_log_btn = None
+        self._dev_log_limit_slider = None
         self._current_tab = 'provider'
         self._settings_mode = config.get('settings_mode', 'simple')
         if self._settings_mode not in ('simple', 'pro'):
             self._settings_mode = 'simple'
-        self.current_provider = config.get('translation_source', 'ai')
-        if self.current_provider not in ('ai', 'mymemory'):
-            self.current_provider = 'ai'
+        self.current_provider = 'ai'
+        if config.get('translation_source') in ('mymemory', 'google_free', '', None):
+            config['translation_source'] = 'ai'
 
         self._build_ui()
 
@@ -1827,6 +1849,8 @@ class SettingsPanel(QFrame):
         super().showEvent(event)
         if self._current_tab == 'perf':
             self._refresh_cache_stats()
+        elif self._current_tab == 'developer':
+            self._refresh_log_stats()
         if self._nav_indicator is not None:
             self._nav_indicator.sync_immediate()
 
@@ -1912,12 +1936,14 @@ class SettingsPanel(QFrame):
             ('perf', tr('性能')),
             ('hotkeys', tr('快捷键')),
             ('about', tr('关于')),
+            ('developer', tr('开发者')),
         ]:
             btn = AnimatedNavButton(key, text)
             btn.set_external_indicator(True)
             btn.clicked.connect(lambda k=key: self._switch_tab(k))
             self._nav_buttons[key] = btn
             nav_lay.addWidget(btn)
+        self._sync_developer_nav_visibility()
         self._nav_indicator.lower()
 
         nav_lay.addStretch()
@@ -2024,6 +2050,11 @@ class SettingsPanel(QFrame):
     def _is_pro_mode(self) -> bool:
         return self._settings_mode == 'pro'
 
+    def _sync_developer_nav_visibility(self):
+        dev_btn = self._nav_buttons.get('developer')
+        if dev_btn is not None:
+            dev_btn.setVisible(self._is_pro_mode())
+
     def set_settings_mode(self, mode_key, animate=True):
         if mode_key not in ('simple', 'pro'):
             mode_key = 'simple'
@@ -2033,6 +2064,9 @@ class SettingsPanel(QFrame):
                 self._mode_seg_control.set_current(mode_key, animate=animate)
         config['settings_mode'] = mode_key
         save_config(config)
+        self._sync_developer_nav_visibility()
+        if not self._is_pro_mode() and self._current_tab == 'developer':
+            self._current_tab = 'provider'
         self._switch_tab(self._current_tab)
 
     def _on_settings_mode_changed(self, mode_key):
@@ -2069,6 +2103,13 @@ class SettingsPanel(QFrame):
         self._cache_size_label = None
         self._clear_cache_btn = None
         self._clear_current_cache_btn = None
+        self._recording_mode_switch = None
+        self._dev_recording_status_label = None
+        self._dev_log_stats_label = None
+        self._dev_export_log_btn = None
+        self._dev_open_log_btn = None
+        self._dev_clear_log_btn = None
+        self._dev_log_limit_slider = None
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
         self._about_widgets = {}
@@ -2078,8 +2119,8 @@ class SettingsPanel(QFrame):
 
         is_pro = self._is_pro_mode()
         subtitles = {
-            'provider': tr('配置 AI 兼容接口与免费翻译源'),
-            'packs': tr('切换游戏专属词库包，使用百炼 / DeepSeek 联网自动制作，或复制提示词交由外部 AI 工具制作'),
+            'provider': tr('配置 AI 兼容接口与快捷预设'),
+            'packs': tr('切换游戏专属词库包，使用百炼 / DeepSeek 联网自动制作，或复制 Skill 提示词交由 AI 编程工具制作'),
             'ui': (
                 tr('调整原位覆盖层外观、边距与位置容差')
                 if is_pro else tr('调整原位覆盖层外观、字号与界面动效')
@@ -2090,7 +2131,7 @@ class SettingsPanel(QFrame):
             ),
             'hotkeys': tr('自定义全局快捷键；开启自动翻译时按键翻译失效，关闭后按键翻译激活'),
             'about': tr('版本信息、作者主页与自动检查更新'),
-            'developer': tr('调试信息与恢复出厂配置'),
+            'developer': tr('录屏演示模式、日志导出、调试信息与恢复出厂配置'),
         }
         self.tab_subtitle.setText(subtitles.get(tab_key, ''))
 
@@ -2231,17 +2272,12 @@ class SettingsPanel(QFrame):
     def _build_provider_tab(self):
         c = self.content_container
 
-        if self.current_provider not in ('ai', 'mymemory'):
-            self.current_provider = 'ai'
+        self.current_provider = 'ai'
+        if config.get('translation_source') in ('mymemory', 'google_free', '', None):
+            config['translation_source'] = 'ai'
 
-        # macOS 风格 60fps 滑动胶囊分段切换器
         self._provider_btns = {}
-        self._seg_control = AnimatedSegmentedControl(
-            [('ai', tr('AI 智能翻译（推荐）')), ('mymemory', tr('免配置免费体验'))],
-            current_key=self.current_provider,
-        )
-        self._seg_control.changed.connect(self._on_provider_clicked)
-        c.addWidget(self._seg_control)
+        self._seg_control = None
 
         # 简明说明
         self.provider_name_label = QLabel('')
@@ -2293,12 +2329,8 @@ class SettingsPanel(QFrame):
         save_config(config)
 
     def _refresh_provider_ui(self, key):
-        if hasattr(self, '_seg_control') and self._seg_control is not None:
-            if self._seg_control.current_key() != key:
-                self._seg_control.set_current(key, animate=True)
         desc_map = {
-            'ai': '支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok / 本地 Ollama，结合词库精准翻译日语游戏。',
-            'mymemory': '无需 API Key 即开即用；选填邮箱可将每日免费额度从 5,000 字符提升至 50,000 字符。',
+            'ai': tr('支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok / 本地 Ollama，结合词库精准翻译日语游戏。'),
         }
         if hasattr(self, 'provider_name_label'):
             self.provider_name_label.setText(desc_map.get(key, ''))
@@ -2340,64 +2372,6 @@ class SettingsPanel(QFrame):
             return
         self._model_fetch_token += 1
         self._clear_layout(self.api_layout)
-
-        if provider_key == 'mymemory':
-            from foxo.translation import is_valid_email
-
-            self.api_layout.addWidget(SectionDivider(tr('免费接口配置')))
-
-            tip = QLabel(tr('✓ 此翻译源无需配置 API Key，可直接使用'))
-            tip.setFont(ui_font(10.0, QFont.Bold))
-            tip.setStyleSheet('color: #1F8E3D;')
-            self.api_layout.addWidget(tip)
-
-            mm_cfg = config.get('mymemory') or {}
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            lbl = QLabel(tr('邮箱'))
-            lbl.setFixedWidth(self._FORM_LABEL_W)
-            lbl.setFont(ui_font(10.0, QFont.Medium))
-            lbl.setStyleSheet('color: #57534E;')
-
-            email_edit = QLineEdit()
-            email_edit.setPlaceholderText(tr('选填：输入邮箱将每日免费额度提至 50,000 字符（无需注册）'))
-            email_edit.setText(mm_cfg.get('email', ''))
-            row.addWidget(lbl)
-            row.addWidget(email_edit, 1)
-            self.api_layout.addLayout(row)
-
-            status_lbl = QLabel('')
-            status_lbl.setFont(ui_font(9.5, QFont.Medium))
-            status_lbl.setWordWrap(True)
-            self.api_layout.addWidget(status_lbl)
-
-            def _update_mm_email(val, persist=False):
-                cleaned = (val or '').strip()
-                config['mymemory'] = {**(config.get('mymemory') or {}), 'email': cleaned}
-                if not cleaned:
-                    status_lbl.setText(tr('当前档位：匿名模式（5,000 字符/天）。填写任意有效邮箱即可免费扩容 10 倍。'))
-                    status_lbl.setStyleSheet('color: #8A827C;')
-                elif is_valid_email(cleaned):
-                    status_lbl.setText(tr('✓ 邮箱格式有效，已启用高配额模式（50,000 字符/天）'))
-                    status_lbl.setStyleSheet('color: #1F8E3D;')
-                else:
-                    status_lbl.setText(tr('⚠ 邮箱格式不正确，请求时将暂按匿名模式（5,000 字符/天）发送'))
-                    status_lbl.setStyleSheet('color: #C46A00;')
-                if persist:
-                    save_config(config)
-
-            _update_mm_email(email_edit.text(), persist=False)
-            email_edit.textChanged.connect(lambda v: _update_mm_email(v, persist=False))
-            email_edit.editingFinished.connect(lambda: _update_mm_email(email_edit.text(), persist=True))
-            return
-
-        needs_key = PROVIDERS.get(provider_key, {}).get('needs_key', False)
-        if not needs_key:
-            tip = QLabel(tr('✓ 此翻译源无需配置 API Key，可直接使用'))
-            tip.setFont(ui_font(10.0, QFont.Bold))
-            tip.setStyleSheet('color: #1F8E3D; padding: 4px;')
-            self.api_layout.addWidget(tip)
-            return
 
         if provider_key != 'ai':
             self.api_layout.addWidget(SectionDivider(tr('API 密钥')))
@@ -2862,7 +2836,6 @@ class SettingsPanel(QFrame):
         self._pack_ext_status_lbl = None
         self._pack_copy_btn = None
         self._pack_scan_btn = None
-        self._pack_paste_btn = None
         self._pack_import_btn = None
         self._pack_open_dir_btn = None
         self._pack_edit_btn = None
@@ -2894,7 +2867,7 @@ class SettingsPanel(QFrame):
         self._pack_mode_seg = AnimatedSegmentedControl(
             [
                 ('builtin', tr('软件内 AI 制作（百炼 / DeepSeek）')),
-                ('external', tr('外部 AI 工具制作（复制提示词）')),
+                ('external', tr('AI 编程工具制作（Skill）')),
             ],
             current_key=self._pack_build_mode,
             height=34,
@@ -3047,7 +3020,7 @@ class SettingsPanel(QFrame):
             go_prov_btn.clicked.connect(lambda: self._switch_tab('provider'))
             bn_btns.addWidget(go_prov_btn)
 
-            go_ext_btn = AnimatedSecondaryButton(tr('改用外部 AI 工具制作'), variant='ghost', radius=8)
+            go_ext_btn = AnimatedSecondaryButton(tr('改用 AI 编程工具制作'), variant='ghost', radius=8)
             go_ext_btn.setFont(ui_font(8.8, QFont.Medium))
             go_ext_btn.setFixedHeight(32)
             go_ext_btn.clicked.connect(lambda: self._on_pack_build_mode_changed('external'))
@@ -3133,7 +3106,7 @@ class SettingsPanel(QFrame):
 
         c.addWidget(builtin_box)
 
-        # ---- 子面板 B：外部 AI 工具制作（零 API 额度，复制提示词 + 检测/导入） ----
+        # ---- 子面板 B：AI 编程工具制作（调用内置 Skill，复制提示词 + 检测/导入） ----
         ext_box = QWidget()
         ext_box.setStyleSheet('background: transparent;')
         ex_lay = QVBoxLayout(ext_box)
@@ -3144,8 +3117,8 @@ class SettingsPanel(QFrame):
         ext_guide = QLabel(
             tr(
                 '1. 在上方输入游戏名称后点击「复制制作提示词」；\n'
-                '2. 粘贴至外部 AI 助手或网页版 AI（如 DeepSeek 网页版、通义千问、Claude、ChatGPT 等）生成词库 JSON；\n'
-                '3. 若外部工具已直接保存到词库目录，点「检测词库包」即可加入可选游戏；若是网页版 AI 输出的代码块，可点「从剪贴板导入 JSON」或「导入 JSON 文件」。'
+                '2. 粘贴给 AI 编程工具（如 Claude Code、Codex、Cursor、Trae、OpenCode 等），工具会自动读取软件内置 Skill 制作词库并直接写入词库目录；\n'
+                '3. 制作完成后回到这里点击「检测词库包」，即可校验并加入可选游戏。'
             )
         )
         ext_guide.setWordWrap(True)
@@ -3190,12 +3163,6 @@ class SettingsPanel(QFrame):
 
         ext_btn_row2 = QHBoxLayout()
         ext_btn_row2.setSpacing(8)
-        self._pack_paste_btn = AnimatedSecondaryButton(tr('从剪贴板导入 JSON'), variant='outline', radius=8)
-        self._pack_paste_btn.setFont(ui_font(8.8, QFont.Medium))
-        self._pack_paste_btn.setFixedHeight(32)
-        self._pack_paste_btn.clicked.connect(self._on_import_pack_from_clipboard)
-        ext_btn_row2.addWidget(self._pack_paste_btn)
-
         self._pack_import_btn = AnimatedSecondaryButton(tr('导入 JSON 文件'), variant='outline', radius=8)
         self._pack_import_btn.setFont(ui_font(8.8, QFont.Medium))
         self._pack_import_btn.setFixedHeight(32)
@@ -3309,7 +3276,7 @@ class SettingsPanel(QFrame):
         if cb is not None:
             cb.setText(prompt_text)
         self._set_external_status(
-            tr('已复制制作提示词到剪贴板。目标文件：{fname}，制作完成后点击「检测词库包」或导入 JSON。', fname=f'{pid}.json')
+            tr('已复制 Skill 制作提示词到剪贴板。粘贴给 AI 编程工具生成 {fname} 后，点击「检测词库包」即可启用。', fname=f'{pid}.json')
         )
 
     def _on_scan_external_packs(self):
@@ -3352,43 +3319,8 @@ class SettingsPanel(QFrame):
             )
         else:
             self._set_external_status(
-                tr('未发现新增词库包（当前共 {n} 个有效词库包）。请确认外部工具已保存至 data/packs/ 目录。', n=len(self._pack_known_ids))
+                tr('未发现新增词库包（当前共 {n} 个有效词库包）。请确认 AI 编程工具已保存至 data/packs/ 目录。', n=len(self._pack_known_ids))
             )
-
-    def _on_import_pack_from_clipboard(self):
-        cb = QApplication.clipboard()
-        raw = cb.text() if cb is not None else ''
-        if not str(raw or '').strip():
-            _show_message_box(self, QMessageBox.Warning, tr('提示'), tr('剪贴板为空，请先复制外部 AI 生成的词库包 JSON 内容。'))
-            return
-        try:
-            info = import_pack_from_json_text(raw, fallback_name=self._pack_game_name_cache.strip())
-        except Exception as e:
-            self._set_external_status(str(e), is_error=True)
-            _show_message_box(self, QMessageBox.Warning, tr('导入失败'), str(e))
-            return
-        self._pack_known_ids.add(info['pack_id'])
-        self._refresh_existing_packs_list()
-        self.packs_changed.emit()
-        self._set_external_status(
-            tr(
-                '已导入词库包「{name}」（{nt} 术语 / {ne} 直替），已加入可选游戏。',
-                name=info['name'], nt=info['terms_count'], ne=info['entries_count'],
-            )
-        )
-        ret = _show_message_box(
-            self,
-            QMessageBox.Question,
-            tr('导入成功'),
-            tr(
-                '已保存专属游戏词库包「{name}」（{nt} 术语 / {ne} 直替）。\n\n是否立即切换为当前游戏？',
-                name=info['name'], nt=info['terms_count'], ne=info['entries_count'],
-            ),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
-        )
-        if ret == QMessageBox.Yes:
-            self._activate_game_pack(info['pack_id'])
 
     def _on_import_pack_from_file(self):
         fpath, _ = QFileDialog.getOpenFileName(
@@ -3757,7 +3689,7 @@ class SettingsPanel(QFrame):
                 cb.setText(prompt_text)
             self._set_external_status(
                 tr(
-                    '已复制《{name}》的增量更新提示词到剪贴板。完成后点「检测词库包」或「从剪贴板导入 JSON」将自动无损合并新增词条。',
+                    '已复制《{name}》的 Skill 增量更新提示词到剪贴板。粘贴给 AI 编程工具原地更新后，点击「检测词库包」刷新词库。',
                     name=pack_name,
                 )
             )
@@ -4425,7 +4357,7 @@ class SettingsPanel(QFrame):
 
         c.addStretch()
 
-    def _add_slider_to_layout(self, layout, title, config_key, min_val, max_val, default, step, fmt=None, tip=None):
+    def _add_slider_to_layout(self, layout, title, config_key, min_val, max_val, default, step, fmt=None, tip=None, on_changed=None):
         """Rino 风格双列滑块行：左列标题与紧贴说明，右列统一宽度右对齐（滑块 + 数值胶囊）"""
         row_w = QWidget()
         row_w.setStyleSheet('background: transparent;')
@@ -4479,6 +4411,8 @@ class SettingsPanel(QFrame):
             val_lbl.setText(fmt(v) if fmt else str(v))
             config[config_key] = v
             save_config(config)
+            if on_changed is not None:
+                on_changed(v)
 
         slider.valueChanged.connect(on_change)
         ctrl_lay.addWidget(slider, 1)
@@ -4487,6 +4421,7 @@ class SettingsPanel(QFrame):
         row.addLayout(txt_col, 1)
         row.addWidget(ctrl_wrap, 0, Qt.AlignRight | Qt.AlignVCenter)
         layout.addWidget(row_w)
+        return slider
 
     def _on_perf_toggle(self, key, value):
         config[key] = value
@@ -4679,7 +4614,7 @@ class SettingsPanel(QFrame):
             '清除翻译缓存会带来以下影响与风险：\n'
             '1. 历史译文全部丢失：已缓存的游戏文本需要重新请求翻译，无法再 0 延迟直接复用。\n'
             '2. 翻译速度明显变慢：再次进入相同游戏界面或对话时，需重新等待网络与 AI 响应，画面刷新延迟增加。\n'
-            '3. 增加接口费用与额度消耗：使用付费 AI API（按 Token 计费）或有每日额度限制的免费翻译源时，重复内容将重新计费或扣减额度。\n'
+            '3. 增加接口费用与额度消耗：使用付费 AI API（按 Token 计费）时，重复内容将重新计费或消耗额度。\n'
             '4. 不可撤销：缓存数据库清空后无法恢复（不影响游戏词库包与软件设置）。\n\n'
             '确定要继续清除吗？',
             size=cs['size_text'],
@@ -4882,14 +4817,14 @@ class SettingsPanel(QFrame):
                 tr('关闭自动翻译时激活：按一次仅翻译当前页，再按一次关闭本页译文'),
             ),
             (
-                'toggle_overlay',
-                tr('显示 / 隐藏覆盖层'),
-                tr('临时隐藏或恢复当前译文覆盖层（不中断后台状态）'),
-            ),
-            (
                 'force_refresh',
                 tr('强制刷新当前画面'),
                 tr('立即忽略缓存帧差并重新识别翻译当前屏幕'),
+            ),
+            (
+                'clipboard_translate',
+                tr('剪贴板翻译（中 -> 日）'),
+                tr('将剪贴板中的中文口语翻译为日语并写回，支持当前游戏词库；按 Ctrl+V 直接粘贴'),
             ),
         ]
 
@@ -5011,10 +4946,61 @@ class SettingsPanel(QFrame):
                 'status_lbl': lbl_status,
             }
 
+        c.addSpacing(8)
+        c.addWidget(SectionDivider(tr('剪贴板翻译')))
+
+        tone_row_w = QWidget()
+        tone_row_w.setStyleSheet('background: transparent;')
+        tone_row = QHBoxLayout(tone_row_w)
+        tone_row.setContentsMargins(0, 4, 0, 4)
+        tone_row.setSpacing(16)
+
+        tone_info = QVBoxLayout()
+        tone_info.setContentsMargins(0, 0, 0, 0)
+        tone_info.setSpacing(2)
+        tone_lbl = QLabel(tr('剪贴板语气'))
+        tone_lbl.setFont(ui_font(10.0, QFont.Bold))
+        tone_lbl.setStyleSheet('color: #1D1D1F;')
+        tone_info.addWidget(tone_lbl)
+
+        tone_desc = QLabel(tr(
+            '礼貌适合野队与陌生玩家，口语适合熟人与公会聊天；不写入屏幕缓存，发出的日语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。'
+        ))
+        tone_desc.setFont(ui_font(8.8, QFont.Medium))
+        tone_desc.setStyleSheet('color: #8A827C;')
+        tone_desc.setWordWrap(True)
+        tone_desc.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        tone_info.addWidget(tone_desc)
+
+        cur_tone = str(config.get('clipboard_tone', 'polite') or 'polite').strip().lower()
+        if cur_tone not in ('polite', 'casual'):
+            cur_tone = 'polite'
+        self._clipboard_tone_seg = AnimatedSegmentedControl(
+            [
+                ('polite', tr('礼貌')),
+                ('casual', tr('口语')),
+            ],
+            current_key=cur_tone,
+            height=34,
+            font_size=9.3,
+            radius=9.0,
+        )
+        self._clipboard_tone_seg.setFixedWidth(168)
+        self._clipboard_tone_seg.changed.connect(self._on_clipboard_tone_changed)
+
+        tone_row.addLayout(tone_info, 1)
+        tone_row.addWidget(self._clipboard_tone_seg, 0, Qt.AlignRight | Qt.AlignVCenter)
+        c.addWidget(tone_row_w)
+
         c.addStretch()
 
         if self._hotkey_status_map:
             self.set_hotkey_status(self._hotkey_status_map)
+
+    def _on_clipboard_tone_changed(self, tone_key: str):
+        tone = tone_key if tone_key in ('polite', 'casual') else 'polite'
+        config['clipboard_tone'] = tone
+        save_config(config)
 
     def _on_hotkey_btn_recording_changed(self, _recording: bool):
         any_rec = any(
@@ -5653,42 +5639,123 @@ class SettingsPanel(QFrame):
 
     # ============== 开发者页 ==============
 
+    def _on_toggle_allow_screen_recording(self, checked: bool, sw=None):
+        """切换「允许录屏（演示模式）」：开启前弹窗详细说明用途并确认"""
+        checked = bool(checked)
+        if checked:
+            msg = tr(
+                '开启后将允许 OBS 等录屏或直播软件直接采集到 Foxo 的翻译覆盖层（保留原位底色融合与淡入动效）：\n\n'
+                '• 原理：关闭覆盖层的系统防截屏保护（WDA_EXCLUDEFROMCAPTURE），并自动改用 Windows 窗口级独立抓取（WGC）仅捕获游戏窗口本体，避免自动翻译时出现自捕获闪烁。\n'
+                '• 建议：游戏使用窗口化或无边框全屏，并在 Foxo 中选择「应用窗口」模式（无边框全屏也可使用「全屏翻译」），OBS 使用「显示器采集」即可录到译文。\n'
+                '• 注意：日常游玩无需开启此项；关闭后将立即恢复默认防截屏保护。\n\n'
+                '确定要开启「允许录屏（演示模式）」吗？'
+            )
+            if not _wgc_is_available():
+                msg = msg + '\n\n' + tr('提示：当前环境未检测到 windows-capture 组件，开启后将无法使用 WGC 窗口级独立抓取，自动翻译可能出现自捕获闪烁。')
+            confirm = _show_message_box(
+                self,
+                QMessageBox.Information,
+                tr('开启允许录屏（演示模式）'),
+                msg,
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if confirm != QMessageBox.Yes:
+                target_sw = sw or self._recording_mode_switch
+                if target_sw is not None:
+                    target_sw.blockSignals(True)
+                    target_sw.setChecked(False)
+                    target_sw.blockSignals(False)
+                return
+
+        config['allow_screen_recording'] = checked
+        save_config(config)
+        if self._dev_recording_status_label is not None:
+            self._dev_recording_status_label.setText(
+                tr('允许录屏（演示模式）: 已开启') if checked else tr('允许录屏（演示模式）: 未开启')
+            )
+        self.recording_mode_changed.emit(checked)
+
     def _build_developer_tab(self):
         c = self.content_container
 
-        c.addWidget(SectionDivider(tr('开发者选项')))
+        c.addWidget(SectionDivider(tr('录屏与演示')))
 
-        w_desc = QLabel(tr('以下选项用于开发者调试或发布前恢复出厂状态，普通用户请勿使用。'))
-        w_desc.setFont(ui_font(9.5, QFont.Medium))
-        w_desc.setStyleSheet('color: #8A827C;')
-        w_desc.setWordWrap(True)
-        c.addWidget(w_desc)
+        rec_sw = self._add_toggle_row(
+            c,
+            tr('允许录屏（演示模式）'),
+            bool(config.get('allow_screen_recording', False)),
+            lambda val: self._on_toggle_allow_screen_recording(val, self._recording_mode_switch),
+            desc=tr('关闭覆盖层防截屏保护以便 OBS 等录屏软件采集，同时自动改用 Windows 窗口级独立抓取避免自捕获闪烁（建议游戏窗口化或无边框全屏）'),
+        )
+        self._recording_mode_switch = rec_sw
 
-        c.addWidget(SectionDivider(tr('恢复出厂设置')))
+        c.addWidget(SectionDivider(tr('运行日志')))
 
-        rd = QLabel(tr('将应用恢复到首次启动时的状态：\n• 清空所有配置（翻译源密钥、参数设置等）\n• 清空翻译结果缓存（SQLite）\n• 所有参数恢复默认值\n• 当前设置面板立即刷新'))
-        rd.setFont(ui_font(9.5, QFont.Medium))
-        rd.setStyleSheet('color: #57534E;')
-        rd.setWordWrap(True)
-        c.addWidget(rd)
+        self._dev_log_limit_slider = self._add_slider_to_layout(
+            c,
+            tr('日志文件数量上限'),
+            'log_max_files',
+            3,
+            30,
+            10,
+            1,
+            fmt=lambda v: tr('{v} 个', v=v),
+            tip=tr('超过上限时自动删除最早的日志文件（单文件上限 2 MB），避免长期运行占用过多空间'),
+            on_changed=self._on_log_max_files_changed,
+        )
 
-        r_btn_row = QHBoxLayout()
-        r_btn_row.addStretch()
-        reset_btn = AnimatedPrimaryButton(tr('恢复出厂设置'), variant='danger', radius=10)
-        reset_btn.setFont(ui_font(10.0, QFont.Bold))
-        reset_btn.setFixedHeight(40)
-        reset_btn.clicked.connect(self._on_factory_reset)
-        r_btn_row.addWidget(reset_btn)
-        c.addLayout(r_btn_row)
+        log_bar = QFrame()
+        log_bar.setObjectName('logManageBar')
+        log_bar.setStyleSheet(
+            'QFrame#logManageBar { background: #F9ECE6; border: 1px solid #EADAD3; border-radius: 10px; }'
+        )
+        log_lay = QHBoxLayout(log_bar)
+        log_lay.setContentsMargins(12, 10, 10, 10)
+        log_lay.setSpacing(8)
+
+        log_stats_lbl = QLabel('')
+        log_stats_lbl.setFont(ui_font(9.2, QFont.Medium))
+        log_stats_lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
+        log_stats_lbl.setWordWrap(True)
+        log_lay.addWidget(log_stats_lbl, 1)
+        self._dev_log_stats_label = log_stats_lbl
+
+        export_log_btn = AnimatedPrimaryButton(tr('导出日志'), radius=8)
+        export_log_btn.setFont(ui_font(9.2, QFont.Bold))
+        export_log_btn.setFixedHeight(32)
+        export_log_btn.clicked.connect(self._on_export_logs)
+        log_lay.addWidget(export_log_btn, 0)
+        self._dev_export_log_btn = export_log_btn
+
+        open_log_btn = AnimatedSecondaryButton(tr('打开目录'), radius=8)
+        open_log_btn.setFont(ui_font(9.2, QFont.Medium))
+        open_log_btn.setFixedHeight(32)
+        open_log_btn.clicked.connect(self._on_open_logs_dir)
+        log_lay.addWidget(open_log_btn, 0)
+        self._dev_open_log_btn = open_log_btn
+
+        clear_log_btn = AnimatedSecondaryButton(tr('清空日志'), variant='danger_ghost', radius=8)
+        clear_log_btn.setFont(ui_font(9.2, QFont.Medium))
+        clear_log_btn.setFixedHeight(32)
+        clear_log_btn.clicked.connect(self._on_clear_logs)
+        log_lay.addWidget(clear_log_btn, 0)
+        self._dev_clear_log_btn = clear_log_btn
+
+        c.addWidget(log_bar)
+        self._refresh_log_stats()
 
         c.addWidget(SectionDivider(tr('调试信息')))
 
         from foxo import __version__
         from foxo.dxgi_capture import is_available as dxgi_ok
         from foxo.translate_cache import stats as cache_stats
+        wgc_ok = bool(_wgc_is_available())
+        rec_on = bool(config.get('allow_screen_recording', False))
         info_lines = [
             f'版本: Foxo v{__version__}',
             f'DXGI 可用: {"是" if dxgi_ok() else "否"}',
+            f'WGC 窗口独立抓取可用: {"是" if wgc_ok else "否"}',
             f'WinRT 原生 OCR 可用: {"是 (" + ", ".join(_winrt_langs()) + ")" if _WINRT_OCR_AVAILABLE else "否"}',
             f'当前翻译源: {config.get("translation_source", "unknown")}',
             f'OCR 引擎: {config.get("ocr_engine", "auto")}',
@@ -5714,9 +5781,143 @@ class SettingsPanel(QFrame):
             il.setFont(mono_font(9.2, QFont.Medium))
             il.setStyleSheet('color: #57534E; background: transparent; border: none;')
             d_lay.addWidget(il)
+        rec_status_lbl = QLabel(
+            tr('允许录屏（演示模式）: 已开启') if rec_on else tr('允许录屏（演示模式）: 未开启')
+        )
+        rec_status_lbl.setFont(mono_font(9.2, QFont.Medium))
+        rec_status_lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
+        d_lay.addWidget(rec_status_lbl)
+        self._dev_recording_status_label = rec_status_lbl
         c.addWidget(dbg_box)
 
+        c.addWidget(SectionDivider(tr('恢复出厂设置')))
+
+        rd = QLabel(tr('将应用恢复到首次启动时的状态：\n• 清空所有配置（翻译源密钥、参数设置等）\n• 清空翻译结果缓存（SQLite）\n• 所有参数恢复默认值\n• 当前设置面板立即刷新'))
+        rd.setFont(ui_font(9.5, QFont.Medium))
+        rd.setStyleSheet('color: #57534E;')
+        rd.setWordWrap(True)
+        c.addWidget(rd)
+
+        r_btn_row = QHBoxLayout()
+        r_btn_row.addStretch()
+        reset_btn = AnimatedPrimaryButton(tr('恢复出厂设置'), variant='danger', radius=10)
+        reset_btn.setFont(ui_font(10.0, QFont.Bold))
+        reset_btn.setFixedHeight(40)
+        reset_btn.clicked.connect(self._on_factory_reset)
+        r_btn_row.addWidget(reset_btn)
+        c.addLayout(r_btn_row)
+
         c.addStretch()
+
+    def _refresh_log_stats(self):
+        lbl = getattr(self, '_dev_log_stats_label', None)
+        if lbl is None:
+            return
+        try:
+            st = get_log_stats()
+            lbl.setText(
+                tr(
+                    '当前日志：{count} 个文件 / {size}',
+                    count=st['count'],
+                    size=st['size_text'],
+                )
+            )
+        except Exception:
+            lbl.setText(tr('当前日志：不可用'))
+
+    def _on_log_max_files_changed(self, val: int):
+        try:
+            prune_old_logs(max_files=int(val))
+        except Exception:
+            pass
+        self._refresh_log_stats()
+
+    def _on_export_logs(self):
+        import datetime as _dt
+        import subprocess as _sp
+        default_name = f'Foxo_logs_{_dt.datetime.now().strftime("%Y%m%d_%H%M%S")}.zip'
+        desktop_dir = os.path.join(os.path.expanduser('~'), 'Desktop')
+        base_dir = desktop_dir if os.path.isdir(desktop_dir) else APP_DIR
+        default_path = os.path.join(base_dir, default_name)
+
+        dest_path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr('导出运行日志'),
+            default_path,
+            'ZIP Archive (*.zip)',
+        )
+        if not dest_path:
+            return
+        if not dest_path.lower().endswith('.zip'):
+            dest_path = dest_path + '.zip'
+
+        try:
+            from foxo.dxgi_capture import is_available as dxgi_ok
+            extra = {
+                'dxgi_available': bool(dxgi_ok()),
+                'wgc_available': bool(_wgc_is_available()),
+                'winrt_ocr_available': bool(_WINRT_OCR_AVAILABLE),
+                'directml_available': bool(_DIRECTML_AVAILABLE),
+            }
+            res = export_logs_zip(dest_path, config_snapshot=config, extra_info=extra)
+            self._refresh_log_stats()
+            open_dir = _show_message_box(
+                self,
+                QMessageBox.Information,
+                tr('日志导出成功'),
+                tr(
+                    '已将 {count} 个日志文件与脱敏诊断信息导出至：\n{path}\n\n导出的日志已自动脱敏 API Key 与密钥，可直接上传反馈问题。\n是否立即打开所在文件夹？',
+                    count=res['log_count'],
+                    path=res['path'],
+                ),
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
+            )
+            if open_dir == QMessageBox.Yes:
+                try:
+                    _sp.Popen(['explorer', '/select,', os.path.normpath(res['path'])])
+                except Exception:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(os.path.abspath(res['path']))))
+        except Exception as e:
+            _show_message_box(
+                self,
+                QMessageBox.Warning,
+                tr('日志导出失败'),
+                tr('导出日志时出错：{err}', err=str(e)),
+                QMessageBox.Ok,
+                QMessageBox.Ok,
+            )
+
+    def _on_open_logs_dir(self):
+        try:
+            os.makedirs(LOGS_DIR, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(LOGS_DIR))
+        except Exception as e:
+            _show_message_box(
+                self,
+                QMessageBox.Warning,
+                tr('打开日志目录失败'),
+                tr('无法打开日志目录：{err}', err=str(e)),
+                QMessageBox.Ok,
+                QMessageBox.Ok,
+            )
+
+    def _on_clear_logs(self):
+        confirm = _show_message_box(
+            self,
+            QMessageBox.Warning,
+            tr('确认清空日志？'),
+            tr('将删除所有历史运行日志文件，仅保留当前会话的空白日志。是否继续？'),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if confirm != QMessageBox.Yes:
+            return
+        try:
+            clear_logs()
+        except Exception:
+            pass
+        self._refresh_log_stats()
 
     def _on_factory_reset(self):
         """恢复出厂设置：清空配置 + 清缓存，不重启
@@ -5748,6 +5949,9 @@ class SettingsPanel(QFrame):
         self._settings_mode = config.get('settings_mode', 'simple')
         if hasattr(self, '_mode_seg_control') and self._mode_seg_control is not None:
             self._mode_seg_control.set_current(self._settings_mode, animate=True)
+        self._sync_developer_nav_visibility()
+        if not self._is_pro_mode() and self._current_tab == 'developer':
+            self._current_tab = 'provider'
         self.current_provider = config.get('translation_source', 'ai')
 
         # 3. 清空 SQLite 翻译缓存
@@ -5768,6 +5972,7 @@ class SettingsPanel(QFrame):
         self._hotkey_status_map = {}
         self._switch_tab(self._current_tab)
         self.hotkeys_changed.emit()
+        self.recording_mode_changed.emit(bool(config.get('allow_screen_recording', False)))
 
         # 6. 提示完成（不重启）
         _show_message_box(
@@ -6311,6 +6516,39 @@ class _WindowPickerDialog(QDialog):
 # 主窗口
 # ============================================================
 
+class _ClipboardTranslateThread(QThread):
+    """后台执行剪贴板中译日翻译请求，避免阻塞 Qt 主线程"""
+
+    finished_result = Signal(int, dict)
+
+    def __init__(self, req_id: int, text: str, tone: str = 'polite', cancel_event=None, parent=None):
+        super().__init__(parent)
+        self._req_id = int(req_id)
+        self._text = str(text or '')
+        self._tone = str(tone or 'polite')
+        self._cancel_event = cancel_event
+
+    def run(self):
+        try:
+            res = translate_clipboard_text(
+                self._text,
+                tone=self._tone,
+                cancel_event=self._cancel_event,
+            )
+        except Exception as exc:
+            res = {
+                'ok': False,
+                'translated': '',
+                'original': self._text,
+                'source': '',
+                'glossary_hits': 0,
+                'borrowed_model': False,
+                'error_code': 'exception',
+                'error': str(exc)[:160],
+            }
+        self.finished_result.emit(self._req_id, res)
+
+
 class SettingsWindow(QWidget):
     _precheck_ready = Signal(int, str, object, object, object)
 
@@ -6337,6 +6575,10 @@ class SettingsWindow(QWidget):
         self.mode = 'fullscreen'
         self._manual_page_active = False
         self._last_window_rect = None
+        self._clip_req_id = 0
+        self._clip_thread = None
+        self._clip_cancel_event = None
+        self._clip_toast = None
         self.logo_icon = load_logo_icon(256)
         self.logo_icon_tight = load_logo_icon_tight(64)
         self.setWindowIcon(self.logo_icon)
@@ -6353,9 +6595,9 @@ class SettingsWindow(QWidget):
         from PySide6.QtWidgets import QApplication
         self._hotkey_mgr = GlobalHotkeyManager(self)
         self._hotkey_mgr.toggle_translate.connect(self.toggle_translation)
-        self._hotkey_mgr.toggle_overlay.connect(self.toggle_overlay_visibility)
         self._hotkey_mgr.force_refresh.connect(self.force_refresh_translation)
         self._hotkey_mgr.manual_translate.connect(self.trigger_manual_page_translation)
+        self._hotkey_mgr.clipboard_translate.connect(self.trigger_clipboard_translation)
         app = QApplication.instance()
         if app is not None:
             status = self._hotkey_mgr.register_defaults(app, config.get('hotkeys') or DEFAULT_HOTKEYS)
@@ -6417,7 +6659,9 @@ class SettingsWindow(QWidget):
 
     def initUI(self):
         self.setWindowTitle(tr('Foxo'))
-        self.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint)
+        self.setWindowFlags(
+            Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint
+        )
         self.setWindowIcon(self.logo_icon)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
@@ -6539,8 +6783,8 @@ class SettingsWindow(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(2)
-        min_btn = IconGhostButton('minimize', tr('最小化到托盘'))
-        min_btn.clicked.connect(self.minimize_to_tray)
+        min_btn = IconGhostButton('minimize', tr('最小化'))
+        min_btn.clicked.connect(self.minimize_window)
         close_btn = IconGhostButton('close', tr('关闭窗口到托盘'))
         close_btn.clicked.connect(self.minimize_to_tray)
         self._min_btn = min_btn
@@ -6868,8 +7112,8 @@ class SettingsWindow(QWidget):
         ''')
         self._hotkey_card_box = hotkey_card
         hk_vbox = QVBoxLayout(hotkey_card)
-        hk_vbox.setContentsMargins(14, 11, 14, 11)
-        hk_vbox.setSpacing(8)
+        hk_vbox.setContentsMargins(14, 10, 14, 10)
+        hk_vbox.setSpacing(6)
 
         hk_hdr = QHBoxLayout()
         hk_hdr.setSpacing(6)
@@ -6905,8 +7149,8 @@ class SettingsWindow(QWidget):
         for act_key, act_label in (
             ('toggle_translate', tr('开始 / 停止自动翻译')),
             ('manual_translate', tr('单页翻译 / 收起译文')),
-            ('toggle_overlay', tr('显示 / 隐藏覆盖层')),
             ('force_refresh', tr('强制刷新画面')),
+            ('clipboard_translate', tr('剪贴板翻译（中 -> 日）')),
         ):
             r = QHBoxLayout()
             r.setContentsMargins(0, 0, 0, 0)
@@ -6950,6 +7194,7 @@ class SettingsWindow(QWidget):
         self.settings_panel.hotkey_capture_toggled.connect(self._on_hotkey_capture_toggled)
         self.settings_panel.relaunch_admin_requested.connect(self._relaunch_as_admin)
         self.settings_panel.packs_changed.connect(self._refresh_game_pack_selector)
+        self.settings_panel.recording_mode_changed.connect(self._on_recording_mode_changed)
         self.settings_panel.installEventFilter(self)
 
         self._page_stack.addWidget(self._home_page)
@@ -7020,7 +7265,7 @@ class SettingsWindow(QWidget):
             tr(
                 '即将进入「设置 -> 词库包」页面创建专属游戏词库包。\n\n'
                 '在页面内可使用阿里云百炼（Qwen）或 DeepSeek 联网自动制作（会消耗一定量 Token 与联网搜索费用），'
-                '也可复制提示词交由外部 AI 工具免费制作。'
+                '也可复制提示词交由 AI 编程工具调用内置 Skill 制作。'
             ),
             QMessageBox.Ok | QMessageBox.Cancel,
             QMessageBox.Ok,
@@ -7151,27 +7396,27 @@ class SettingsWindow(QWidget):
 
     def _refresh_hotkey_hints(self):
         k_toggle = self._hotkey_display('toggle_translate')
-        k_overlay = self._hotkey_display('toggle_overlay')
         k_refresh = self._hotkey_display('force_refresh')
         k_manual = self._hotkey_display('manual_translate')
+        k_clipboard = self._hotkey_display('clipboard_translate')
         badges = getattr(self, '_home_hotkey_badges', None)
         if isinstance(badges, dict):
             mapping = {
                 'toggle_translate': k_toggle,
                 'manual_translate': k_manual,
-                'toggle_overlay': k_overlay,
                 'force_refresh': k_refresh,
+                'clipboard_translate': k_clipboard,
             }
             for act_key, lbl_widget in badges.items():
                 lbl_widget.setText(mapping.get(act_key, tr('未设置')))
         if hasattr(self, 'sf_hint') and self.sf_hint is not None:
-            self.sf_hint.setText(tr('{toggle} 自动 · {overlay} 隐身 · {manual} 单页', toggle=k_toggle, overlay=k_overlay, manual=k_manual))
+            self.sf_hint.setText(tr('{toggle} 自动 · {refresh} 刷新 · {manual} 单页', toggle=k_toggle, refresh=k_refresh, manual=k_manual))
             self.sf_hint.setToolTip(tr(
-                '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n显示/隐藏覆盖层：{overlay}\n强制刷新：{refresh}',
+                '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n强制刷新：{refresh}\n剪贴板翻译：{clipboard}',
                 toggle=k_toggle,
                 manual=k_manual,
-                overlay=k_overlay,
                 refresh=k_refresh,
+                clipboard=k_clipboard,
             ))
         self._sync_tray_menu_state()
 
@@ -7359,13 +7604,13 @@ class SettingsWindow(QWidget):
             'hotkey', tr('按键翻译本页'), self.trigger_manual_page_translation,
             shortcut=self._hotkey_raw('manual_translate'), tone='normal',
         )
-        self._tray_act_overlay = menu.add_item(
-            'eye_off', tr('隐藏覆盖层'), self.toggle_overlay_visibility,
-            shortcut=self._hotkey_raw('toggle_overlay'), tone='normal',
-        )
         self._tray_act_refresh = menu.add_item(
             'refresh', tr('强制刷新画面'), self.force_refresh_translation,
             shortcut=self._hotkey_raw('force_refresh'), tone='normal',
+        )
+        self._tray_act_clipboard = menu.add_item(
+            'clipboard', tr('翻译剪贴板'), self.trigger_clipboard_translation,
+            shortcut=self._hotkey_raw('clipboard_translate'), tone='normal',
         )
         menu.add_divider()
         self._tray_act_settings = menu.add_item(
@@ -7398,22 +7643,14 @@ class SettingsWindow(QWidget):
         running = bool(getattr(self, 'running', False))
         manual_active = bool(getattr(self, '_manual_page_active', False))
         active_any = running or manual_active
-        ov = getattr(self, 'overlay', None)
-        hidden = bool(active_any and ov is not None and ov.is_user_hidden())
 
         if not running:
             if manual_active:
-                self._tray_menu.set_status('hidden' if hidden else 'running', tr('已隐身') if hidden else tr('单页翻译'))
+                self._tray_menu.set_status('running', tr('单页翻译'))
             else:
                 self._tray_menu.set_status('idle', tr('已停止'))
             self._tray_act_toggle.configure(
                 icon_kind='play', text=tr('开始翻译'), tone='accent',
-                shortcut=self._hotkey_raw('toggle_translate'),
-            )
-        elif hidden:
-            self._tray_menu.set_status('hidden', tr('已隐身'))
-            self._tray_act_toggle.configure(
-                icon_kind='stop', text=tr('停止翻译'), tone='danger_active',
                 shortcut=self._hotkey_raw('toggle_translate'),
             )
         else:
@@ -7440,32 +7677,27 @@ class SettingsWindow(QWidget):
                     enabled=True, shortcut=self._hotkey_raw('manual_translate'),
                 )
 
-        if hidden:
-            self._tray_act_overlay.configure(
-                icon_kind='eye', text=tr('显示覆盖层'), enabled=active_any,
-                shortcut=self._hotkey_raw('toggle_overlay'),
-            )
-        else:
-            self._tray_act_overlay.configure(
-                icon_kind='eye_off', text=tr('隐藏覆盖层'), enabled=active_any,
-                shortcut=self._hotkey_raw('toggle_overlay'),
-            )
         self._tray_act_refresh.configure(
             enabled=active_any,
             shortcut=self._hotkey_raw('force_refresh'),
         )
+        if hasattr(self, '_tray_act_clipboard') and self._tray_act_clipboard is not None:
+            self._tray_act_clipboard.configure(
+                enabled=True,
+                shortcut=self._hotkey_raw('clipboard_translate'),
+            )
         if hasattr(self, '_header_status_dot') and self._header_status_dot is not None:
             if running:
-                self._header_status_dot.set_state(True, '#34C759' if not hidden else '#FF9500')
+                self._header_status_dot.set_state(True, '#34C759')
             elif manual_active:
                 self._header_status_dot.set_state(True, '#FF9500')
             else:
                 self._header_status_dot.set_state(False)
         if hasattr(self, '_header_status_lbl') and self._header_status_lbl is not None:
             if running:
-                self._header_status_lbl.setText(tr('已隐身') if hidden else tr('翻译中'))
+                self._header_status_lbl.setText(tr('翻译中'))
             elif manual_active:
-                self._header_status_lbl.setText(tr('已隐身') if hidden else tr('单页翻译'))
+                self._header_status_lbl.setText(tr('单页翻译'))
             else:
                 self._header_status_lbl.setText(tr('已停止'))
         if hasattr(self, 'btn_manual_once') and self.btn_manual_once is not None:
@@ -7479,22 +7711,9 @@ class SettingsWindow(QWidget):
                 self.btn_manual_once.setEnabled(True)
                 self.btn_manual_once.setText(tr('单页翻译'))
 
-    def toggle_overlay_visibility(self):
-        """全局一键显示/隐藏覆盖层"""
-        if not (self.running or getattr(self, '_manual_page_active', False)):
-            return
-        new_hidden = not self.overlay.is_user_hidden()
-        self.overlay.set_user_hidden(new_hidden)
-        if not new_hidden and self.running:
-            # 自动翻译运行中恢复显示后立刻刷新一次当前画面
-            self.force_refresh_translation()
-        self._sync_tray_menu_state()
-
     def force_refresh_translation(self):
         """立即强制刷新当前画面翻译（运行中抢占打断旧任务）"""
         if self.running:
-            if self.overlay.is_user_hidden():
-                self.overlay.set_user_hidden(False)
             self._precheck_gen += 1
             self._precheck_inflight = False
             self._last_frame_hash = None
@@ -7506,8 +7725,6 @@ class SettingsWindow(QWidget):
             self.dispatch_worker(force_refresh=True)
             return
         if getattr(self, '_manual_page_active', False):
-            if self.overlay.is_user_hidden():
-                self.overlay.set_user_hidden(False)
             if self.worker and self.worker.isRunning():
                 self._abort_active_worker()
             reset_dedup_state()
@@ -7518,17 +7735,106 @@ class SettingsWindow(QWidget):
             if not self.target_hwnd or not is_window_valid(self.target_hwnd):
                 msg = tr('请先选择要翻译的游戏窗口')
                 self.status_label.setText(msg)
-                if not self.isVisible() and hasattr(self, 'tray') and self.tray is not None:
-                    self.tray.showMessage(tr('Foxo'), msg, QSystemTrayIcon.Information, 2500)
+                if not self.isVisible():
+                    self._show_toast(
+                        tr('请先选择目标窗口'),
+                        msg,
+                        tone='warning',
+                        duration_ms=2800,
+                        on_click=self.restore_from_tray,
+                    )
                 return False
         elif self.mode == 'region':
             if not self.region:
                 msg = tr('请先框选要翻译的区域')
                 self.status_label.setText(msg)
-                if not self.isVisible() and hasattr(self, 'tray') and self.tray is not None:
-                    self.tray.showMessage(tr('Foxo'), msg, QSystemTrayIcon.Information, 2500)
+                if not self.isVisible():
+                    self._show_toast(
+                        tr('请先框选翻译区域'),
+                        msg,
+                        tone='warning',
+                        duration_ms=2800,
+                        on_click=self.restore_from_tray,
+                    )
                 return False
         return True
+
+    def _ensure_clipboard_toast(self):
+        if self._clip_toast is None:
+            self._clip_toast = ClipboardStatusToast()
+            if self.testAttribute(Qt.WA_DontShowOnScreen):
+                self._clip_toast.setAttribute(Qt.WA_DontShowOnScreen, True)
+        return self._clip_toast
+
+    def _show_clipboard_status(self, message: str, kind: str = 'info', auto_hide_ms: int = 1800):
+        toast = self._ensure_clipboard_toast()
+        toast.show_status(message, kind=kind, auto_hide_ms=auto_hide_ms)
+
+    def trigger_clipboard_translation(self):
+        """全局快捷键或托盘触发剪贴板中译日翻译（网络请求在后台线程执行，剪贴板读写在主线程）"""
+        if getattr(self, '_closing', False):
+            return
+        clipboard = QApplication.clipboard()
+        raw_text = clipboard.text() if clipboard is not None else ''
+        ok, cleaned, err_code = validate_clipboard_input(raw_text)
+        if not ok:
+            from foxo.clipboard_translate import _error_message_for_code
+            self._show_clipboard_status(_error_message_for_code(err_code), kind='info', auto_hide_ms=2200)
+            return
+
+        if self._clip_cancel_event is not None:
+            abort_cancel_event(self._clip_cancel_event)
+
+        self._clip_req_id += 1
+        req_id = self._clip_req_id
+        cancel_event = threading.Event()
+        self._clip_cancel_event = cancel_event
+
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            config['translation_source'] = self.settings_panel.current_provider
+        config['translation_mode'] = getattr(self, '_translation_mode', config.get('translation_mode', 'online'))
+
+        tone = str(config.get('clipboard_tone', 'polite') or 'polite').strip().lower()
+        self._show_clipboard_status(tr('正在翻译剪贴板...'), kind='busy', auto_hide_ms=0)
+
+        thread = _ClipboardTranslateThread(
+            req_id=req_id,
+            text=cleaned,
+            tone=tone,
+            cancel_event=cancel_event,
+            parent=self,
+        )
+        thread.finished_result.connect(self._on_clipboard_translate_done)
+        self._clip_thread = thread
+        thread.start()
+
+    def _on_clipboard_translate_done(self, req_id: int, result: dict):
+        if getattr(self, '_closing', False) or req_id != self._clip_req_id:
+            return
+        res = result if isinstance(result, dict) else {}
+        if not res.get('ok'):
+            if res.get('error_code') == 'cancelled':
+                return
+            err_msg = str(res.get('error') or tr('剪贴板翻译失败'))
+            self._show_clipboard_status(err_msg, kind='error', auto_hide_ms=2600)
+            return
+
+        translated = str(res.get('translated') or '').strip()
+        original = str(res.get('original') or '').strip()
+        if not translated:
+            self._show_clipboard_status(tr('剪贴板翻译失败'), kind='error', auto_hide_ms=2400)
+            return
+
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            current_clip = (clipboard.text() or '').strip()
+            if current_clip != original:
+                self._show_clipboard_status(tr('剪贴板内容已变更，已取消覆盖'), kind='info', auto_hide_ms=2200)
+                return
+            clipboard.setText(translated)
+
+        # 仅展示状态文案，不展示译文预览、不播放提示音
+        self._show_clipboard_status(tr('剪贴板已翻译，可按 Ctrl+V 粘贴'), kind='success', auto_hide_ms=1600)
 
     def trigger_manual_page_translation(self):
         """按键翻译（单页）：自动翻译运行期间失效；关闭自动翻译时激活（按一次仅译本页，再按关闭）"""
@@ -7566,7 +7872,6 @@ class SettingsWindow(QWidget):
         self._manual_page_active = True
         self._abort_active_worker()
         self.overlay.clear_labels()
-        self.overlay.set_user_hidden(False)
         if self.mode == 'fullscreen':
             self.overlay.set_fullscreen()
         reset_dedup_state()
@@ -7616,9 +7921,12 @@ class SettingsWindow(QWidget):
             self.overlay.set_fullscreen()
         self.hide()
 
-        self.tray.showMessage(
-            tr('Foxo'), tr('翻译已开始，设置窗口已隐藏\n右键托盘图标可恢复'),
-            QSystemTrayIcon.Information, 3000
+        self._show_toast(
+            tr('翻译已开始'),
+            tr('主窗口已隐藏，点击此弹窗或托盘图标可恢复'),
+            tone='success',
+            duration_ms=3000,
+            on_click=self.restore_from_tray,
         )
         self._last_frame_hash = None
         self._pending_change_frames = 0  # 连续变化帧计数
@@ -7688,6 +7996,11 @@ class SettingsWindow(QWidget):
         self._last_window_rect = None
         # 重置去重状态，避免下次启动时误判为"内容无变化"
         reset_dedup_state()
+        if _release_wgc_capture is not None:
+            try:
+                _release_wgc_capture()
+            except Exception:
+                pass
         self.overlay.hide_overlay()
         self.show()
         self.activateWindow()
@@ -7758,7 +8071,7 @@ class SettingsWindow(QWidget):
         if not self.running:
             self._recheck_pending = False
             return
-        if self._recheck_pending and self.running and not self.overlay.is_user_hidden():
+        if self._recheck_pending and self.running:
             self._recheck_pending = False
             self._last_dispatch_ts = 0.0
             if hasattr(self, 'timer') and self.timer is not None:
@@ -7794,13 +8107,34 @@ class SettingsWindow(QWidget):
     def _on_poll_timer(self):
         self.check_and_dispatch(async_capture=True)
 
+    def _on_recording_mode_changed(self, enabled: bool):
+        """响应开发者「允许录屏（演示模式）」开关变化，立即同步覆盖层防截屏属性与 WGC 会话"""
+        if hasattr(self, 'overlay') and self.overlay is not None:
+            self.overlay.sync_capture_affinity()
+        if not enabled and _release_wgc_capture is not None:
+            try:
+                _release_wgc_capture()
+            except Exception:
+                pass
+
     @staticmethod
-    def _capture_precheck_frame(mode, initial_rect, use_dxgi_pre, allow_unchanged):
+    def _capture_precheck_frame(mode, initial_rect, use_dxgi_pre, allow_unchanged, target_hwnd=None, use_wgc=False):
         """在独立线程或同步测试路径抓取预检帧并计算帧哈希（区分 DXGI 静止无新帧与异常回退）"""
         img = None
         if mode == 'window' and initial_rect is not None:
             wx, wy, ww, wh = initial_rect
-            if use_dxgi_pre:
+            if use_wgc and target_hwnd and _capture_window_wgc_ex is not None:
+                try:
+                    st, img = _capture_window_wgc_ex(
+                        target_hwnd, initial_rect, allow_unchanged=allow_unchanged
+                    )
+                    if st == 'unchanged' and allow_unchanged:
+                        return 'unchanged', None, None
+                    if st != 'ok':
+                        img = None
+                except Exception:
+                    img = None
+            if img is None and use_dxgi_pre:
                 if _capture_region_dxgi_ex is not None:
                     try:
                         st, img = _capture_region_dxgi_ex(wx, wy, ww, wh)
@@ -7821,7 +8155,16 @@ class SettingsWindow(QWidget):
                 except Exception:
                     return 'error', None, None
         else:
-            if use_dxgi_pre:
+            if use_wgc and _capture_fullscreen_wgc_ex is not None:
+                try:
+                    st, img = _capture_fullscreen_wgc_ex(allow_unchanged=allow_unchanged)
+                    if st == 'unchanged' and allow_unchanged:
+                        return 'unchanged', None, None
+                    if st != 'ok':
+                        img = None
+                except Exception:
+                    img = None
+            if img is None and use_dxgi_pre:
                 if _capture_fullscreen_dxgi_ex is not None:
                     try:
                         st, img = _capture_fullscreen_dxgi_ex()
@@ -7901,15 +8244,12 @@ class SettingsWindow(QWidget):
         if (gen != getattr(self, '_precheck_gen', 0)
                 or getattr(self, '_closing', False)
                 or not self.running
-                or self.overlay.is_user_hidden()
                 or (self.worker and self.worker.isRunning())):
             return
         self._apply_precheck_result(status, img, cur_hash, initial_rect)
 
     def check_and_dispatch(self, async_capture=False):
         if not self.running:
-            return
-        if self.overlay.is_user_hidden():
             return
 
         initial_rect = None
@@ -7945,6 +8285,7 @@ class SettingsWindow(QWidget):
 
         if not is_subtitle_mode and config.get('frame_hash', True):
             use_dxgi_pre = (_DXGI_AVAILABLE and config.get('capture_engine', 'dxgi') == 'dxgi')
+            use_wgc_pre = bool(config.get('allow_screen_recording', False))
             if self.mode == 'window' and self.target_hwnd:
                 wx, wy, ww, wh = window_rect or get_window_rect(self.target_hwnd)
                 if ww <= 0 or wh <= 0:
@@ -7966,13 +8307,15 @@ class SettingsWindow(QWidget):
                 self._precheck_inflight = True
                 gen = getattr(self, '_precheck_gen', 0)
                 mode_snap = self.mode
+                hwnd_snap = self.target_hwnd
                 pool = self._ensure_precheck_pool()
 
                 def _bg_capture():
                     st, im, ch = 'error', None, None
                     try:
                         st, im, ch = self._capture_precheck_frame(
-                            mode_snap, initial_rect, use_dxgi_pre, allow_unchanged
+                            mode_snap, initial_rect, use_dxgi_pre, allow_unchanged,
+                            target_hwnd=hwnd_snap, use_wgc=use_wgc_pre,
                         )
                     except Exception:
                         st, im, ch = 'error', None, None
@@ -7987,7 +8330,8 @@ class SettingsWindow(QWidget):
                 return
 
             st, img, cur_hash = self._capture_precheck_frame(
-                self.mode, initial_rect, use_dxgi_pre, allow_unchanged
+                self.mode, initial_rect, use_dxgi_pre, allow_unchanged,
+                target_hwnd=self.target_hwnd, use_wgc=use_wgc_pre,
             )
             if st == 'error':
                 return
@@ -8107,16 +8451,41 @@ class SettingsWindow(QWidget):
             if not self.running:
                 self.status_dot.set_state(False)
             self._sync_tray_menu_state()
-        if ((self.running or was_manual_active) and not self.isVisible()
-                and hasattr(self, 'tray') and self.tray is not None):
+        if ((self.running or was_manual_active) and not self.isVisible()):
             last_msg, last_ts = getattr(self, '_last_error_toast', ('', 0.0))
             now = time.monotonic()
             if msg != last_msg or (now - last_ts) >= 15.0:
                 self._last_error_toast = (msg, now)
-                self.tray.showMessage(
-                    tr('Foxo 翻译失败'), msg[:160],
-                    QSystemTrayIcon.Warning, 5000,
+                self._show_toast(
+                    tr('Foxo 翻译失败'),
+                    msg[:160],
+                    tone='error',
+                    duration_ms=5000,
+                    on_click=self.restore_from_tray,
                 )
+
+    def _show_toast(self, title: str, message: str = '', tone: str = 'info',
+                    duration_ms: int = 2600, on_click=None):
+        toast = getattr(self, '_toast', None)
+        if toast is None:
+            icon = getattr(self, 'logo_icon_tight', None) or getattr(self, 'logo_icon', None)
+            toast = FoxoToastPopup(logo_icon=icon)
+            self._toast = toast
+        if self.testAttribute(Qt.WA_DontShowOnScreen):
+            toast.setAttribute(Qt.WA_DontShowOnScreen, True)
+        toast.show_toast(
+            title=title,
+            message=message,
+            tone=tone,
+            duration_ms=duration_ms,
+            on_click=on_click,
+        )
+        return toast
+
+    def _open_about_from_toast(self):
+        self.open_settings_from_tray()
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            self.settings_panel._switch_tab('about')
 
     def toggle_main_window_visibility(self):
         if self.isVisible() and not self.isMinimized():
@@ -8128,6 +8497,14 @@ class SettingsWindow(QWidget):
         self.restore_from_tray()
         self._show_settings()
 
+    def minimize_window(self):
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            self.settings_panel.cancel_hotkey_recording()
+        if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
+            self._trans_mode_tooltip.hide_popup()
+        self.showMinimized()
+        self._sync_tray_menu_state()
+
     def minimize_to_tray(self):
         if hasattr(self, 'settings_panel') and self.settings_panel is not None:
             self.settings_panel.cancel_hotkey_recording()
@@ -8136,21 +8513,35 @@ class SettingsWindow(QWidget):
 
         def _after():
             self._sync_tray_menu_state()
-            if hasattr(self, 'tray') and self.tray is not None:
-                self.tray.showMessage(tr('Foxo'), tr('已最小化到托盘'),
-                                      QSystemTrayIcon.Information, 2000)
+            self._show_toast(
+                tr('已最小化到托盘'),
+                tr('点击此弹窗或托盘图标可恢复主窗口'),
+                tone='info',
+                duration_ms=2400,
+                on_click=self.restore_from_tray,
+            )
         animate_window_hide(self, drop_px=10, on_finished=_after)
 
     def restore_from_tray(self, reason=None):
         if reason == QSystemTrayIcon.Context:
             return
-        was_visible = self.isVisible() and not self.isMinimized()
+        toast = getattr(self, '_toast', None)
+        if toast is not None and toast.isVisible():
+            toast.dismiss(animate=True)
+        was_minimized = self.isMinimized()
+        was_visible = self.isVisible() and not was_minimized
         self.showNormal()
+        self.setWindowOpacity(1.0)
         self.activateWindow()
         self.raise_()
-        if not was_visible:
+        if not was_visible and not was_minimized:
             animate_window_open(self, rise_px=10)
         self._sync_tray_menu_state()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event is not None and event.type() == QEvent.WindowStateChange:
+            self._sync_tray_menu_state()
 
     def _maybe_auto_check_update(self):
         if getattr(self, '_closing', False):
@@ -8165,12 +8556,13 @@ class SettingsWindow(QWidget):
     def _on_background_update_noticed(self, info):
         if getattr(self, '_closing', False) or info is None or not getattr(info, 'has_update', False):
             return
-        if not self.isVisible() and hasattr(self, 'tray') and self.tray is not None:
-            self.tray.showMessage(
+        if not self.isVisible():
+            self._show_toast(
                 tr('发现 Foxo 新版本 v{ver}', ver=info.latest_version),
-                tr('点击托盘图标打开主窗口，在设置「关于」页可查看更新公告并一键自动更新。'),
-                QSystemTrayIcon.Information,
-                5000,
+                tr('点击打开设置「关于」页，查看更新公告并一键自动更新'),
+                tone='info',
+                duration_ms=6000,
+                on_click=self._open_about_from_toast,
             )
 
     def _relaunch_as_admin(self):
@@ -8220,6 +8612,22 @@ class SettingsWindow(QWidget):
             self.settings_panel.cancel_hotkey_recording()
         if hasattr(self, '_hotkey_mgr') and self._hotkey_mgr is not None:
             self._hotkey_mgr.unregister_all(QApplication.instance())
+        if getattr(self, '_clip_cancel_event', None) is not None:
+            abort_cancel_event(self._clip_cancel_event)
+        if getattr(self, '_clip_thread', None) is not None:
+            try:
+                if self._clip_thread.isRunning():
+                    self._clip_thread.wait(1500)
+            except Exception:
+                pass
+            self._clip_thread = None
+        if getattr(self, '_clip_toast', None) is not None:
+            try:
+                self._clip_toast.close()
+            except Exception:
+                pass
+            self._clip_toast = None
+        clear_clipboard_echo()
         self.stop_translation()
         for w in list(self._retiring_workers):
             try:
@@ -8236,12 +8644,21 @@ class SettingsWindow(QWidget):
             release_camera()
         except Exception:
             pass
+        if _release_wgc_capture is not None:
+            try:
+                _release_wgc_capture()
+            except Exception:
+                pass
         save_config(config)
+        flush_logging()
         if hasattr(self, '_tray_menu') and self._tray_menu is not None:
             self._tray_menu.close()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
             self._trans_mode_tooltip.close()
+        if getattr(self, '_toast', None) is not None:
+            self._toast.dismiss(animate=False)
+            self._toast.close()
         self.tray.hide()
         self.overlay.close()
         if getattr(self, '_precheck_pool', None) is not None:

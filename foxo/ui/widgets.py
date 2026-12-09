@@ -8,13 +8,14 @@
 
 import math
 import os
+import sys
 from PySide6.QtCore import (
     Qt, QObject, QEvent, QTimer, QRect, QRectF, QPoint, QPointF, QSize, Signal, Property,
-    QPropertyAnimation, QVariantAnimation, QEasingCurve,
+    QPropertyAnimation, QVariantAnimation, QParallelAnimationGroup, QAbstractAnimation, QEasingCurve,
 )
 from PySide6.QtGui import (
     QColor, QPainter, QPen, QBrush, QLinearGradient, QFont, QFontDatabase,
-    QPainterPath, QPalette, QIcon,
+    QPainterPath, QPalette, QIcon, QGuiApplication,
 )
 from PySide6.QtWidgets import (
     QApplication, QWidget, QFrame, QAbstractButton, QPushButton, QHBoxLayout, QVBoxLayout, QLabel,
@@ -30,6 +31,7 @@ from foxo.ui.motion import (
     make_return_ease,
     make_spring_ease,
     make_press_ease,
+    make_close_ease,
     draw_animated_checkmark,
     animate_popup_fade_in,
     animate_window_open,
@@ -3259,6 +3261,11 @@ class _TrayMenuItem(QWidget):
             p.drawEllipse(QPointF(cx - 2.6, cy - 1.5), 0.9, 0.9)
             p.drawEllipse(QPointF(cx, cy - 1.5), 0.9, 0.9)
             p.drawEllipse(QPointF(cx + 2.6, cy - 1.5), 0.9, 0.9)
+        elif kind == 'clipboard':
+            p.drawRoundedRect(QRectF(cx - 4.8, cy - 4.6, 9.6, 10.6), 1.8, 1.8)
+            p.drawRoundedRect(QRectF(cx - 2.4, cy - 6.2, 4.8, 2.4), 1.0, 1.0)
+            p.drawLine(QPointF(cx - 2.4, cy - 0.5), QPointF(cx + 2.4, cy - 0.5))
+            p.drawLine(QPointF(cx - 2.4, cy + 2.5), QPointF(cx + 1.6, cy + 2.5))
         elif kind == 'quit':
             arc_r = QRectF(cx - 5.2, cy - 4.8, 10.4, 10.4)
             p.drawArc(arc_r, 128 * 16, 284 * 16)
@@ -5904,4 +5911,540 @@ class GamePackDropdownButton(QAbstractButton):
         p.drawLine(QPointF(-3.4, -1.6), QPointF(0.0, 1.8))
         p.drawLine(QPointF(0.0, 1.8), QPointF(3.4, -1.6))
         p.restore()
+        p.end()
+
+
+_TOAST_TONES = {
+    'info': {
+        'accent': '#FF9500',
+        'progress': QColor(255, 149, 0, 145),
+    },
+    'success': {
+        'accent': '#34C759',
+        'progress': QColor(52, 199, 89, 155),
+    },
+    'warning': {
+        'accent': '#FF9500',
+        'progress': QColor(255, 149, 0, 165),
+    },
+    'error': {
+        'accent': '#FF3B30',
+        'progress': QColor(255, 59, 48, 165),
+    },
+}
+
+
+class _ToastBadge(QWidget):
+    """通知弹窗左侧图标徽章（品牌信息/运行态展示 Foxo 矢量标，警告/错误展示扁平语义徽章）"""
+
+    def __init__(self, logo_icon: QIcon = None, parent=None):
+        super().__init__(parent)
+        self._logo_icon = logo_icon
+        self._tone = 'info'
+        self.setFixedSize(34, 34)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def set_logo_icon(self, logo_icon: QIcon):
+        self._logo_icon = logo_icon
+        self.update()
+
+    def set_tone(self, tone: str):
+        self._tone = tone if tone in _TOAST_TONES else 'info'
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        w, h = float(self.width()), float(self.height())
+        cx, cy = w / 2.0, h / 2.0
+
+        if self._tone in ('info', 'success'):
+            drawn = False
+            if self._logo_icon is not None and not self._logo_icon.isNull():
+                pix = self._logo_icon.pixmap(32, 32)
+                if not pix.isNull():
+                    p.drawPixmap(QRect(1, 1, 32, 32), pix)
+                    drawn = True
+            if not drawn:
+                p.setPen(Qt.NoPen)
+                p.setBrush(QBrush(QColor('#FF9500')))
+                p.drawRoundedRect(QRectF(1.0, 1.0, 32.0, 32.0), 8.5, 8.5)
+                p.setPen(QPen(QColor('#FFF4F0')))
+                p.setFont(ui_font(9.5, QFont.Bold))
+                p.drawText(QRectF(1.0, 1.0, 32.0, 32.0), Qt.AlignCenter, 'FX')
+            if self._tone == 'success':
+                dot_c = QPointF(27.0, 27.0)
+                p.setPen(Qt.NoPen)
+                p.setBrush(QBrush(QColor('#FFF4F0')))
+                p.drawEllipse(dot_c, 5.8, 5.8)
+                p.setBrush(QBrush(QColor('#34C759')))
+                p.drawEllipse(dot_c, 4.2, 4.2)
+        elif self._tone == 'warning':
+            p.setBrush(QBrush(QColor('#FAEBDD')))
+            p.setPen(QPen(QColor('#F0C999'), 1.0))
+            p.drawRoundedRect(QRectF(1.0, 1.0, 32.0, 32.0), 9.0, 9.0)
+            p.setPen(QPen(QColor('#C46A00'), 2.2, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(cx, cy - 6.2), QPointF(cx, cy + 1.4))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor('#C46A00')))
+            p.drawEllipse(QPointF(cx, cy + 5.6), 1.45, 1.45)
+        else:
+            p.setBrush(QBrush(QColor('#FDECEB')))
+            p.setPen(QPen(QColor('#F5B8B4'), 1.0))
+            p.drawRoundedRect(QRectF(1.0, 1.0, 32.0, 32.0), 9.0, 9.0)
+            p.setPen(QPen(QColor('#FF3B30'), 2.1, Qt.SolidLine, Qt.RoundCap))
+            d = 4.6
+            p.drawLine(QPointF(cx - d, cy - d), QPointF(cx + d, cy + d))
+            p.drawLine(QPointF(cx + d, cy - d), QPointF(cx - d, cy + d))
+        p.end()
+
+
+class _ToastCloseButton(QAbstractButton):
+    """通知弹窗右上角轻量关闭按钮"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._hover_p = 0.0
+        self.setFixedSize(24, 24)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setCursor(Qt.PointingHandCursor)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(120)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    def _get_hp(self):
+        return self._hover_p
+
+    def _set_hp(self, v):
+        self._hover_p = float(v)
+        self.update()
+
+    hoverProgress = Property(float, _get_hp, _set_hp)
+
+    def _animate_hover(self, target: float):
+        if is_headless_or_hidden(self):
+            self._hover_anim.stop()
+            self._hover_p = float(target)
+            self.update()
+            return
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_p)
+        self._hover_anim.setEndValue(float(target))
+        self._hover_anim.start()
+
+    def enterEvent(self, event):
+        self._animate_hover(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._animate_hover(0.0)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        if self._hover_p > 0.01:
+            bg = QColor('#F3E3DC')
+            bg.setAlpha(int(round(255 * self._hover_p)))
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(bg))
+            p.drawEllipse(QPointF(cx, cy), 10.5, 10.5)
+        fg = _lerp_color(QColor('#8A827C'), QColor('#1D1D1F'), self._hover_p)
+        p.setPen(QPen(fg, 1.6, Qt.SolidLine, Qt.RoundCap))
+        d = 3.8
+        p.drawLine(QPointF(cx - d, cy - d), QPointF(cx + d, cy + d))
+        p.drawLine(QPointF(cx + d, cy - d), QPointF(cx - d, cy + d))
+        p.end()
+
+
+class FoxoToastPopup(QWidget):
+    """Foxo 自绘暖瓷扁平桌面浮动通知弹窗（无焦点不抢游戏、防截屏自捕获、悬停暂停倒计时）"""
+
+    SHADOW_MARGIN = 14
+    BORDER_RADIUS = 14
+    CARD_WIDTH = 332
+    SCREEN_MARGIN_X = 16
+    SCREEN_MARGIN_Y = 16
+
+    def __init__(self, logo_icon: QIcon = None, parent=None):
+        super().__init__(parent)
+        from foxo.i18n import tr
+
+        self._logo_icon = logo_icon
+        self._tone = 'info'
+        self._title_text = ''
+        self._body_text = ''
+        self._duration_ms = 2600
+        self._on_click = None
+        self._hover_p = 0.0
+        self._progress = 1.0
+        self._hovered = False
+        self._dismissing = False
+        self._win32_configured = False
+        self._target_pos = QPoint(0, 0)
+        self._slide_anim = None
+        self._progress_anim = None
+
+        self.setObjectName('foxoToastPopup')
+        self.setWindowFlags(
+            Qt.Tool
+            | Qt.FramelessWindowHint
+            | Qt.WindowStaysOnTopHint
+            | Qt.WindowDoesNotAcceptFocus
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setMouseTracking(True)
+        self.setFixedWidth(self.CARD_WIDTH + self.SHADOW_MARGIN * 2)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+        sm = self.SHADOW_MARGIN
+        root = QHBoxLayout(self)
+        root.setContentsMargins(sm + 18, sm + 13, sm + 12, sm + 16)
+        root.setSpacing(12)
+
+        self._badge = _ToastBadge(logo_icon=logo_icon, parent=self)
+        root.addWidget(self._badge, 0, Qt.AlignVCenter)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(3)
+        text_col.addStretch(1)
+
+        self._title_lbl = QLabel('')
+        self._title_lbl.setFont(ui_font(10.5, QFont.Bold))
+        self._title_lbl.setStyleSheet('color: #1D1D1F; background: transparent;')
+        self._title_lbl.setWordWrap(True)
+        self._title_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        text_col.addWidget(self._title_lbl)
+
+        self._body_lbl = QLabel('')
+        self._body_lbl.setFont(ui_font(9.5, QFont.Medium))
+        self._body_lbl.setStyleSheet('color: #57534E; background: transparent;')
+        self._body_lbl.setWordWrap(True)
+        self._body_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        text_col.addWidget(self._body_lbl)
+        text_col.addStretch(1)
+
+        root.addLayout(text_col, 1)
+
+        self._close_btn = _ToastCloseButton(self)
+        self._close_btn.setToolTip(tr('关闭通知'))
+        self._close_btn.clicked.connect(lambda: self.dismiss(animate=True))
+        root.addWidget(self._close_btn, 0, Qt.AlignTop)
+
+    def _get_hp(self):
+        return self._hover_p
+
+    def _set_hp(self, v):
+        self._hover_p = float(v)
+        self.update()
+
+    hoverProgress = Property(float, _get_hp, _set_hp)
+
+    def _stop_slide_anim(self):
+        if self._slide_anim is not None:
+            try:
+                self._slide_anim.stop()
+            except Exception:
+                pass
+            self._slide_anim = None
+
+    def _stop_progress_anim(self):
+        if self._progress_anim is not None:
+            try:
+                self._progress_anim.stop()
+            except Exception:
+                pass
+            self._progress_anim = None
+
+    def _compute_target_pos(self) -> QPoint:
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            return QPoint(0, 0)
+        avail = screen.availableGeometry()
+        tx = avail.right() - self.width() + self.SHADOW_MARGIN - self.SCREEN_MARGIN_X + 1
+        ty = avail.bottom() - self.height() + self.SHADOW_MARGIN - self.SCREEN_MARGIN_Y + 1
+        return QPoint(max(avail.left(), tx), max(avail.top(), ty))
+
+    def show_toast(
+        self,
+        title: str,
+        message: str = '',
+        tone: str = 'info',
+        duration_ms: int = 2600,
+        on_click=None,
+    ):
+        from foxo.i18n import tr
+
+        was_visible = self.isVisible() and not self._dismissing
+        self._stop_slide_anim()
+        self._stop_progress_anim()
+        self._dismissing = False
+
+        self._tone = tone if tone in _TOAST_TONES else 'info'
+        self._title_text = str(title or '')
+        self._body_text = str(message or '')
+        self._duration_ms = max(0, int(duration_ms))
+        self._on_click = on_click if callable(on_click) else None
+        self._progress = 1.0
+
+        self._badge.set_tone(self._tone)
+        self._title_lbl.setText(self._title_text)
+        self._body_lbl.setText(self._body_text)
+        self._body_lbl.setVisible(bool(self._body_text))
+        self._close_btn.setToolTip(tr('关闭通知'))
+        self.setCursor(Qt.PointingHandCursor if self._on_click is not None else Qt.ArrowCursor)
+
+        self.layout().activate()
+        self.adjustSize()
+        min_h = 64 + self.SHADOW_MARGIN * 2
+        hint_h = max(min_h, self.sizeHint().height())
+        self.setFixedHeight(hint_h)
+
+        self._target_pos = self._compute_target_pos()
+        headless = is_headless_or_hidden(self)
+
+        if headless:
+            self.move(self._target_pos)
+            self.setWindowOpacity(1.0)
+            self.show()
+            self.update()
+            return
+
+        if not was_visible:
+            start_pos = QPoint(self._target_pos.x(), self._target_pos.y() + 12)
+            self.move(start_pos)
+            self.setWindowOpacity(0.0)
+            self.show()
+            self.raise_()
+        else:
+            self.move(self._target_pos)
+            self.setWindowOpacity(1.0)
+            self.raise_()
+
+        if sys.platform == 'win32' and not self._win32_configured:
+            try:
+                from foxo.capture import configure_non_activating_popup
+                configure_non_activating_popup(self, exclude_from_capture=True)
+                self._win32_configured = True
+            except Exception:
+                pass
+
+        if not was_visible:
+            profile = current_motion_profile()
+            dur = max(120, profile.tab_ms - 40)
+            group = QParallelAnimationGroup(self)
+            fade = QPropertyAnimation(self, b'windowOpacity', group)
+            fade.setDuration(dur)
+            fade.setStartValue(0.0)
+            fade.setEndValue(1.0)
+            fade.setEasingCurve(make_ease_out())
+            group.addAnimation(fade)
+
+            move_anim = QPropertyAnimation(self, b'pos', group)
+            move_anim.setDuration(dur + 20)
+            move_anim.setStartValue(QPoint(self._target_pos.x(), self._target_pos.y() + 12))
+            move_anim.setEndValue(self._target_pos)
+            move_anim.setEasingCurve(make_ease_out())
+            group.addAnimation(move_anim)
+
+            def _enter_done():
+                self.setWindowOpacity(1.0)
+                self._slide_anim = None
+
+            group.finished.connect(_enter_done)
+            self._slide_anim = group
+            group.start()
+
+        if self._duration_ms > 0:
+            prog = QVariantAnimation(self)
+            prog.setDuration(self._duration_ms)
+            prog.setStartValue(1.0)
+            prog.setEndValue(0.0)
+            prog.setEasingCurve(QEasingCurve.Linear)
+            prog.valueChanged.connect(self._on_progress_changed)
+            prog.finished.connect(self._on_auto_dismiss_timeout)
+            self._progress_anim = prog
+            prog.start()
+            if self._hovered:
+                prog.pause()
+
+        self.update()
+
+    def _on_progress_changed(self, value):
+        self._progress = float(value)
+        self.update()
+
+    def _on_auto_dismiss_timeout(self):
+        self._progress_anim = None
+        self.dismiss(animate=True)
+
+    def dismiss(self, animate: bool = True):
+        self._stop_progress_anim()
+        if not animate:
+            self._stop_slide_anim()
+            self._dismissing = False
+            self.hide()
+            self.setWindowOpacity(1.0)
+            return
+        if not self.isVisible() or self._dismissing:
+            return
+        if is_headless_or_hidden(self):
+            self._stop_slide_anim()
+            self._dismissing = False
+            self.hide()
+            self.setWindowOpacity(1.0)
+            return
+
+        self._stop_slide_anim()
+        self._dismissing = True
+        start_pos = self.pos()
+        end_pos = QPoint(start_pos.x(), start_pos.y() + 8)
+
+        group = QParallelAnimationGroup(self)
+        fade = QPropertyAnimation(self, b'windowOpacity', group)
+        fade.setDuration(140)
+        fade.setStartValue(float(self.windowOpacity()))
+        fade.setEndValue(0.0)
+        fade.setEasingCurve(make_close_ease())
+        group.addAnimation(fade)
+
+        move_anim = QPropertyAnimation(self, b'pos', group)
+        move_anim.setDuration(140)
+        move_anim.setStartValue(start_pos)
+        move_anim.setEndValue(end_pos)
+        move_anim.setEasingCurve(make_close_ease())
+        group.addAnimation(move_anim)
+
+        def _exit_done():
+            self._dismissing = False
+            self._slide_anim = None
+            self.hide()
+            self.move(self._target_pos)
+            self.setWindowOpacity(1.0)
+
+        group.finished.connect(_exit_done)
+        self._slide_anim = group
+        group.start()
+
+    def _animate_hover(self, target: float):
+        if is_headless_or_hidden(self):
+            self._hover_anim.stop()
+            self._hover_p = float(target)
+            self.update()
+            return
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_p)
+        self._hover_anim.setEndValue(float(target))
+        self._hover_anim.start()
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self._animate_hover(1.0)
+        if self._progress_anim is not None and self._progress_anim.state() == QAbstractAnimation.Running:
+            self._progress_anim.pause()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self._animate_hover(0.0)
+        if (
+            not self._dismissing
+            and self._progress_anim is not None
+            and self._progress_anim.state() == QAbstractAnimation.Paused
+        ):
+            self._progress_anim.resume()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            cb = self._on_click
+            self.dismiss(animate=True)
+            if callable(cb):
+                cb()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+
+        w, h = self.width(), self.height()
+        m = self.SHADOW_MARGIN
+        r = self.BORDER_RADIUS
+
+        # 清除透明底，防止 Windows 分层窗口残影
+        p.setCompositionMode(QPainter.CompositionMode_Clear)
+        p.fillRect(self.rect(), Qt.transparent)
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+
+        card_rect = QRect(m, m, w - 2 * m, h - 2 * m)
+        layers = [
+            (10, 0.09),
+            (8, 0.14),
+            (6, 0.20),
+            (4, 0.28),
+            (2, 0.36),
+            (1, 0.25),
+        ]
+        for expand, alpha in layers:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(29, 29, 31, int(24 * alpha))))
+            sr = card_rect.adjusted(-expand, -expand + 3, expand, expand + 3)
+            p.drawRoundedRect(sr, r + expand * 0.45, r + expand * 0.45)
+
+        bg = _lerp_color(QColor('#FFF4F0'), QColor('#FDF8F5'), self._hover_p)
+        bd = _lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p)
+        p.setBrush(QBrush(bg))
+        p.setPen(QPen(bd, 1.0))
+        p.drawRoundedRect(QRectF(card_rect), float(r), float(r))
+
+        tone_spec = _TOAST_TONES.get(self._tone, _TOAST_TONES['info'])
+        accent = QColor(tone_spec['accent'])
+
+        # 左侧圆角语义指示条
+        ind_h = min(42.0, max(20.0, float(card_rect.height()) - 26.0))
+        ind_rect = QRectF(
+            float(card_rect.left()) + 6.0,
+            float(card_rect.top()) + (float(card_rect.height()) - ind_h) / 2.0,
+            3.0,
+            ind_h,
+        )
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(accent))
+        p.drawRoundedRect(ind_rect, 1.5, 1.5)
+
+        # 底部自动关闭细进度条
+        if self._duration_ms > 0:
+            track_w = max(20.0, float(card_rect.width()) - 28.0)
+            track_rect = QRectF(
+                float(card_rect.left()) + 14.0,
+                float(card_rect.bottom()) - 6.0,
+                track_w,
+                2.2,
+            )
+            p.setBrush(QBrush(QColor(234, 218, 211, 150)))
+            p.drawRoundedRect(track_rect, 1.1, 1.1)
+
+            prog_ratio = max(0.0, min(1.0, float(self._progress)))
+            if prog_ratio > 0.005:
+                fill_rect = QRectF(
+                    track_rect.left(),
+                    track_rect.top(),
+                    track_w * prog_ratio,
+                    track_rect.height(),
+                )
+                p.setBrush(QBrush(tone_spec['progress']))
+                p.drawRoundedRect(fill_rect, 1.1, 1.1)
+
         p.end()

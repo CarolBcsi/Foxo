@@ -587,46 +587,6 @@ def translate_deepl(text, src='en', dest='zh-CN', api_key=''):
     return None
 
 
-_EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-
-
-def is_valid_email(email):
-    """基础邮箱格式校验（用于 MyMemory de 参数，防止非法格式触发 403）"""
-    return bool(email and _EMAIL_RE.match(email.strip()))
-
-
-def translate_mymemory(text, src='en', dest='zh-CN', email=None):
-    """MyMemory 免费翻译（匿名 5,000 字符/天；附带有效邮箱 de 参数可升至 50,000 字符/天）"""
-    src_code = 'ja' if src == 'auto' else LANG_MAP.get(src, src)
-    dest_code = LANG_MAP.get(dest, dest)
-    url = 'https://api.mymemory.translated.net/get'
-    params = {'q': text, 'langpair': f'{src_code}|{dest_code}'}
-
-    if email is None:
-        email = (config.get('mymemory') or {}).get('email', '')
-    email = (email or '').strip()
-    if is_valid_email(email):
-        params['de'] = email
-
-    try:
-        resp = _session.get(url, params=params, timeout=10)
-        result = resp.json()
-        status = result.get('responseStatus', 200)
-        if result.get('quotaFinished') or str(status) != '200':
-            details = result.get('responseDetails') or result.get('responseData', {}).get('translatedText', '')
-            print(f'[translate_mymemory] 限流或异常 (status={status}): {details}')
-            return None
-        if 'responseData' in result and 'translatedText' in result['responseData']:
-            translated = result['responseData']['translatedText']
-            if isinstance(translated, str) and translated.upper().startswith('MYMEMORY WARNING:'):
-                print(f'[translate_mymemory] 额度已用尽: {translated}')
-                return None
-            return translated
-    except Exception as e:
-        print(f'[translate_mymemory] 失败: {e}')
-    return None
-
-
 def translate_youdao(text, src='en', dest='zh-CN', appid='', secret=''):
     """有道翻译（免费额度：48 万字符/月，国内速度快、稳定）"""
     if not appid or not secret:
@@ -666,29 +626,6 @@ def translate_youdao(text, src='en', dest='zh-CN', appid='', secret=''):
             print(f'[translate_youdao] 错误码: {result.get("errorCode")}')
     except Exception as e:
         print(f'[translate_youdao] 失败: {e}')
-    return None
-
-
-def translate_google_free(text, src='en', dest='zh-CN'):
-    """Google 免费翻译（需代理）"""
-    src_code = 'auto' if src == 'auto' else LANG_MAP.get(src, src)
-    dest_code = LANG_MAP.get(dest, dest)
-    url = 'https://translate.googleapis.com/translate_a/single'
-    params = {
-        'client': 'gtx',
-        'sl': src_code,
-        'tl': dest_code,
-        'dt': 't',
-        'q': text,
-    }
-    try:
-        resp = _session.get(url, params=params, timeout=10,
-                            headers={'User-Agent': 'Mozilla/5.0'})
-        result = resp.json()
-        if result and result[0]:
-            return ''.join(seg[0] for seg in result[0] if seg[0])
-    except Exception as e:
-        print(f'[translate_google_free] 失败: {e}')
     return None
 
 
@@ -1536,14 +1473,6 @@ PROVIDERS = {
         'name': 'DeepL', 'func': translate_deepl, 'needs_key': True,
         'desc': '翻译质量高，需注册 API Key，免费 50万字符/月',
     },
-    'mymemory': {
-        'name': 'MyMemory 免费', 'func': translate_mymemory, 'needs_key': False,
-        'desc': '无需配置即用（匿名 5,000 字符/天，填邮箱可免费升至 50,000 字符/天）',
-    },
-    'google_free': {
-        'name': 'Google 免费（需代理）', 'func': translate_google_free, 'needs_key': False,
-        'desc': '翻译质量好，但国内不可用，需自备代理',
-    },
 }
 
 
@@ -1651,7 +1580,7 @@ def translate_one(text, src='ja', dest='zh-CN', provider=None):
     if not sentences:
         return text
 
-    provider_key = provider or config.get('translation_source', 'mymemory')
+    provider_key = provider or config.get('translation_source', 'ai')
 
     if provider_key == 'ai':
         ai_cfg = config.get('ai', {})
@@ -1663,11 +1592,9 @@ def translate_one(text, src='ja', dest='zh-CN', provider=None):
             translated_parts = []
             for s in sentences:
                 r = translate_ai(s, src, dest, api_key=api_key, base_url=base_url, model=model)
-                if not r:
-                    r = translate_mymemory(s, src, dest) or s
-                translated_parts.append(r)
+                translated_parts.append(r or s)
         else:
-            translated_parts = [_translate_single_sentence(s, src, dest, 'mymemory') for s in sentences]
+            translated_parts = list(sentences)
 
     elif provider_key in ('baidu', 'youdao', 'deepl'):
         translated_parts = [_translate_single_sentence(s, src, dest, provider_key) for s in sentences]
@@ -1724,11 +1651,11 @@ def _translate_deepl_batch(texts, src='ja', dest='zh-CN', api_key=''):
     return None
 
 
-def translate_batch_non_ai(texts, src='ja', dest='zh-CN', provider='mymemory'):
+def translate_batch_non_ai(texts, src='ja', dest='zh-CN', provider=None):
     """非 AI 翻译源批量合并请求（降低 HTTP 往返次数），按行数校验失败自动回退逐条翻译"""
     if not texts:
         return []
-    provider_key = provider or config.get('translation_source', 'mymemory')
+    provider_key = provider or config.get('translation_source', 'ai')
     out = [None] * len(texts)
 
     # 先命中精确词典与线程安全 LRU 内存缓存
@@ -1747,7 +1674,7 @@ def translate_batch_non_ai(texts, src='ja', dest='zh-CN', provider='mymemory'):
                 _translate_cache.move_to_end(ckey)
                 out[idx] = _translate_cache[ckey]
                 continue
-        if provider_key in ('baidu', 'youdao', 'deepl', 'google_free') and '\n' not in t and len(t) <= 400:
+        if provider_key in ('baidu', 'youdao', 'deepl') and '\n' not in t and len(t) <= 400:
             batch_candidates.append((idx, t))
         else:
             out[idx] = translate_one(t, src, dest, provider=provider_key)
@@ -1802,8 +1729,10 @@ def translate_batch_non_ai(texts, src='ja', dest='zh-CN', provider='mymemory'):
 
 
 def _translate_single_sentence(sentence, src, dest, provider_key):
-    """翻译单个句子，带回退逻辑"""
-    prov = PROVIDERS.get(provider_key, PROVIDERS['mymemory'])
+    """翻译单个句子"""
+    prov = PROVIDERS.get(provider_key)
+    if not prov:
+        return sentence
     func = prov['func']
 
     if provider_key == 'baidu':
@@ -1821,8 +1750,6 @@ def _translate_single_sentence(sentence, src, dest, provider_key):
     else:
         r = func(sentence, src, dest)
 
-    if not r and provider_key != 'mymemory':
-        r = translate_mymemory(sentence, src, dest)
     if not r:
         r = sentence
     return r

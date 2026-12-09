@@ -29,6 +29,9 @@ _REPO_SEGMENT_RE = re.compile(r'^[A-Za-z0-9_.-]+$')
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
 _VERSION_SPLIT_RE = re.compile(r'[^0-9A-Za-z]+')
 
+DEFAULT_RELEASE_ASSET_NAME = 'Foxo-Setup.exe'
+FOXO_INSTALLER_TRAILER_MAGIC = b'FOXOSFX1'
+
 
 @dataclass
 class UpdateInfo:
@@ -168,8 +171,27 @@ def is_newer_version(latest: str, current: str) -> bool:
     return _parse_prerelease_key(pre_l) > _parse_prerelease_key(pre_c)
 
 
+def is_installer_asset(file_path_or_name: str) -> bool:
+    """判断更新包是否为 Foxo 安装程序（按文件名关键字或尾部 FOXOSFX1 魔数识别）。"""
+    raw = str(file_path_or_name or '').strip()
+    if not raw:
+        return False
+    base = os.path.basename(raw).lower()
+    if base.endswith('.exe') and ('setup' in base or 'installer' in base):
+        return True
+    try:
+        if os.path.isfile(raw) and os.path.getsize(raw) >= len(FOXO_INSTALLER_TRAILER_MAGIC):
+            with open(raw, 'rb') as f:
+                f.seek(-len(FOXO_INSTALLER_TRAILER_MAGIC), os.SEEK_END)
+                if f.read(len(FOXO_INSTALLER_TRAILER_MAGIC)) == FOXO_INSTALLER_TRAILER_MAGIC:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def select_release_asset(assets: list) -> dict | None:
-    """按优先级筛选 Windows 更新包资源：foxo*.exe -> *.exe -> foxo*.zip -> *.zip。"""
+    """按优先级筛选 Windows 更新包：foxo*setup*.exe -> *setup*.exe -> foxo*.exe -> *.exe -> foxo*.zip -> *.zip。"""
     if not isinstance(assets, list):
         return None
     valid = [
@@ -184,10 +206,13 @@ def select_release_asset(assets: list) -> dict | None:
     def _priority(asset):
         name = str(asset.get('name') or '').lower()
         is_foxo = 'foxo' in name
+        is_setup = ('setup' in name) or ('installer' in name)
         if name.endswith('.exe'):
-            return (0 if is_foxo else 1, len(name))
-        if name.endswith('.zip'):
+            if is_setup:
+                return (0 if is_foxo else 1, len(name))
             return (2 if is_foxo else 3, len(name))
+        if name.endswith('.zip'):
+            return (4 if is_foxo else 5, len(name))
         return (99, len(name))
 
     ranked = sorted(valid, key=_priority)
@@ -324,7 +349,7 @@ def _parse_releases_atom(
     latest_ver = tag.lstrip('vV').strip() or tag
     has_update = is_newer_version(latest_ver, cur_ver)
     rel_url = link_href or f'{GITHUB_WEB_BASE.rstrip("/")}/{slug}/releases/tag/{tag}'
-    asset_url = f'{GITHUB_WEB_BASE.rstrip("/")}/{slug}/releases/download/{tag}/Foxo.exe'
+    asset_url = f'{GITHUB_WEB_BASE.rstrip("/")}/{slug}/releases/download/{tag}/{DEFAULT_RELEASE_ASSET_NAME}'
 
     return UpdateInfo(
         status='update_available' if has_update else 'up_to_date',
@@ -335,7 +360,7 @@ def _parse_releases_atom(
         release_notes=notes,
         published_at=updated,
         release_url=rel_url,
-        asset_name='Foxo.exe',
+        asset_name=DEFAULT_RELEASE_ASSET_NAME,
         asset_url=asset_url,
         asset_size=0,
         source_type='mirror',
@@ -352,7 +377,7 @@ def check_for_updates(
     session=None,
 ) -> UpdateInfo:
     """检查更新：默认先请求 GitHub 官方源，网络异常或限流时自动切换镜像源。"""
-    cur_ver = (current_version or __version__ or '0.4.0').strip()
+    cur_ver = (current_version or __version__ or '0.5.0').strip()
     slug = get_github_repo(repo)
     if not slug:
         return UpdateInfo(
@@ -598,6 +623,32 @@ def prepare_windows_exe_update(
     stage_root = os.path.abspath(staging_dir or os.path.join(APP_DIR, '_update'))
     os.makedirs(stage_root, exist_ok=True)
 
+    bat_path = os.path.join(stage_root, 'apply_update.bat')
+    bat_encoding = locale.getpreferredencoding(False) or 'utf-8'
+
+    if is_installer_asset(src_path):
+        staged_setup = os.path.join(stage_root, 'Foxo_Setup_Update.exe')
+        if os.path.abspath(src_path) != os.path.abspath(staged_setup):
+            shutil.copy2(src_path, staged_setup)
+        with open(staged_setup, 'rb') as f:
+            if f.read(2) != b'MZ':
+                raise ValueError('更新安装程序不是有效的 Windows 可执行文件')
+        install_dir = os.path.dirname(tgt_exe)
+        # 不使用 chcp 65001 并强制 CRLF，避免 cmd.exe 解析截断命令
+        lines = [
+            '@echo off',
+            'setlocal',
+            f'set "TARGET_PID={cur_pid}"',
+            f'set "SETUP_EXE={staged_setup}"',
+            f'set "INSTALL_DIR={install_dir}"',
+            'start "" "%SETUP_EXE%" /SILENT /DIR="%INSTALL_DIR%" /WAITPID=%TARGET_PID%',
+            'del /f /q "%~f0" >NUL 2>&1',
+        ]
+        bat_text = '\r\n'.join(lines) + '\r\n'
+        with open(bat_path, 'w', encoding=bat_encoding, errors='replace', newline='') as f:
+            f.write(bat_text)
+        return bat_path, staged_setup
+
     staged_exe = os.path.join(stage_root, 'Foxo_new.exe')
     if src_path.lower().endswith('.zip'):
         with zipfile.ZipFile(src_path, 'r') as zf:
@@ -617,7 +668,6 @@ def prepare_windows_exe_update(
             raise ValueError('更新包不是有效的 Windows 可执行文件')
 
     bak_exe = tgt_exe + '.bak'
-    bat_path = os.path.join(stage_root, 'apply_update.bat')
 
     # 不使用 chcp 65001 并强制 CRLF，避免 cmd.exe 解析截断命令
     lines = [
@@ -650,11 +700,23 @@ def prepare_windows_exe_update(
         'del /f /q "%~f0" >NUL 2>&1',
     ]
     bat_text = '\r\n'.join(lines) + '\r\n'
-    bat_encoding = locale.getpreferredencoding(False) or 'utf-8'
     with open(bat_path, 'w', encoding=bat_encoding, errors='replace', newline='') as f:
         f.write(bat_text)
 
     return bat_path, staged_exe
+
+
+def cleanup_stale_update_dir(app_dir: str | None = None) -> bool:
+    """清理上次自动更新遗留的 _update 临时目录，避免长期占用磁盘空间。"""
+    root = os.path.abspath(app_dir or APP_DIR)
+    update_dir = os.path.join(root, '_update')
+    if not os.path.isdir(update_dir):
+        return False
+    try:
+        shutil.rmtree(update_dir, ignore_errors=False)
+        return True
+    except OSError:
+        return False
 
 
 def launch_update_script(bat_path: str):

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Foxo 使用教程 - 零注入实时游戏 UI 翻译工具</title>
-  <meta name="description" content="Foxo 便携版下载安装、离线本地翻译与阿里云百炼 Qwen / DeepSeek API 配置单页教程。" />
+  <meta name="description" content="Foxo 安装程序下载安装、离线本地翻译、阿里云百炼 Qwen / DeepSeek API 配置、多游戏专属词库包制作、F10 游戏聊天中译日与脱敏运行日志导出单页教程。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='2' y='2' width='96' height='96' rx='24' fill='%23FFF4F0'/%3E%3Crect x='6.8' y='6.8' width='86.4' height='86.4' rx='21.5' ry='21.5' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M 24.4 43.6 L 24.4 26.0 Q 24.4 22.4 28.0 22.4 L 42.4 22.4 M 24.4 33.2 L 39.4 33.2' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='56.8' y='22.4' width='20.0' height='21.2' rx='10.0' ry='10.0' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M 24.0 56.8 L 42.4 77.2 M 42.4 56.8 L 24.0 77.2' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='56.8' y='56.4' width='20.0' height='21.2' rx='10.0' ry='10.0' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <style>
     :root {
@@ -661,13 +661,15 @@
           <rect x="56.8" y="56.4" width="20.0" height="21.2" rx="10.0" ry="10.0" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span>Foxo 使用教程</span>
-        <span class="version-pill">v0.4.0</span>
+        <span class="version-pill">v0.5.0</span>
       </a>
       <nav class="nav-links" aria-label="页面导航">
         <a href="#install">下载安装</a>
         <a href="#offline">离线模式</a>
         <a href="#api">配置 API</a>
-        <a href="#tips">快捷键与提示</a>
+        <a href="#packs">多游戏词库</a>
+        <a href="#chat">聊天中译日</a>
+        <a href="#tips">热键与 FAQ</a>
       </nav>
     </div>
   </header>
@@ -691,19 +693,21 @@
       </div>
 
       <p class="hero-desc">
-        下载单个绿色便携程序 <code>Foxo.exe</code> 即可开箱使用，无需配置 Python 环境或额外下载模型。启动后可先用<strong>离线模式</strong>零费用翻译大部分游戏界面与词库内容；如需翻译剧情对话等全部文本，再填入 AI API 即可。
+        下载安装包 <code>Foxo-Setup.exe</code> 一键安装即可开箱使用，无需配置 Python 环境或额外下载模型。启动后可先用<strong>离线模式</strong>零费用翻译大部分游戏界面与词库内容；如需翻译剧情对话等全部文本，再接入 AI API 即可，并支持<strong>给任意游戏制作专属词库包</strong>、按 <kbd>F10</kbd> 一键将中文聊天译为自然日语以及一键导出脱敏排查日志。
       </p>
 
       <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo.exe">直接下载最新 Foxo.exe</a>
+        <a class="btn btn-primary" href="https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-Setup.exe">直接下载最新 Foxo-Setup.exe</a>
         <a class="btn btn-secondary" href="https://github.com/miaoyu2233/Foxo/releases/latest" target="_blank" rel="noopener">查看 Releases 发布页</a>
         <a class="btn btn-secondary" href="https://github.com/miaoyu2233/Foxo" target="_blank" rel="noopener">GitHub 项目主页</a>
       </div>
 
       <div class="hero-tags">
-        <span class="tag tag-accent">单文件绿色便携</span>
+        <span class="tag tag-accent">暖瓷安装程序 · 开箱即用</span>
         <span class="tag tag-success">离线模式零费用可用</span>
         <span class="tag">自带 DirectML + PP-OCRv5 模型</span>
+        <span class="tag">多游戏专属词库包</span>
+        <span class="tag">F10 聊天中译日</span>
         <span class="tag">零注入更安全</span>
       </div>
     </section>
@@ -711,20 +715,20 @@
     <section id="install" class="section-card">
       <div class="section-header">
         <span class="step-badge">STEP 01</span>
-        <h2>下载并安装 Foxo.exe</h2>
+        <h2>下载并安装 Foxo-Setup.exe</h2>
       </div>
       <p>
-        点击上方按钮从 GitHub Releases 下载最新版本的 <code>Foxo.exe</code>。程序已内置 DirectML 显卡加速运行库与日文 PP-OCRv5 识别模型，<strong>无需配置运行环境</strong>。
+        点击上方按钮从 GitHub Releases 下载最新版本的 <code>Foxo-Setup.exe</code>（约 118 MB）。安装包已内置 DirectML 显卡加速运行库与日文 PP-OCRv5 识别模型，<strong>无需配置运行环境</strong>。
       </p>
 
       <div class="info-grid">
         <div class="sub-card">
-          <h3>1. 放到独立文件夹</h3>
-          <p>建议在磁盘新建一个单独目录（例如 <code>D:\Foxo\</code>），将下载好的 <code>Foxo.exe</code> 放进去再双击运行，避免配置与缓存文件散落在桌面。</p>
+          <h3>1. 一键安装与旧版自动迁移</h3>
+          <p>双击运行 <code>Foxo-Setup.exe</code>，支持自选安装目录（如 <code>C:\Program Files\Foxo</code>）并创建桌面与开始菜单快捷方式；若从旧版 <code>v0.4.0</code> 单文件升级，安装程序会自动迁移原有的 <code>config.json</code> 与 <code>data/</code> 词库。卸载时默认保留个人配置与词库。</p>
         </div>
         <div class="sub-card">
-          <h3>2. 首次启动自动初始化</h3>
-          <p>首次打开会自动在同级目录生成 <code>data/</code> 词库、<code>config.json</code> 配置与本地缓存数据库。之后在设置页「关于」中支持直接检查并更新版本。</p>
+          <h3>2. 首次启动初始化与静默更新</h3>
+          <p>首次打开会自动在安装目录释放 <code>data/</code> 词库、<code>skills/</code> 词库制作技能与本地缓存数据库。之后在设置页「关于」中支持 GitHub 官方源与镜像源检测更新，并一键后台静默升级。</p>
         </div>
       </div>
     </section>
@@ -741,7 +745,7 @@
       <div class="info-grid">
         <div class="sub-card">
           <h3>离线模式已经包含什么</h3>
-          <p>内置通用游戏 UI 词典与《蓝色星原：旅谣》v1.6.2 专属词库包（528 条核心术语 + 1,777 条技能、灵子、装备词条、料理、奇波特性与因子、家园天赋直替），并自动匹配本地缓存过的历史译文。</p>
+          <p>内置通用游戏 UI 词典与《蓝色星原：旅谣》v1.6.2 专属词库包（528 条核心术语 + 1,777 条技能、灵子、装备词条、料理、奇波特性与因子、家园天赋直替），并自动匹配当前游戏分区下的本地缓存译文；在顶栏<strong>当前游戏</strong>下拉菜单可随时切换其他词库包。</p>
         </div>
         <div class="sub-card">
           <h3>什么时候需要继续配置 API</h3>
@@ -873,13 +877,81 @@
       </div>
     </section>
 
-    <section id="tips" class="section-card">
+    <section id="packs" class="section-card">
       <div class="section-header">
         <span class="step-badge">STEP 04</span>
+        <h2>给其他游戏制作专属词库包</h2>
+      </div>
+      <p>
+        除了内置的《蓝色星原：旅谣》词库包外，点击窗口顶部右侧的<strong>当前游戏</strong>下拉菜单，选择底部<strong>创建专属游戏</strong>（或直接进入 <strong>设置 -> 词库包</strong>），即可为任意日服 RPG、Galgame、SLG 等游戏新建或无损增量更新专属词库包。
+      </p>
+
+      <div class="info-grid">
+        <div class="sub-card">
+          <h3>方式一：软件内 AI 自动联网制作 / 更新</h3>
+          <p>已配置阿里云百炼 Qwen 或 DeepSeek API 时，输入游戏名称即可一键多阶段联网搜索并生成专属词库包（自动识别 RPG / Galgame / SLG 等品类调整策略）。已有词库支持点击「更新词库」无损增量追加新版本词条，全程支持 Token 确认、实时用量统计与中途取消保留成果。</p>
+        </div>
+        <div class="sub-card">
+          <h3>方式二：AI 编程工具制作（内置 Skill）与导入</h3>
+          <p>不想消耗 API 余额时，输入游戏名后点击<strong>复制制作提示词</strong>，粘贴给支持本地文件的 AI 编程工具（自动引用安装目录内随包释放的 <code>skills/foxo-game-pack-builder/SKILL.md</code> 直接落盘校验），再回到软件点击<strong>检测词库包</strong>或<strong>导入 JSON 文件</strong>即可启用；同时支持在词库编辑器内手动增删与单条启停。</p>
+        </div>
+      </div>
+
+      <div class="callout callout-accent">
+        <div class="callout-title">分游戏缓存隔离（换游戏不串译）</div>
+        <p>Foxo 的本地翻译缓存已按当前激活的游戏词库包自动分区隔离，每个游戏独立维护 <strong>10,000 条</strong>配额，切换不同游戏时不会互相串译或挤占缓存。如需重译某个游戏，可在 <strong>设置 -> 性能</strong> 中点击「清除当前游戏」单独清理。</p>
+      </div>
+    </section>
+
+    <section id="chat" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 05</span>
+        <h2>游戏内聊天中译日（F10 剪贴板翻译）</h2>
+      </div>
+      <p>
+        需要和日服队友或公会成员打字交流时，无需切出游戏开网页翻译器。只要处于<strong>网络翻译</strong>并配置好 AI 接口，无论是否开启自动翻译，随时都可用 <kbd>F10</kbd> 一键把中文聊天译成自然地道的游戏日语。
+      </p>
+
+      <ol class="steps-list">
+        <li class="step-item">
+          <span class="step-num">1</span>
+          <div class="step-body">
+            <strong>打好中文并复制：</strong>在游戏聊天框或任意输入处写好想发的中文，按 <code>Ctrl+C</code> 复制到剪贴板（单次上限 500 字）。
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">2</span>
+          <div class="step-body">
+            <strong>按 <kbd>F10</kbd> 后台口语翻译：</strong>鼠标旁会浮出简洁无焦点的暖瓷状态提示，软件自动结合当前游戏词库将中文译为自然日语并写回剪贴板。
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">3</span>
+          <div class="step-body">
+            <strong>直接 <code>Ctrl+V</code> 粘贴发送：</strong>看到完成提示后，直接按 <code>Ctrl+V</code> 即可把译好的日语粘贴发给队友。
+          </div>
+        </li>
+      </ol>
+
+      <div class="info-grid">
+        <div class="sub-card">
+          <h3>两档口语语气与游戏词库对齐</h3>
+          <p>在 <strong>设置 -> 快捷键</strong> 中可切换<strong>礼貌</strong>（默认，适合野队与陌生玩家）或<strong>口语</strong>（适合熟人与公会聊天）。翻译时自动反向召回当前游戏词库中的角色、技能与道具日文原名；若翻译源选的是百炼 <code>qwen-mt</code>，会自动借用同 Key 的 <code>qwen-flash</code> 输出自然口语。</p>
+        </div>
+        <div class="sub-card">
+          <h3>发出后 0ms 自动回显原中文</h3>
+          <p>把译好的日语发进游戏聊天栏后，屏幕翻译在本次运行期间扫到这条消息会 <strong>0ms 直接替换回你原本打的中文</strong>（兼容聊天昵称冒号前缀与轻度 OCR 误差），方便核对聊天气泡；该记录仅存内存、不污染本地缓存，退出软件后自动清空。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tips" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 06</span>
         <h2>翻译模式、全局热键与常见问题</h2>
       </div>
       <p>
-        在主页左侧可按使用习惯选择三种抓取模式：日常推荐<strong>应用窗口翻译</strong>（点击弹窗绑定游戏窗口，切出游戏会自动清屏暂停，切回自动恢复）；需要整屏覆盖可选<strong>全屏翻译</strong>；只想译对话字幕框可选<strong>选取翻译</strong>并开启<strong>一句话模式</strong>。
+        在主页左侧可按使用习惯选择三种抓取模式：日常推荐<strong>应用窗口翻译</strong>（点击弹窗绑定游戏窗口，切出游戏会自动清屏暂停，切回自动恢复）；需要整屏覆盖可选<strong>全屏翻译</strong>；只想译对话字幕框可选<strong>选取翻译</strong>并开启<strong>一句话模式</strong>。以下 4 项全局热键均可在 <strong>设置 -> 快捷键</strong> 中自定义并自动检测冲突：
       </p>
 
       <div class="table-wrap">
@@ -898,11 +970,6 @@
               <td>游戏内直接开关持续识别；自动翻译运行时 F9 自动锁定防误触</td>
             </tr>
             <tr>
-              <td><kbd>F7</kbd></td>
-              <td>显示 / 隐藏覆盖层</td>
-              <td>仅隐藏屏幕上的译文标签，不中断后台识别，跑图或截图时一键隐身</td>
-            </tr>
-            <tr>
               <td><kbd>F8</kbd></td>
               <td>强制刷新画面</td>
               <td>立刻丢弃旧请求并对当前游戏画面重新识别与翻译一次</td>
@@ -912,18 +979,39 @@
               <td>单页按键翻译</td>
               <td>关闭自动翻译时可用：按一次仅译当前画面，再按一次收起本页译文</td>
             </tr>
+            <tr>
+              <td><kbd>F10</kbd></td>
+              <td>剪贴板翻译（中 -> 日）</td>
+              <td>不依赖自动翻译开关：将复制好的中文结合当前游戏词库译为口语日语写回剪贴板，按 Ctrl+V 直接粘贴</td>
+            </tr>
           </tbody>
         </table>
       </div>
 
       <div class="faq-list">
         <div class="faq-item">
-          <div class="faq-q">游戏内按 F6 / F7 / F8 / F9 没有反应？</div>
-          <div class="faq-a">部分游戏以管理员权限运行，普通权限程序无法捕获其前台热键。在 Foxo 主页、设置「快捷键」页或右键右下角托盘菜单中点击「以管理员身份重启」即可解决。</div>
+          <div class="faq-q">启动时为什么会请求管理员权限 / 游戏内热键无反应怎么办？</div>
+          <div class="faq-a">部分 PC 游戏以管理员权限运行，Windows 安全机制会阻止普通权限程序捕获其前台热键。因此 <code>Foxo.exe</code> 默认在启动时通过 UAC 请求管理员权限，仅用于确保 <code>F6 / F8–F10</code> 全局热键在游戏内稳定生效（全程零注入、不修改游戏文件）。若从源码运行遇到热键无效，也可在主页或设置「快捷键」页点击「以管理员身份重启」。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">OBS 录屏或直播录不到翻译文字怎么办？</div>
+          <div class="faq-a">Foxo 默认开启系统防截屏保护以避免自捕获闪烁，因此常规录屏不会录到译文。如需录屏演示，可在设置左下角切换为<strong>专业</strong>模式，进入<strong>开发者</strong>页开启<strong>允许录屏（演示模式）</strong>；开启后会自动切换为 WGC 窗口级独立抓取防闪烁，配合游戏窗口化或无边框全屏及 OBS「显示器采集」即可清晰录到译文。日常游玩关闭即可。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">按 F10 剪贴板翻译没有翻或提示不可用？</div>
+          <div class="faq-a">剪贴板中译日需要主页处于<strong>网络翻译</strong>模式且已配置好 AI 翻译源（离线模式或传统机翻源不可用）。此外，剪贴板为空、超过 500 字、内容已是日文或刚翻译好的结果会自动跳过；如果等待翻译期间重新复制了新内容，软件会自动取消覆盖以免误伤剪贴板。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">切换不同游戏时，之前的翻译缓存会串译吗？</div>
+          <div class="faq-a">不会。翻译缓存已按当前激活的游戏词库包自动分区隔离，每个游戏独立享有 10,000 条配额；如需清空某款游戏的历史缓存，在 <strong>设置 -> 性能</strong> 中点击「清除当前游戏」即可。</div>
         </div>
         <div class="faq-item">
           <div class="faq-q">关闭主窗口后程序去哪了？</div>
-          <div class="faq-a">点击主窗口右上角关闭按钮时，Foxo 默认会缩小到右下角系统托盘继续运行，右键托盘图标可恢复窗口或彻底退出。</div>
+          <div class="faq-a">点击主窗口右上角关闭按钮时，Foxo 默认会缩小到右下角系统托盘继续运行并弹出暖瓷桌面通知（悬停可暂停倒计时，点击通知或右键托盘图标即可恢复窗口或彻底退出）。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">遇到异常或崩溃时，如何导出运行日志反馈且不泄露 API Key？</div>
+          <div class="faq-a">Foxo 启动后会自动在安装目录 <code>logs/</code> 下滚动记录运行日志（单文件上限 2 MB，默认保留最近 10 份，总容量上限 20 MB 自动淘汰最早日志）。可在设置左下角切至<strong>专业</strong>模式，进入<strong>开发者 -> 运行日志</strong>调整保留份数、打开目录、清空日志，或点击<strong>导出日志</strong>一键生成 ZIP 压缩包：导出过程会自动附带环境诊断并强制脱敏遮蔽 API Key、Bearer Token、Secret 与邮箱等敏感凭据，可安心提交排查。</div>
         </div>
         <div class="faq-item">
           <div class="faq-q">后续想完全不花钱怎么办？</div>

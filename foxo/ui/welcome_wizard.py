@@ -39,15 +39,11 @@ from foxo.ui.motion import (
 
 # 翻译源元数据（从 translation.py 中提取，附加图标与简要说明）
 # 注：翻译源的 name/desc 在 translation.py 中是中文，这里通过 tr() 做多语言
-_PROVIDER_ORDER = ['ai', 'mymemory', 'youdao', 'baidu', 'deepl']
+_PROVIDER_ORDER = ['ai', 'youdao', 'baidu', 'deepl']
 _PROVIDER_DESC = {
     'ai': {
         'zh': '推荐：支持百炼 Qwen-Flash / DeepSeek-Flash / Ollama，懂游戏术语与上下文',
         'en': 'Recommended: Qwen-Flash / DeepSeek-Flash / Ollama, context & glossary aware',
-    },
-    'mymemory': {
-        'zh': '无需配置即用，适合快速体验',
-        'en': 'No config needed, quick to try',
     },
     'baidu': {
         'zh': '国内速度快，免费额度 1万字符/月',
@@ -355,6 +351,8 @@ class WelcomeWizard(QDialog):
         self._current_step = 0
         self._lang_choice = get_language()
         self._provider_choice = config.get('translation_source', 'ai')
+        if self._provider_choice not in _PROVIDER_ORDER:
+            self._provider_choice = 'ai'
         self._cascade = CascadeEntranceController(self)
 
         self._init_ui()

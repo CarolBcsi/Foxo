@@ -22,6 +22,9 @@ PROJECT_ROOT = BUNDLE_DIR
 DATA_DIR = os.path.join(APP_DIR, 'data')
 MODELS_DIR = os.path.join(APP_DIR, 'models')
 OCR_MODELS_DIR = os.path.join(MODELS_DIR, 'ocr')
+LOGS_DIR = os.path.join(APP_DIR, 'logs')
+SKILLS_DIR = os.path.join(APP_DIR, 'skills')
+PACK_BUILDER_SKILL_FILE = os.path.join(SKILLS_DIR, 'foxo-game-pack-builder', 'SKILL.md')
 
 CONFIG_FILE = os.path.join(APP_DIR, 'config.json')
 DEFAULT_DICT_FILE = os.path.join(DATA_DIR, 'game_dict.json')
@@ -51,7 +54,32 @@ def _ensure_user_data_seeded():
                     print(f'[Config] 初始化数据文件 {fname} 失败: {e}')
 
 
+def _ensure_user_skills_seeded():
+    """打包版首次启动时，将内置的词库制作 Skill 释放到 exe 同级 skills/ 目录（不覆盖用户已有修改）"""
+    if not IS_FROZEN:
+        return
+    seed_root = os.path.join(BUNDLE_DIR, 'skills')
+    if not os.path.isdir(seed_root):
+        return
+    os.makedirs(SKILLS_DIR, exist_ok=True)
+    for root, _dirs, files in os.walk(seed_root):
+        rel_dir = os.path.relpath(root, seed_root)
+        dst_dir = SKILLS_DIR if rel_dir == '.' else os.path.join(SKILLS_DIR, rel_dir)
+        os.makedirs(dst_dir, exist_ok=True)
+        for fname in files:
+            if not fname.endswith('.md'):
+                continue
+            src_file = os.path.join(root, fname)
+            dst_file = os.path.join(dst_dir, fname)
+            if not os.path.exists(dst_file):
+                try:
+                    shutil.copy2(src_file, dst_file)
+                except Exception as e:
+                    print(f'[Config] 初始化 Skill 文件 {fname} 失败: {e}')
+
+
 _ensure_user_data_seeded()
+_ensure_user_skills_seeded()
 
 # ============================================================
 # 作者信息与 GitHub 更新源配置
@@ -71,11 +99,12 @@ GITHUB_MIRRORS = (
 )
 
 CURRENT_RELEASE_NOTES = (
-    'Foxo v0.4.0\n'
-    '- 顶栏新增「当前游戏」下拉选择器，支持一键切换词库包并快捷跳转创建专属游戏词库。\n'
-    '- 设置页新增独立「词库包」分页，支持软件内百炼 Qwen / DeepSeek 官方联网搜索多阶段新建与无损增量更新（按 RPG / Galgame / SLG 等品类自动适配），以及外部 AI 提示词复制与剪贴板/文件 JSON 校验导入。\n'
-    '- 翻译结果缓存升级为按游戏词库包（game_pack）分区隔离，旧缓存自动无损迁移至默认词库包，每游戏独立 10,000 条真 LRU 配额，支持按当前游戏查看与单独清理。\n'
-    '- 词库编辑器补齐系统/剧情/地点/角色/对话等通用分类，延续 PP-OCRv5 Mobile（FP16/FP32）显卡 6 桶加速、日文 cp932 CTC 过滤、强韧全局热键与极简暖瓷单窗工作台。'
+    'Foxo v0.5.0\n'
+    '- 新增本地运行日志落盘、滚动淘汰与一键脱敏导出：自动记录运行输出与未捕获异常，单文件上限 2 MB、支持 3~30 份数量上限与 20 MB 总容量自动清理，开发者页支持一键导出脱敏 ZIP（附带 diagnostics.json，自动遮蔽 API Key / Bearer / Secret / 邮箱等凭据）。\n'
+    '- 升级为暖瓷扁平 WPF 固实压缩安装程序（Foxo-Setup.exe，约 118 MB）：裁剪无用重型依赖改为目录结构与 Cabinet LZMS 固实压缩，支持自选安装路径、快捷方式、保留配置卸载、旧版 v0.4.0 单文件自动迁移与后续静默自动更新。\n'
+    '- 新增 F10 剪贴板中译日口语聊天：支持游戏词库反向召回、礼貌/口语两档语气、百炼 qwen-mt 自动借用 qwen-flash、鼠标旁无焦点状态浮窗及同会话发后 0ms 回显原中文。\n'
+    '- 专业模式新增「开发者」分页与「允许录屏（演示模式）」：基于 Windows Graphics Capture 窗口级独立抓取，支持 OBS 录屏清晰录到译文且避免自捕获闪烁。\n'
+    '- 专属游戏词库包升级为内置 AI 编程工具 Skill（skills/foxo-game-pack-builder/SKILL.md）直写与文件校验导入；全面替换为自绘暖瓷桌面通知（FoxoToastPopup），启动自动 UAC 提权保障高权限游戏热键响应，修复最小化到任务栏并精简移除内置免费源与 F7 隐身热键。'
 )
 
 # ============================================================
@@ -102,9 +131,9 @@ AI_PRESETS = [
 
 DEFAULT_HOTKEYS = {
     'toggle_translate': 'F6',
-    'toggle_overlay': 'F7',
     'force_refresh': 'F8',
     'manual_translate': 'F9',
+    'clipboard_translate': 'F10',
 }
 
 DEFAULT_CONFIG = {
@@ -120,7 +149,6 @@ DEFAULT_CONFIG = {
     'baidu': {'appid': '', 'secret': ''},
     'youdao': {'appid': '', 'secret': ''},
     'deepl': {'api_key': ''},
-    'mymemory': {'email': ''},
     'ai': {
         'base_url': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
         'api_key': '',
@@ -135,6 +163,9 @@ DEFAULT_CONFIG = {
     'pack_fuzzy_threshold': 86,     # 技能/装备描述容错模糊匹配阈值（86 = 0.86）
     'src_lang': 'ja',
     'dest_lang': 'zh-CN',
+    'clipboard_tone': 'polite',          # 剪贴板翻译语气: 'polite'（自然礼貌） | 'casual'（轻松口语）
+    'clipboard_src_lang': 'zh-CN',       # 剪贴板翻译源语言
+    'clipboard_dest_lang': 'ja',         # 剪贴板翻译目标语言
     'game_dict': {},
 
     # 性能 - 开关项
@@ -207,6 +238,10 @@ DEFAULT_CONFIG = {
 
     # 关于与自动更新
     'auto_check_update': True,
+
+    # 开发者选项
+    'allow_screen_recording': False,    # 允许录屏（演示模式）：关闭覆盖层防截屏并启用 WGC 窗口独立抓取
+    'log_max_files': 10,                # 运行日志文件保留数量上限（3~30，超过自动删除最早日志）
 }
 
 # ============================================================
@@ -226,6 +261,9 @@ def load_config():
                     else:
                         merged[k] = v
                 merged.pop('preset', None)
+                merged.pop('mymemory', None)
+                if merged.get('translation_source') not in ('ai', 'baidu', 'youdao', 'deepl'):
+                    merged['translation_source'] = 'ai'
                 merged['first_run_completed'] = True
                 merged['language'] = 'zh'
                 merged['src_lang'] = 'ja'
@@ -244,6 +282,18 @@ def load_config():
                 merged['hotkeys'] = clean_hk
                 if merged.get('animation_level') not in ('performance', 'balanced', 'comfort'):
                     merged['animation_level'] = 'comfort'
+                merged['allow_screen_recording'] = bool(merged.get('allow_screen_recording', False))
+                try:
+                    _lmf = int(merged.get('log_max_files', 10))
+                except (TypeError, ValueError):
+                    _lmf = 10
+                merged['log_max_files'] = max(3, min(30, _lmf))
+                if merged.get('clipboard_tone') not in ('polite', 'casual'):
+                    merged['clipboard_tone'] = 'polite'
+                if not isinstance(merged.get('clipboard_src_lang'), str) or not merged['clipboard_src_lang'].strip():
+                    merged['clipboard_src_lang'] = 'zh-CN'
+                if not isinstance(merged.get('clipboard_dest_lang'), str) or not merged['clipboard_dest_lang'].strip():
+                    merged['clipboard_dest_lang'] = 'ja'
                 try:
                     merged['ai_max_concurrency'] = max(2, min(32, int(merged.get('ai_max_concurrency', 8))))
                 except (TypeError, ValueError):

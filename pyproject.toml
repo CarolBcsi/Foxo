@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "foxo"
-version = "0.4.0"
+version = "0.5.0"
 description = "Foxo - Anti-cheat safe real-time in-place OCR overlay translator for games"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -19,6 +19,7 @@ dependencies = [
     "numpy>=1.20.0",
     "opencv-python>=4.8.0",
     "dxcam>=0.0.5",
+    "windows-capture>=2.0.0",
     "rapidfuzz>=3.0.0",
 ]
 

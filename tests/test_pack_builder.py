@@ -19,6 +19,8 @@ from foxo.pack_builder import (
     build_external_update_prompt,
     build_game_pack_with_ai,
     delete_custom_pack,
+    ensure_pack_builder_skill_file,
+    get_pack_builder_skill_path,
     import_pack_from_file,
     import_pack_from_json_text,
     resolve_pack_builder_provider,
@@ -88,7 +90,7 @@ class TestPackBuilderProviderAndOptions(unittest.TestCase):
             ({'base_url': 'http://localhost:11434/v1', 'api_key': 'ollama', 'model': 'qwen2.5:7b'}, 'ai'),
             ({'base_url': 'https://openrouter.ai/api/v1', 'api_key': 'sk-x', 'model': 'openai/gpt-4o-mini'}, 'ai'),
             ({'base_url': 'https://api.deepseek.com', 'api_key': '', 'model': 'deepseek-flash'}, 'ai'),
-            ({'base_url': 'https://api.deepseek.com', 'api_key': 'sk-x', 'model': 'deepseek-flash'}, 'mymemory'),
+            ({'base_url': 'https://api.deepseek.com', 'api_key': 'sk-x', 'model': 'deepseek-flash'}, 'baidu'),
         ):
             r = resolve_pack_builder_provider(ai_cfg=bad_cfg, translation_source=bad_src)
             self.assertFalse(r['supported'])
@@ -311,11 +313,22 @@ class TestPackBuilderPipelineMocked(unittest.TestCase):
             saved_cats = {e['category'] for e in saved['entries']}
             self.assertEqual(saved_cats, {'ui', 'system', 'location', 'story', 'dialogue'})
 
-        # 3. 外部提示词为精简英文且包含品类自适应说明
+        # 3. AI 编程工具 Skill 提示词指向内置 SKILL.md，且 Skill 文件包含品类自适应规则且不含开发仓私密路径
         ext_prompt, _pid, _tp = build_external_pack_prompt('千恋万花')
-        self.assertIn('Create a Foxo Game Pack JSON', ext_prompt)
+        skill_path = get_pack_builder_skill_path()
+        self.assertTrue(os.path.isfile(skill_path))
+        self.assertIn('Foxo Game Pack Builder skill', ext_prompt)
+        self.assertIn(skill_path, ext_prompt)
         self.assertIn('vn_gal', ext_prompt)
-        self.assertIn('Do not invent equipment or skills', ext_prompt)
+        self.assertNotIn('Web AI', ext_prompt)
+        self.assertNotIn('Clipboard', ext_prompt)
+        with open(skill_path, 'r', encoding='utf-8') as sf:
+            skill_text = sf.read()
+        self.assertIn('vn_gal', skill_text)
+        self.assertIn('Do not invent equipment, skills, or combat templates', skill_text)
+        self.assertIn('Incremental Update Rules', skill_text)
+        self.assertNotIn('.venv', skill_text)
+        self.assertNotIn('pytest', skill_text)
 
     def test_incremental_update_preserves_existing_and_external_update_prompt(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -382,23 +395,47 @@ class TestPackBuilderPipelineMocked(unittest.TestCase):
             self.assertEqual(res2['added_terms'], 0)
             self.assertEqual(res2['added_entries'], 0)
 
-            # 3. 外部增量更新提示词为精简英文且包含版本信息、目标路径与不覆盖原则
+            # 3. AI 编程工具 Skill 增量更新提示词包含 SKILL.md 路径、版本信息、目标路径与不覆盖原则，不含网页版指引
             upd_prompt, pid, tpath = build_external_update_prompt('demo_rpg', packs_dir=tmpdir)
             self.assertEqual(pid, 'demo_rpg')
             self.assertEqual(tpath, pack_path)
-            self.assertIn('Incrementally update', upd_prompt)
+            self.assertIn('incrementally update', upd_prompt)
+            self.assertIn('SKILL.md', upd_prompt)
             self.assertIn('v1.2.4', upd_prompt)
-            self.assertIn('Do not delete or overwrite existing', upd_prompt)
+            self.assertIn('do not delete or overwrite existing', upd_prompt)
+            self.assertNotIn('Web AI', upd_prompt)
+            self.assertNotIn('clipboard', upd_prompt.lower())
 
 
 class TestExternalPromptScanImportDelete(unittest.TestCase):
+    def test_ensure_bundled_skill_seeded_and_spec_collects_skills(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            seeded_path = ensure_pack_builder_skill_file(skills_dir=tmpdir)
+            self.assertTrue(os.path.isfile(seeded_path))
+            self.assertTrue(seeded_path.endswith(os.path.join('foxo-game-pack-builder', 'SKILL.md')))
+            prompt, pid, target_path = build_external_pack_prompt(
+                'Granblue Fantasy', packs_dir=tmpdir, skill_path=seeded_path,
+            )
+            self.assertEqual(pid, 'granblue_fantasy')
+            self.assertIn(seeded_path, prompt)
+            self.assertIn(target_path, prompt)
+
+        spec_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'foxo.spec')
+        with open(spec_path, 'r', encoding='utf-8') as f:
+            spec_text = f.read()
+        self.assertIn('skill_files', spec_text)
+        self.assertIn("os.path.join(PROJ, 'skills')", spec_text)
+
     def test_external_prompt_and_scan_import_delete(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             prompt, pid, target_path = build_external_pack_prompt('Granblue Fantasy', packs_dir=tmpdir)
             self.assertEqual(pid, 'granblue_fantasy')
             self.assertTrue(target_path.endswith('granblue_fantasy.json'))
             self.assertIn(target_path, prompt)
+            self.assertIn('SKILL.md', prompt)
             self.assertIn('Granblue Fantasy', prompt)
+            self.assertNotIn('Web AI', prompt)
+            self.assertNotIn('Clipboard', prompt)
 
             # 粘贴带 markdown 代码围栏的 JSON 导入
             fenced = '```json\n' + json.dumps({
@@ -505,17 +542,24 @@ class TestTopBarGameSelectorAndPacksTabUI(unittest.TestCase):
                     self.assertEqual(win.settings_panel._current_tab, 'packs')
                     self.assertIsNotNone(win.settings_panel._pack_game_name_edit)
 
-                # 词库包页可在内置 AI 制作与外部 AI 工具制作间切换并生成提示词
+                # 词库包页可在内置 AI 制作与 AI 编程工具 Skill 制作间切换并生成提示词
                 from foxo.ui.motion import AnimatedScrollBar
                 sp = win.settings_panel
                 self.assertIsInstance(sp._pack_ref_edit.verticalScrollBar(), AnimatedScrollBar)
                 self.assertIsInstance(sp._pack_prompt_preview.verticalScrollBar(), AnimatedScrollBar)
+                self.assertFalse(hasattr(sp, '_pack_paste_btn'))
+                self.assertIsNotNone(sp._pack_import_btn)
+                self.assertIsNotNone(sp._pack_open_dir_btn)
                 sp._pack_game_name_edit.setText('Umamusume')
                 sp._on_pack_build_mode_changed('external')
                 self.app.processEvents()
                 self.assertFalse(sp._pack_external_box.isHidden())
                 self.assertTrue(sp._pack_builtin_box.isHidden())
-                self.assertIn('Umamusume', sp._pack_prompt_preview.toPlainText())
+                preview_text = sp._pack_prompt_preview.toPlainText()
+                self.assertIn('Umamusume', preview_text)
+                self.assertIn('SKILL.md', preview_text)
+                self.assertNotIn('网页版', preview_text)
+                self.assertNotIn('Web AI', preview_text)
 
                 # 切回内置模式，确认已移除「制作规模」切换控件
                 sp._on_pack_build_mode_changed('builtin')
@@ -524,7 +568,7 @@ class TestTopBarGameSelectorAndPacksTabUI(unittest.TestCase):
                 self.assertTrue(sp._pack_external_box.isHidden())
                 self.assertIsNone(getattr(sp, '_pack_tier_seg', None))
 
-                # 词库包列表行应包含「更新词库」按钮；在外部模式下点击自动生成增量更新提示词
+                # 词库包列表行应包含「更新词库」按钮；在外部模式下点击自动生成 Skill 增量更新提示词
                 from foxo.ui.widgets import AnimatedSecondaryButton
                 upd_btns = [
                     b for b in sp._content_frame.findChildren(AnimatedSecondaryButton)
@@ -535,7 +579,9 @@ class TestTopBarGameSelectorAndPacksTabUI(unittest.TestCase):
                 self.app.processEvents()
                 upd_btns[0].click()
                 self.app.processEvents()
-                self.assertIn('Incrementally update', sp._pack_prompt_preview.toPlainText())
+                upd_preview = sp._pack_prompt_preview.toPlainText()
+                self.assertIn('incrementally update', upd_preview)
+                self.assertIn('SKILL.md', upd_preview)
 
                 # 词库编辑器目标下拉框不应拼接「(N词/M段)」后缀，且分类下拉包含通用分类
                 from foxo.ui.game_dict_dialog import GameDictDialog, _ENTRY_CAT_ITEMS

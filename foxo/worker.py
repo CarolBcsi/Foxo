@@ -48,6 +48,7 @@ from foxo.capture import (
     capture_fullscreen, capture_region,
     frame_hash, frame_hash_distance, frame_hash_local_distance,
 )
+from foxo.clipboard_translate import lookup_clipboard_echo
 from foxo.color_sampler import sample_box_style
 from foxo.config import config
 from foxo.state import TranslationState
@@ -76,6 +77,28 @@ except ImportError:
     compute_dirty_rects = None
     merge_nearby_rects = None
     pad_rects = None
+
+# WGC 窗口级独立抓取（开启「允许录屏（演示模式）」时用于防自捕获）
+try:
+    from foxo.wgc_capture import (
+        capture_window_wgc,
+        capture_window_wgc_ex,
+        capture_fullscreen_wgc,
+        capture_fullscreen_wgc_ex,
+        capture_region_wgc,
+        capture_region_wgc_ex,
+    )
+except ImportError:
+    capture_window_wgc = None
+    capture_window_wgc_ex = None
+    capture_fullscreen_wgc = None
+    capture_fullscreen_wgc_ex = None
+    capture_region_wgc = None
+    capture_region_wgc_ex = None
+
+
+def _use_wgc_capture() -> bool:
+    return bool(config.get('allow_screen_recording', False))
 
 # WinRT Windows 原生 OCR
 try:
@@ -2008,6 +2031,10 @@ class TranslationWorker(QThread):
         _state.last_anchored_items = anchored
 
     def _safe_capture_region(self, x, y, w, h, use_dxgi):
+        if _use_wgc_capture() and capture_region_wgc is not None:
+            img = capture_region_wgc(x, y, w, h)
+            if img is not None:
+                return img
         img = capture_region_dxgi(x, y, w, h) if use_dxgi else None
         if img is None:
             try:
@@ -2018,6 +2045,10 @@ class TranslationWorker(QThread):
         return img
 
     def _safe_capture_fullscreen(self, use_dxgi):
+        if _use_wgc_capture() and capture_fullscreen_wgc is not None:
+            img = capture_fullscreen_wgc()
+            if img is not None:
+                return img
         img = capture_fullscreen_dxgi() if use_dxgi else None
         if img is None:
             try:
@@ -2029,6 +2060,7 @@ class TranslationWorker(QThread):
 
     def _grab_check_frame(self, use_dxgi):
         """在后台线程快速抓取一帧，用于 AI 翻译期间检测画面切换、滚动或窗口关闭"""
+        use_wgc = _use_wgc_capture()
         if self.mode == 'window' and self.target_hwnd:
             if not is_window_valid(self.target_hwnd):
                 return 'window_closed', None
@@ -2037,6 +2069,12 @@ class TranslationWorker(QThread):
             x, y, w, h = get_window_rect(self.target_hwnd)
             if w <= 0 or h <= 0:
                 return 'window_closed', None
+            if use_wgc and capture_window_wgc_ex is not None:
+                st, frame = capture_window_wgc_ex(self.target_hwnd, (x, y, w, h), allow_unchanged=True)
+                if st == 'unchanged':
+                    return 'unchanged', None
+                if st == 'ok' and frame is not None:
+                    return 'ok', frame
             if use_dxgi and capture_region_dxgi_ex is not None:
                 st, frame = capture_region_dxgi_ex(x, y, w, h)
                 if st == 'unchanged':
@@ -2046,6 +2084,12 @@ class TranslationWorker(QThread):
             return 'ok', self._safe_capture_region(x, y, w, h, False)
         elif self.mode == 'region' and self.region:
             x, y, w, h = self.region
+            if use_wgc and capture_region_wgc_ex is not None:
+                st, frame = capture_region_wgc_ex(x, y, w, h, allow_unchanged=True)
+                if st == 'unchanged':
+                    return 'unchanged', None
+                if st == 'ok' and frame is not None:
+                    return 'ok', frame
             if use_dxgi and capture_region_dxgi_ex is not None:
                 st, frame = capture_region_dxgi_ex(x, y, w, h)
                 if st == 'unchanged':
@@ -2054,6 +2098,12 @@ class TranslationWorker(QThread):
                     return 'ok', frame
             return 'ok', self._safe_capture_region(x, y, w, h, False)
         else:
+            if use_wgc and capture_fullscreen_wgc_ex is not None:
+                st, frame = capture_fullscreen_wgc_ex(allow_unchanged=True)
+                if st == 'unchanged':
+                    return 'unchanged', None
+                if st == 'ok' and frame is not None:
+                    return 'ok', frame
             if use_dxgi and capture_fullscreen_dxgi_ex is not None:
                 st, frame = capture_fullscreen_dxgi_ex()
                 if st == 'unchanged':
@@ -2090,7 +2140,13 @@ class TranslationWorker(QThread):
                         and self.initial_frame.shape[:2] == (h, w)):
                     img = self.initial_frame
                 else:
-                    img = self._safe_capture_region(x, y, w, h, use_dxgi)
+                    img = (
+                        capture_window_wgc(self.target_hwnd, (x, y, w, h))
+                        if (_use_wgc_capture() and capture_window_wgc is not None)
+                        else None
+                    )
+                    if img is None:
+                        img = self._safe_capture_region(x, y, w, h, use_dxgi)
                 offset_x, offset_y = x, y
 
             elif self.mode == 'region' and self.region:
@@ -2543,9 +2599,13 @@ class TranslationWorker(QThread):
                 if idx in anchored_matched_map
             }
 
-            # 5.0 术语词典精确命中（0ms，0 费用）
+            # 5.0 会话内剪贴板回显短暂直替 + 术语词典精确命中（0ms，0 费用）
             for i, t in enumerate(texts_only):
                 if resolved[i] is None:
+                    echo_hit = lookup_clipboard_echo(t, src_lang=self.src_lang, dest_lang=self.dest_lang)
+                    if echo_hit is not None:
+                        resolved[i] = echo_hit
+                        continue
                     exact = lookup_glossary_exact(t)
                     if exact is not None:
                         resolved[i] = exact
@@ -2931,7 +2991,7 @@ class TranslationWorker(QThread):
                 non_ai_chunks = []
                 cur_chunk = []
                 cur_chars = 0
-                batch_capable = self.provider in ('baidu', 'youdao', 'deepl', 'google_free')
+                batch_capable = self.provider in ('baidu', 'youdao', 'deepl')
                 for orig_text in unique_missed_texts:
                     if batch_capable and '\n' not in orig_text and len(orig_text) <= 400:
                         if cur_chunk and (len(cur_chunk) >= 10 or cur_chars + len(orig_text) + 1 > 1000):

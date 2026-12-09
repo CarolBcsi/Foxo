@@ -1,13 +1,15 @@
-"""专属游戏词库包双轨制作引擎（内置百炼 Qwen / DeepSeek 联网生成 + 外部 AI 工具提示词与导入校验）"""
+"""专属游戏词库包双轨制作引擎（内置百炼 Qwen / DeepSeek 联网生成 + AI 编程工具 Skill 提示词与导入校验）"""
 
 import datetime
 import hashlib
 import json
 import os
 import re
+import shutil
 import threading
 from urllib.parse import urlparse
 
+from foxo.config import BUNDLE_DIR, SKILLS_DIR
 from foxo.game_pack import (
     PACKS_DIR,
     _RE_PLACEHOLDER,
@@ -122,7 +124,7 @@ def resolve_pack_builder_provider(ai_cfg=None, translation_source=None) -> dict:
 
     if src != 'ai':
         result['reason'] = tr(
-            '当前翻译源不是 AI 接口。软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek，请先切换并配置翻译源，或改用「外部 AI 工具制作」。'
+            '当前翻译源不是 AI 接口。软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek，请先切换并配置翻译源，或改用「AI 编程工具制作」。'
         )
         return result
 
@@ -142,7 +144,7 @@ def resolve_pack_builder_provider(ai_cfg=None, translation_source=None) -> dict:
         provider_label = 'DeepSeek'
     else:
         result['reason'] = tr(
-            '软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek 官方接口；当前接口地址不受支持，可前往「翻译源」切换或改用「外部 AI 工具制作」。'
+            '软件内制作专属词库仅支持阿里云百炼（Qwen）与 DeepSeek 官方接口；当前接口地址不受支持，可前往「翻译源」切换或改用「AI 编程工具制作」。'
         )
         return result
 
@@ -150,7 +152,7 @@ def resolve_pack_builder_provider(ai_cfg=None, translation_source=None) -> dict:
         result['provider'] = provider
         result['provider_label'] = provider_label
         result['reason'] = tr(
-            '尚未填写 {provider} 的 API Key，请先在「翻译源」页面填写后再制作，或改用「外部 AI 工具制作」。',
+            '尚未填写 {provider} 的 API Key，请先在「翻译源」页面填写后再制作，或改用「AI 编程工具制作」。',
             provider=provider_label,
         )
         return result
@@ -1213,15 +1215,42 @@ def update_game_pack_with_ai(
     }
 
 
+PACK_BUILDER_SKILL_NAME = 'foxo-game-pack-builder'
+
+
+def get_pack_builder_skill_path(skills_dir: str = None) -> str:
+    """返回内置词库制作 Skill 文件的本机绝对路径"""
+    base_dir = skills_dir or SKILLS_DIR
+    return os.path.abspath(os.path.join(base_dir, PACK_BUILDER_SKILL_NAME, 'SKILL.md'))
+
+
+def ensure_pack_builder_skill_file(skills_dir: str = None) -> str:
+    """确保词库制作 Skill 文件已释放到目标 skills 目录，缺失时自动从内置资源复制"""
+    target_path = get_pack_builder_skill_path(skills_dir=skills_dir)
+    if not os.path.isfile(target_path):
+        bundled_path = os.path.abspath(
+            os.path.join(BUNDLE_DIR, 'skills', PACK_BUILDER_SKILL_NAME, 'SKILL.md')
+        )
+        if os.path.isfile(bundled_path) and os.path.normcase(bundled_path) != os.path.normcase(target_path):
+            try:
+                os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                shutil.copy2(bundled_path, target_path)
+            except Exception:
+                pass
+    return target_path
+
+
 def build_external_update_prompt(
     pack_id: str,
     packs_dir: str = None,
     reference_text: str = '',
+    skill_path: str = None,
 ):
-    """生成可供外部 AI 工具或网页版 AI 执行的已有词库包增量更新提示词"""
+    """生成面向 AI 编程工具的已有词库包 Skill 增量更新提示词"""
     pid = str(pack_id or '').strip()
     target_dir = packs_dir or PACKS_DIR
     target_path = os.path.join(target_dir, f'{pid}.json')
+    skill_file = skill_path or ensure_pack_builder_skill_file()
 
     name = pid
     version = '1.0.0'
@@ -1249,23 +1278,28 @@ def build_external_update_prompt(
             pass
 
     next_ver = _bump_patch_version(version)
+    today = datetime.date.today().isoformat()
     ref = str(reference_text or '').strip()
     ref_block = f'\nReference / patch URLs:\n{ref}\n' if ref else ''
 
     prompt = (
-        f'Incrementally update the Foxo Game Pack for "{name}" ({src_lang} -> {dest_lang}).\n'
-        f'Current pack: id={pid}, version=v{version}, updated_at={updated_at or "unknown"}, '
-        f'archetype={archetype}, existing={nt} terms / {ne} entries.\n'
+        f'Use the Foxo Game Pack Builder skill to incrementally update the Foxo Game Pack for "{name}" ({src_lang} -> {dest_lang}).\n\n'
+        'Skill file (read and follow strictly, especially Section 5 Incremental Update Rules):\n'
+        f'{skill_file}\n\n'
+        'Target pack file (read existing content first and update in place):\n'
+        f'{target_path}\n\n'
+        'Current pack info:\n'
+        f'- meta.id: {pid}\n'
+        f'- current version: v{version} -> next version: {next_ver}\n'
+        f'- updated_at: {updated_at or "unknown"} -> {today}\n'
+        f'- archetype: {archetype}\n'
+        f'- existing counts: {nt} terms / {ne} entries\n'
         f'{ref_block}\n'
-        'Rules:\n'
-        '1. Search recent game updates or missing verified content (new characters, events/routes, UI, mechanics, or skills/equipment). Never fabricate.\n'
-        '2. Do not delete or overwrite existing terms or entries. Add only missing items.\n'
-        '3. Adapt to archetype: vn_gal=characters/routes/locations/VN UI (do not invent equipment or skills); '
-        'rpg_action/slg_strategy=use {0}, {1} placeholders with matching counts in src and dst.\n'
-        f'4. Output strict UTF-8 JSON with meta.id="{pid}", version="{next_ver}", updated_at="{datetime.date.today().isoformat()}".\n\n'
-        'Delivery:\n'
-        f'- Local AI agent with file access: read {target_path} and merge only new items in place (preserve all existing entries).\n'
-        '- Web AI chat: output a single JSON code block with the same meta.id and only newly added terms/entries for clipboard import in Foxo.'
+        'Requirements:\n'
+        f'1. Read both the skill file and existing {target_path} first.\n'
+        '2. Search recent patches, characters, events, routes, UI, or verified missing content. Never fabricate.\n'
+        f'3. Preserve all existing terms and entries untouched (do not delete or overwrite existing user edits); append only missing verified items, bump meta.version to "{next_ver}", and refresh meta.updated_at to "{today}".\n'
+        '4. Validate the updated UTF-8 JSON in place and report only the summary of newly added counts so I can click "Detect Packs" in Foxo.'
     )
     return prompt, pid, target_path
 
@@ -1277,56 +1311,34 @@ def build_external_pack_prompt(
     src_lang: str = 'ja',
     dest_lang: str = 'zh-CN',
     reference_text: str = '',
+    skill_path: str = None,
 ):
-    """生成可供外部 AI 工具或网页版 AI 直接执行的专属游戏词库包制作提示词（精简英文以节约 Token）"""
+    """生成面向 AI 编程工具的专属游戏词库包 Skill 制作提示词（精简英文以节约 Token）"""
     gname = str(game_name or '').strip() or 'Target Game'
     pid = slugify_pack_id(gname, suggested_id=pack_id)
     target_dir = packs_dir or PACKS_DIR
     target_path = os.path.join(target_dir, f'{pid}.json')
+    skill_file = skill_path or ensure_pack_builder_skill_file()
+    today = datetime.date.today().isoformat()
     ref = str(reference_text or '').strip()
 
     ref_block = f'\nReference / Wiki URLs:\n{ref}\n' if ref else ''
     prompt = (
-        f'Create a Foxo Game Pack JSON for "{gname}" ({src_lang} -> {dest_lang}, translations in Simplified Chinese).\n'
+        f'Use the Foxo Game Pack Builder skill to create a Foxo Game Pack for "{gname}" ({src_lang} -> {dest_lang}, translations in Simplified Chinese).\n\n'
+        'Skill file (read and follow strictly before writing any file):\n'
+        f'{skill_file}\n\n'
+        'Target output file (save UTF-8 JSON directly here):\n'
+        f'{target_path}\n\n'
+        'Pack parameters:\n'
+        f'- meta.id: {pid}\n'
+        f'- meta.src_lang: {src_lang}\n'
+        f'- meta.dest_lang: {dest_lang}\n'
+        f'- meta.updated_at: {today}\n'
         f'{ref_block}\n'
-        '1. Schema (strict UTF-8 JSON, no comments or trailing commas):\n'
-        '```json\n'
-        '{\n'
-        '  "meta": {\n'
-        f'    "id": "{pid}",\n'
-        f'    "name": "{gname} (Official/JP Title)",\n'
-        f'    "src_lang": "{src_lang}",\n'
-        f'    "dest_lang": "{dest_lang}",\n'
-        '    "version": "1.0.0",\n'
-        '    "archetype": "vn_gal | rpg_action | slg_strategy | other",\n'
-        '    "source": "Wiki URLs separated by |",\n'
-        f'    "description": "Custom Foxo pack for {gname}",\n'
-        f'    "updated_at": "{datetime.date.today().isoformat()}"\n'
-        '  },\n'
-        '  "terms": {\n'
-        '    "Japanese proper noun": "Official Simplified Chinese"\n'
-        '  },\n'
-        '  "entries": [\n'
-        '    {\n'
-        '      "category": "ui | system | story | location | character | dialogue | skill | equipment | item | other",\n'
-        '      "title": "optional note",\n'
-        '      "src": "Japanese text (use {0}, {1} for dynamic numbers)",\n'
-        '      "dst": "Simplified Chinese (matching {0}, {1} placeholders)",\n'
-        '      "enabled": true\n'
-        '    }\n'
-        '  ]\n'
-        '}\n'
-        '```\n\n'
-        '2. Guidelines (adapt to game archetype):\n'
-        '- Identify archetype first and verify names against JP/ZH official Wikis. Never fabricate.\n'
-        '- vn_gal (galgame/VN/ADV): terms=characters/nicknames/honorifics/schools/lore; entries=save/load/backlog/gallery/config UI, route/chapter titles, location plates, fixed phrases. Do not invent equipment or skills.\n'
-        '- rpg_action: terms=characters/lore/stats/mechanics/currencies; entries=UI + skill/equipment/item names and {0} numerical templates.\n'
-        '- slg_strategy / other: include only real factions/units/buildings/modes/judgments and UI.\n'
-        '- Keep terms concise (80-300 short proper nouns, no long dialogue or skill text).\n'
-        '- In entries, replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n\n'
-        '3. Delivery:\n'
-        f'- Local AI agent with file access: save directly to {target_path}\n'
-        '- Web AI chat: output the complete JSON code block for "Import JSON from Clipboard" in Foxo.'
+        'Requirements:\n'
+        '1. Read the skill file above first, then research official JP/ZH sources and Wikis to verify names and archetype (vn_gal / rpg_action / slg_strategy / other). Never fabricate entries.\n'
+        f'2. Write the completed UTF-8 JSON directly to {target_path} (create parent directories if needed).\n'
+        '3. Validate JSON syntax, schema fields, and {0}/{1} placeholder parity before finishing. Do not print the entire JSON in chat; summarize the saved pack stats so I can click "Detect Packs" in Foxo.'
     )
     return prompt, pid, target_path
 
@@ -1386,7 +1398,7 @@ def import_pack_from_json_text(
     packs_dir: str = None,
     merge_existing: bool = True,
 ) -> dict:
-    """从剪贴板或文本导入词库包 JSON（自动剥离 markdown 代码块）"""
+    """从 JSON 文本校验并导入词库包（自动剥离 markdown 代码块）"""
     normalized, warnings = validate_and_normalize_pack_data(
         raw_text, fallback_name=fallback_name,
     )
