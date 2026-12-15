@@ -59,3 +59,12 @@ test_*.py.bak
 *.manifest
 !installer/src/app.manifest
 *.pkg
+
+# Android 构建产物与签名密钥（不提交）
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+keystore.properties

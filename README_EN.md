@@ -8,18 +8,18 @@
 
 <br/>
 
-<img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-FF9500?style=flat-square&labelColor=1D1D1F" alt="Windows 10 / 11">
+<img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20%C2%B7%20Android%2010%2B-FF9500?style=flat-square&labelColor=1D1D1F" alt="Windows 10 / 11 · Android 10+">
 <img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.5.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.5.0">
+<img src="https://img.shields.io/badge/Version-v0.6.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.6.0">
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-21833B?style=flat-square&labelColor=1D1D1F" alt="AGPL-3.0 License"></a>
 
 </div>
 
-> **Zero-injection, safer real-time in-place OCR overlay translator for Windows PC games.**
+> **Zero-injection, zero-root, safer real-time in-place OCR overlay translator for Windows PC and Android 10+ games.**
 >
-> Built for Japanese and foreign-language PC game UIs with instant **Online / Offline Local** mode switching, multi-game custom pack building, DirectML FP16 GPU acceleration, `rapidfuzz` 0ms pack matching, low-latency streaming AI, and **F10 clipboard ZH -> JA spoken chat**.
+> Built for Japanese and foreign-language game UIs across Windows 10/11 and Android 10+, sharing one repository and unified game packs: instant **Online / Offline Local** mode switching, multi-game custom pack building & 0ms matching, PP-OCRv5 Mobile (DirectML FP16 / ONNX Runtime) with `cp932` filtering, adaptive-blending click-through overlays, and PC **F10 clipboard ZH -> JA spoken chat**.
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -73,7 +73,7 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 ### Adaptive Streaming AI, Flat Single-Window UI & Recording Demo Mode
 
 - **Adaptive AI Concurrency & Live Benchmark**: Deterministic cross-screen System Prompt prefixes maximize server **Prompt Cache** hits while per-chunk single-pass regex injects only relevant terms, with automatic `response_format=json_object` fallback and in-flight HTTP socket preemption on scene cuts. Click **Test JP -> ZH** to benchmark live `TTFT`, `tok/s`, and duration.
-- **Flat `900x636` Single-Window UI & Custom Desktop Toasts**: Built on a pure flat warm porcelain canvas (`#FFF4F0`), layered surfaces (`#F9ECE6` / `#FDF8F5`), System Orange (`#FF9500`) accents, and a flat `FO / XO` vector mark. Top tabs slide smoothly between the Home workbench and Settings; includes a searchable flat Window Picker, minimizes to the Windows system tray on close, and replaces native OS tray balloons with custom non-activating, capture-excluded `FoxoToastPopup` cards (pause-on-hover countdown, click to restore or open updates).
+- **Flat `900x636` Single-Window UI, Cross-Platform Light Apricot Theme & Desktop Toasts**: Both PC and Android share the soft zero-gray **Light Apricot** flat design system—canvas `#FFF8F2`, card/input `#FFF0E2`, elevated/selected `#FFFDF9`, hover `#FFE7D1`, segmented track `#FCE2C9`, System Orange `#FF9500` accents, and the flat `FO / XO` vector mark. PC's centralized `foxo/ui/theme.py` engine supports instant, lossless switching between **Light Apricot / Classic Porcelain** without restart, while Android unifies the palette via `FoxoTheme.kt`. Top tabs slide smoothly between the Home workbench and Settings; includes a searchable flat Window Picker, minimizes to the Windows system tray on close, and replaces native OS tray balloons with custom non-activating, capture-excluded `FoxoToastPopup` cards (pause-on-hover countdown, click to restore or open updates).
 - **Allow Screen Recording (Demo Mode) via WGC & Sanitized Logs**: Switching Settings to **Pro** mode unlocks the **Developer** tab with **Allow Screen Recording (Demo Mode)** (off by default). When enabled, Foxo disables `WDA_EXCLUDEFROMCAPTURE` on the overlay so OBS Display Capture can record translations (preserving adaptive blending and animations), while switching capture to Windows Graphics Capture (`WGC`, `windows-capture`) per-window capture to prevent self-capture flicker; turning it off immediately restores default capture exclusion. The tab also manages rotating local diagnostic logs (`logs/`, 2 MB per file, configurable 3–30 files / 20 MB total cap, auto-capturing stdout/stderr and uncaught exceptions) with one-click sanitized ZIP export (`diagnostics.json` + automatic redaction of API keys, Bearer tokens, secrets, and emails), open-folder, and clear-logs controls.
 
 <div align="center">
@@ -98,9 +98,15 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 
 ## Quick Start
 
+- **Direct Downloads (Latest Release)**:
+  - Windows Installer: [**Download Foxo-Setup.exe**](https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-Setup.exe)
+  - Android APK: [**Download Foxo-android-arm64.apk**](https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-android-arm64.apk)
+  - Release Page: [**View all GitHub Releases**](https://github.com/miaoyu2233/Foxo/releases/latest)
+- **Visual User Guide**: [**Foxo Online Guide (GitHub Pages)**](https://miaoyu2233.github.io/Foxo/)
+
 ### Requirements
 
-- **OS**: Windows 10 (2004+) / Windows 11
+- **OS**: Windows 10 (2004+) / Windows 11, or Android 10+ (`API 29+`, `arm64-v8a`)
 - **Python**: 3.9+ (when running from source)
 - **OCR & Optional GPU Acceleration**:
   - Install `onnxruntime-directml>=1.19.0` with the bundled or downloaded PP-OCRv5 Mobile models (`models/ocr/`) for GPU-accelerated stylized-font OCR and `cp932` character filtering;
@@ -129,6 +135,13 @@ python -m foxo
 - Building with `.venv\Scripts\python.exe installer\build_installer.py` produces a warm-porcelain WPF LZMS solid-compressed installer `dist/Foxo-Setup.exe` (~`118 MB`, with SHA-256 verification) pre-bundling DirectML and the PP-OCRv5 Mobile (FP16 / FP32) models and dictionary — run it to install without Python or extra downloads, choose an install path, create desktop/Start Menu shortcuts, uninstall cleanly while preserving `config.json`/`data/`, and automatically migrate legacy `v0.4.0` single-file folders (Foxo requests Windows UAC elevation on launch solely so `F6/F8–F10` global hotkeys work reliably inside elevated games).
 - On first launch, built-in `data/**/*.json` dictionaries, game packs, and `skills/**/*.md` pack-builder skills are seeded beside `Foxo.exe` without overwriting user modifications; `config.json`, `translate_cache.db`, and `logs/` stay in the installation folder.
 - The **About** page supports checking and silently installing updates from GitHub official releases with automatic mirror fallback.
+
+### Android App (Foxo-android-arm64.apk)
+
+- **No-Root In-Place Overlay**: Targets **Android 10+ (`API 29+`, `arm64-v8a`)** with **No Root required**; captures the screen via a system `MediaProjection` foreground service and renders an external click-through overlay (`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`) so players can tap game controls normally.
+- **Floating Square `FO/XO` Icon Gestures**: Drag freely anywhere with automatic idle edge-snap dimming; **Tap** for single-page translate / toggle off, **Long press** to toggle continuous auto translation, and **Double tap** to open the quick menu.
+- **Three Performance Tiers & Three Capture Modes**: Auto translation provides **Low / Standard / High** performance tiers (default **High**, matching PC's `150 ms` fullscreen / `100 ms` region / `500 ms` stable cadence) and **Fullscreen / Region / Android 14+ Single App** capture modes.
+- **Shared Core Engines & In-App Updater**: Bundles PP-OCRv5 Mobile (`ONNX Runtime`) with `cp932` filtering, the shared 3-tier game pack engine (`azur_promilia` `v1.6.2`, JSON / CSV / TSV import), partitioned SQLite WAL + L1 LRU cache, 11 OpenAI-compatible AI presets + offline **Local** pack mode, and an in-app GitHub/mirror update checker & APK downloader/installer under **Settings -> Floating & General** (`设置 -> 悬浮通用`).
 
 ### Recommended In-Game Setup
 
@@ -199,12 +212,12 @@ Includes the built-in **Azur Promilia (JP)** pack (`data/packs/azur_promilia.jso
 
 | Token Layer | Values | Source |
 | :--- | :--- | :--- |
-| **Surfaces** | Flat canvas `#FFF4F0` · card/input `#F9ECE6` · elevated `#FDF8F5` · hover `#F3E3DC` | `foxo/ui/widgets.py` (`THEME`) |
-| **Borders & Ink** | Hairlines `#EADAD3` / `#DECBC2` · ink `#1D1D1F` / `#57534E` / `#8A827C` | `foxo/ui/widgets.py` |
-| **Brand Accent** | System Orange `#FF9500` / `#C46A00`, soft pill `#FAEBDD`, flat `FO / XO` vector mark | `foxo/ui/widgets.py` & `foxo/logo.py` |
+| **Surfaces** | Light Apricot flat canvas `#FFF8F2` · card/input `#FFF0E2` · elevated/selected `#FFFDF9` · hover `#FFE7D1` · segmented track `#FCE2C9` (PC supports instant `Light Apricot / Classic Porcelain` switching) | `foxo/ui/theme.py` & `FoxoTheme.kt` |
+| **Borders & Ink** | Hairlines `#F7DEC8` / `#F0CFAF` · ink `#1D1D1F` / `#57534E` / `#857467` | `foxo/ui/theme.py` & `FoxoTheme.kt` |
+| **Brand Accent** | System Orange `#FF9500` / `#C46A00`, soft pill `#FFEAD4`, flat `FO / XO` vector mark | `foxo/ui/theme.py`, `foxo/logo.py` & `FoxoLogo.kt` |
 | **Typography** | Royalty-free `Noto Sans SC` (`SIL OFL 1.1`), Medium 500 / Bold 700, `PreferNoHinting` + grayscale AA | `foxo/ui/widgets.py` (`ui_font`) |
-| **Motion & Layout** | `900x636` top-tab single window + 3 motion tiers (`performance`, `balanced`, `comfort`), directional stack transitions & elastic switches | `foxo/ui/motion.py` & `foxo/ui/settings_window.py` |
-| **Overlay Defaults** | Borderless perimeter color blending + WCAG contrast ink, `92%` opacity, `0.80x` base scale, batch painting | `foxo/ui/overlay.py` & `foxo/color_sampler.py` |
+| **Motion & Layout** | PC `900x636` top-tab single window + Android Compose screens, 3 motion tiers (`performance`, `balanced`, `comfort`), directional transitions & elastic switches | `foxo/ui/motion.py` & `FoxoMotion.kt` |
+| **Overlay Defaults** | Borderless perimeter color blending + WCAG contrast ink, `92%` opacity, `0.80x` base scale, batch painting | `foxo/ui/overlay.py` & `TranslationOverlayView.kt` |
 
 </details>
 
@@ -238,6 +251,7 @@ Foxo/
 │   ├── i18n.py                  # Bilingual UI string dictionary
 │   ├── logo.py                  # Flat rounded-square FO/XO vector logo renderer
 │   └── ui/
+│       ├── theme.py             # Centralized theme engine (instant Light Apricot / Classic Porcelain switching)
 │       ├── motion.py            # 60fps easing, dual-axis smooth scrollbars, indicators & transitions
 │       ├── widgets.py           # Pure QPainter controls, top-bar GamePackDropdownButton & FoxoToastPopup
 │       ├── settings_window.py   # 900x636 single-window workbench, settings (incl. Packs/Developer), picker & tray
@@ -245,6 +259,21 @@ Foxo/
 │       ├── game_dict_dialog.py  # 3-tab dictionary, game pack & reference editor
 │       ├── region_selector.py   # High-DPI region selection overlay
 │       └── welcome_wizard.py    # Onboarding wizard dialog
+├── android/                     # Android 10+ (API 29+, arm64-v8a) Kotlin + Compose client project
+│   ├── app/build.gradle.kts     # Gradle build config (syncs version from foxo/__init__.py & shared data/models)
+│   └── app/src/
+│       ├── main/java/com/foxo/android/
+│       │   ├── config/          # Persistent settings, 3 performance tiers (Low/Standard/High) & 11 AI presets
+│       │   ├── ocr/             # PP-OCRv5 Mobile (ONNX Runtime), cp932 CTC filter & perimeter color sampler
+│       │   ├── pack/            # Shared 3-tier game pack engine (with JSON/CSV/TSV import)
+│       │   ├── cache/           # Per-game isolated SQLite WAL + L1 LRU cache
+│       │   ├── translation/     # OpenAI-compatible streaming/non-streaming AI & offline Local pack mode
+│       │   ├── pipeline/        # Background capture-OCR-translate pipeline & floating state contract
+│       │   ├── capture/         # MediaProjection FGS, Android 14+ Single App capture & frame diffing
+│       │   ├── overlay/         # Floating square FO/XO gesture controller, region selector & click-through overlay
+│       │   ├── updater/         # GitHub official & mirror release checker + APK downloader/installer
+│       │   └── ui/              # Unified Light Apricot FoxoTheme.kt, Compose components & Home/Packs/Settings UI
+│       └── test/                # JUnit / Robolectric unit & launch smoke tests
 ├── data/
 │   ├── game_dict.json           # General game UI glossary seed
 │   ├── packs/
@@ -274,12 +303,15 @@ Foxo/
 </details>
 
 ```bash
-# Run full unit test suite
+# Run PC unit test suite
 .venv\Scripts\python.exe -m pytest tests/
 
 # Build Windows installer (outputs dist/Foxo-Setup.exe)
 pip install pyinstaller
 .venv\Scripts\python.exe installer\build_installer.py
+
+# Run Android unit tests & build Release APK
+gradle -p android testDebugUnitTest assembleRelease
 ```
 
 <div align="center">

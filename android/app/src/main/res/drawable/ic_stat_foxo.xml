@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M6.792,1.632 L17.208,1.632 A5.16,5.16 0 0 1 22.368,6.792 L22.368,17.208 A5.16,5.16 0 0 1 17.208,22.368 L6.792,22.368 A5.16,5.16 0 0 1 1.632,17.208 L1.632,6.792 A5.16,5.16 0 0 1 6.792,1.632 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.856,10.464 L5.856,6.240 Q5.856,5.376 6.720,5.376 L10.176,5.376 M5.856,7.968 L9.456,7.968"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M16.032,5.376 A2.4,2.4 0 0 1 18.432,7.776 L18.432,8.064 A2.4,2.4 0 0 1 16.032,10.464 A2.4,2.4 0 0 1 13.632,8.064 L13.632,7.776 A2.4,2.4 0 0 1 16.032,5.376 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.760,13.632 L10.176,18.528 M10.176,13.632 L5.760,18.528"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M16.032,13.536 A2.4,2.4 0 0 1 18.432,15.936 L18.432,16.224 A2.4,2.4 0 0 1 16.032,18.624 A2.4,2.4 0 0 1 13.632,16.224 L13.632,15.936 A2.4,2.4 0 0 1 16.032,13.536 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+</vector>

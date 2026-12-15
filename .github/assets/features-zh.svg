@@ -1,39 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" role="img" aria-label="Foxo 核心能力 Bento 网格">
-  <rect x="1" y="1" width="958" height="378" rx="22" fill="#FFF4F0" stroke="#EADAD3" stroke-width="1.2"/>
+  <rect x="1" y="1" width="958" height="378" rx="22" fill="#FFF8F2" stroke="#F7DEC8" stroke-width="1.2"/>
 
-  <!-- Card 1: Zero-Injection Safer -->
+  <!-- Card 1: Zero-Injection & Zero-Root -->
   <g transform="translate(18, 19)">
-    <rect width="296" height="162" rx="16" fill="#FDF8F5" stroke="#EADAD3" stroke-width="1.2"/>
-    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
+    <rect width="296" height="162" rx="16" fill="#FFFDF9" stroke="#F7DEC8" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FFEAD4" stroke="#F5CCA0" stroke-width="1"/>
     <path d="M 36 26 L 44 29.5 V 35.5 C 44 40.5 40.5 44.2 36 45.8 C 31.5 44.2 28 40.5 28 35.5 V 29.5 Z"
           fill="none" stroke="#FF9500" stroke-width="1.8" stroke-linejoin="round"/>
     <path d="M 32.5 36 L 35 38.5 L 39.8 33.5" fill="none" stroke="#FF9500" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="66" y="34" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">零注入，更安全</text>
-    <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">外部画面采集 · 鼠标无焦点穿透</text>
-    <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">不注入 DLL、不读写内存、不修改游戏文件，</text>
-    <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">纯外部透明覆盖层运行，前景失焦自动清屏暂停。</text>
-    <rect x="18" y="122" width="260" height="23" rx="6" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
-    <text x="27" y="137" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="9.6" font-weight="600" fill="#57534E">WS_EX_TRANSPARENT | WS_EX_NOACTIVATE</text>
+    <text x="66" y="34" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">零注入免 Root，更安全</text>
+    <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">外部采集 · 鼠标与触控全穿透</text>
+    <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">PC 零注入与 Android 10+ 免 Root 运行，</text>
+    <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">外部透明浮层覆盖，游戏操作与触控零阻挡。</text>
+    <rect x="18" y="122" width="260" height="23" rx="6" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
+    <text x="27" y="137" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="9.4" font-weight="600" fill="#57534E">WS_EX_TRANSPARENT | FLAG_NOT_TOUCHABLE</text>
   </g>
 
   <!-- Card 2: Anti-Self-Capture -->
   <g transform="translate(332, 19)">
-    <rect width="296" height="162" rx="16" fill="#FDF8F5" stroke="#EADAD3" stroke-width="1.2"/>
-    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
+    <rect width="296" height="162" rx="16" fill="#FFFDF9" stroke="#F7DEC8" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FFEAD4" stroke="#F5CCA0" stroke-width="1"/>
     <rect x="27" y="29" width="18" height="14" rx="3" fill="none" stroke="#FF9500" stroke-width="1.8"/>
     <path d="M 29 43 L 43 29" fill="none" stroke="#FF9500" stroke-width="1.8" stroke-linecap="round"/>
     <text x="66" y="34" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">防截屏自捕获隐身</text>
     <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">人眼可见译文 · OCR 只看纯净原画</text>
     <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">开启 Windows 原生显示亲和性隔离与切页清理，</text>
     <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">彻底杜绝译文与原文互遮引起的闪烁死循环。</text>
-    <rect x="18" y="122" width="184" height="23" rx="6" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
+    <rect x="18" y="122" width="184" height="23" rx="6" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
     <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#57534E">WDA_EXCLUDEFROMCAPTURE</text>
   </g>
 
   <!-- Card 3: DirectML FP16 & Hybrid OCR -->
   <g transform="translate(646, 19)">
-    <rect width="296" height="162" rx="16" fill="#FDF8F5" stroke="#EADAD3" stroke-width="1.2"/>
-    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
+    <rect width="296" height="162" rx="16" fill="#FFFDF9" stroke="#F7DEC8" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FFEAD4" stroke="#F5CCA0" stroke-width="1"/>
     <path d="M 27 32 V 28 H 31 M 41 28 H 45 V 32 M 45 40 V 44 H 41 M 31 44 H 27 V 40"
           fill="none" stroke="#FF9500" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     <line x1="29" y1="36" x2="43" y2="36" stroke="#FF9500" stroke-width="1.8" stroke-linecap="round"/>
@@ -41,51 +41,51 @@
     <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">6 桶定形推理 · 框级脏区跳过</text>
     <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">内置 FP16 PP-OCRv5 与 WinRT 兜底，</text>
     <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">cp932 过滤简字误识并跳过静止文本框。</text>
-    <rect x="18" y="122" width="246" height="23" rx="6" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
+    <rect x="18" y="122" width="246" height="23" rx="6" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
     <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#57534E">DirectML FP16 · 6-Bucket / WinRT</text>
   </g>
 
-  <!-- Card 4: Offline Packs & Streaming AI -->
+  <!-- Card 4: Shared Packs & Streaming AI -->
   <g transform="translate(18, 199)">
-    <rect width="296" height="162" rx="16" fill="#FDF8F5" stroke="#EADAD3" stroke-width="1.2"/>
-    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
+    <rect width="296" height="162" rx="16" fill="#FFFDF9" stroke="#F7DEC8" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FFEAD4" stroke="#F5CCA0" stroke-width="1"/>
     <path d="M 36 27 L 38.2 33.8 L 45 36 L 38.2 38.2 L 36 45 L 33.8 38.2 L 27 36 L 33.8 33.8 Z"
           fill="none" stroke="#FF9500" stroke-width="1.7" stroke-linejoin="round"/>
-    <text x="66" y="34" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">离线词库与高并发流式 AI</text>
-    <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">多游戏词库制作 · rapidfuzz SIMD</text>
-    <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">分游戏隔离 L1/WAL 缓存 + 1777 条本地直替，</text>
-    <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">支持 AI 联网/导入建包与共享 Prompt Cache。</text>
-    <rect x="18" y="122" width="252" height="23" rx="6" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
-    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#57534E">Offline / Online · L1+WAL · SSE</text>
+    <text x="66" y="34" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">共享词库与高并发流式 AI</text>
+    <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">双端统一词库包 · rapidfuzz / WAL</text>
+    <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">PC 与 Android 共享三级词库与分区 SQLite，</text>
+    <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">支持 AI/导入建包，在线流式与离线直替兼备。</text>
+    <rect x="18" y="122" width="252" height="23" rx="6" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
+    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#57534E">Shared Packs · SQLite WAL · SSE</text>
   </g>
 
   <!-- Card 5: Adaptive Color Blending -->
   <g transform="translate(332, 199)">
-    <rect width="296" height="162" rx="16" fill="#FDF8F5" stroke="#EADAD3" stroke-width="1.2"/>
-    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
+    <rect width="296" height="162" rx="16" fill="#FFFDF9" stroke="#F7DEC8" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FFEAD4" stroke="#F5CCA0" stroke-width="1"/>
     <rect x="27" y="27" width="12" height="12" rx="3" fill="none" stroke="#FF9500" stroke-width="1.8"/>
-    <rect x="33" y="33" width="12" height="12" rx="3" fill="#FAEBDD" stroke="#FF9500" stroke-width="1.8"/>
+    <rect x="33" y="33" width="12" height="12" rx="3" fill="#FFEAD4" stroke="#FF9500" stroke-width="1.8"/>
     <text x="66" y="34" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">原位底色采样融合</text>
     <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">WCAG 对比度 · 物理像素对齐</text>
     <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">自动采样边缘中位数底色与 WCAG 高对比字色，</text>
     <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">高 DPI 多屏精确换算，批绘合并零闪清刷新。</text>
-    <rect x="18" y="122" width="198" height="23" rx="6" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
+    <rect x="18" y="122" width="198" height="23" rx="6" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
     <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#57534E">92% Opacity · DPR Aware</text>
   </g>
 
-  <!-- Card 6: Custom Hotkeys & 60fps UI -->
+  <!-- Card 6: Hotkeys, Floating Gestures & Light Apricot UI -->
   <g transform="translate(646, 199)">
-    <rect width="296" height="162" rx="16" fill="#FDF8F5" stroke="#EADAD3" stroke-width="1.2"/>
-    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
+    <rect width="296" height="162" rx="16" fill="#FFFDF9" stroke="#F7DEC8" stroke-width="1.2"/>
+    <rect x="18" y="18" width="36" height="36" rx="10" fill="#FFEAD4" stroke="#F5CCA0" stroke-width="1"/>
     <line x1="27" y1="31" x2="45" y2="31" stroke="#FF9500" stroke-width="1.8" stroke-linecap="round"/>
-    <circle cx="33" cy="31" r="2.5" fill="#FDF8F5" stroke="#FF9500" stroke-width="1.8"/>
+    <circle cx="33" cy="31" r="2.5" fill="#FFFDF9" stroke="#FF9500" stroke-width="1.8"/>
     <line x1="27" y1="41" x2="45" y2="41" stroke="#FF9500" stroke-width="1.8" stroke-linecap="round"/>
-    <circle cx="40" cy="41" r="2.5" fill="#FDF8F5" stroke="#FF9500" stroke-width="1.8"/>
-    <text x="66" y="34" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">全能热键与剪贴板中译日</text>
-    <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">自定义全局热键 · 托盘常驻与暖瓷通知</text>
-    <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">F6 自动、F8 重扫、F9 单页按键翻译，</text>
-    <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">F10 剪贴板中译日聊天，发后 0ms 回显中文。</text>
-    <rect x="18" y="122" width="232" height="23" rx="6" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
-    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.2" font-weight="600" fill="#57534E">Global Hotkeys · ZH-&gt;JA Chat</text>
+    <circle cx="40" cy="41" r="2.5" fill="#FFFDF9" stroke="#FF9500" stroke-width="1.8"/>
+    <text x="66" y="34" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="700" fill="#1D1D1F">热键、悬浮手势与浅暖杏</text>
+    <text x="66" y="51" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" font-weight="500" fill="#C46A00">三档性能 · 双端浅暖杏统一视觉</text>
+    <text x="18" y="82" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">PC 全局热键与双主题切换，Android 悬浮图标</text>
+    <text x="18" y="101" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#57534E">单击/长按/双击，内置低/标准/高三档自动性能。</text>
+    <rect x="18" y="122" width="254" height="23" rx="6" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
+    <text x="28" y="137.5" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="10.0" font-weight="600" fill="#57534E">Hotkeys · FO/XO Gestures · 3 Tiers</text>
   </g>
 </svg>

@@ -24,6 +24,7 @@ from foxo.ui.widgets import (
     IconGhostButton, FoxoRoundedWindowFrame, is_window_drag_target,
     ui_font,
 )
+from foxo.ui.theme import tcol, apply_theme_to_widget_tree
 from foxo.ui.motion import (
     current_motion_profile,
     make_ease_out,
@@ -106,7 +107,7 @@ class _AnimatedStepProgressBar(QWidget):
         w, h = float(self.width()), float(self.height())
         r = h / 2.0
         p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor('#EDE0D9')))
+        p.setBrush(QBrush(tcol('#EDE0D9')))
         p.drawRoundedRect(QRectF(0.0, 0.0, w, h), r, r)
         if self._fill_p > 0.01:
             fw = max(h, w * min(1.0, self._fill_p))
@@ -282,12 +283,12 @@ class _OptionCard(QFrame):
         p.translate(-w / 2.0, -h / 2.0)
 
         rect = QRectF(3.0, 3.5, w - 6.0, h - 7.0)
-        rest_or_hover = self._lerp(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
-        bg = self._lerp(rest_or_hover, QColor('#FDF8F5'), self._select_p)
+        rest_or_hover = self._lerp(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover_p)
+        bg = self._lerp(rest_or_hover, tcol('#FDF8F5'), self._select_p)
         if press_p > 0.01:
-            bg = self._lerp(bg, QColor('#EDE0D9'), press_p * 0.45)
+            bg = self._lerp(bg, tcol('#EDE0D9'), press_p * 0.45)
 
-        bdr = self._lerp(self._lerp(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p), QColor('#FF9500'), self._select_p)
+        bdr = self._lerp(self._lerp(tcol('#EADAD3'), tcol('#DECBC2'), self._hover_p), QColor('#FF9500'), self._select_p)
         p.setBrush(QBrush(bg))
         p.setPen(QPen(bdr, 1.0 + 0.25 * self._select_p))
         p.drawRoundedRect(rect, 12.0, 12.0)
@@ -302,14 +303,14 @@ class _OptionCard(QFrame):
         chk_cx, chk_cy = rect.right() - 22.0, rect.center().y()
         chk_r = 9.0
         if self._select_p > 0.05:
-            p.setPen(QPen(self._lerp(QColor('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
-            p.setBrush(QBrush(self._lerp(QColor('#FDF8F5'), QColor('#FF9500'), self._select_p)))
+            p.setPen(QPen(self._lerp(tcol('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
+            p.setBrush(QBrush(self._lerp(tcol('#FDF8F5'), QColor('#FF9500'), self._select_p)))
             p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
             tick_p = (self._select_p - 0.25) / 0.75
             if tick_p > 0.02:
                 draw_animated_checkmark(p, chk_cx, chk_cy, 0.95, tick_p, QColor(255, 255, 255, 255), 1.8)
         else:
-            p.setPen(QPen(self._lerp(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p), 1.5))
+            p.setPen(QPen(self._lerp(tcol('#DECBC2'), tcol('#CBB5AA'), self._hover_p), 1.5))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
         p.restore()
@@ -357,6 +358,7 @@ class WelcomeWizard(QDialog):
 
         self._init_ui()
         self._retranslate()
+        apply_theme_to_widget_tree(self)
         # 关键：在 _init_ui 完成后再设固定尺寸，确保所有子控件
         # 的 sizeHint 已计算完毕，不会覆盖固定尺寸约束
         self.setFixedSize(self.WIZARD_WIDTH, self.WIZARD_HEIGHT)

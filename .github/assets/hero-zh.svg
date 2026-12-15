@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 236" width="960" height="236" role="img" aria-label="Foxo - 零注入、更安全的实时游戏 UI 原地覆盖翻译工具">
-  <!-- Main Flat Warm Porcelain Banner -->
-  <rect x="1" y="1" width="958" height="234" rx="24" fill="#FFF4F0" stroke="#EADAD3" stroke-width="1.4"/>
-  <rect x="12" y="12" width="936" height="212" rx="18" fill="#FDF8F5" stroke="#F3E3DC" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 236" width="960" height="236" role="img" aria-label="Foxo - 零注入免 Root 的实时游戏 UI 原地覆盖翻译工具">
+  <!-- Main Flat Light Apricot Banner -->
+  <rect x="1" y="1" width="958" height="234" rx="24" fill="#FFF8F2" stroke="#F7DEC8" stroke-width="1.4"/>
+  <rect x="12" y="12" width="936" height="212" rx="18" fill="#FFFDF9" stroke="#FFE7D1" stroke-width="1"/>
 
   <!-- Brand Header Row -->
-  <rect x="40" y="34" width="68" height="68" rx="18" fill="#FFF4F0" stroke="#EADAD3" stroke-width="1.2"/>
-  <rect x="45" y="39" width="58" height="58" rx="14" fill="#FDF8F5"/>
+  <rect x="40" y="34" width="68" height="68" rx="18" fill="#FFF8F2" stroke="#F7DEC8" stroke-width="1.2"/>
+  <rect x="45" y="39" width="58" height="58" rx="14" fill="#FFFDF9"/>
   <g transform="translate(46, 40) scale(0.56)">
     <rect x="6.8" y="6.8" width="86.4" height="86.4" rx="21.5" ry="21.5"
           fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -21,37 +21,37 @@
 
   <!-- Title + Version Pill + Subtitle -->
   <text x="126" y="68" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="36" font-weight="700" fill="#1D1D1F" letter-spacing="-0.4">Foxo</text>
-  <rect x="222" y="44" width="66" height="24" rx="12" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
-  <text x="255" y="60" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="700" fill="#C46A00">v0.5.0</text>
-  <text x="126" y="96" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="13.5" font-weight="500" fill="#57534E">Windows PC 游戏实时原地覆盖翻译工具</text>
+  <rect x="222" y="44" width="66" height="24" rx="12" fill="#FFEAD4" stroke="#F5CCA0" stroke-width="1"/>
+  <text x="255" y="60" text-anchor="middle" font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="11.5" font-weight="700" fill="#C46A00">v0.6.0</text>
+  <text x="126" y="96" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="13.5" font-weight="500" fill="#57534E">Windows PC 与 Android 10+ 游戏实时原地覆盖翻译工具</text>
 
   <!-- Right-aligned Platform & License Meta Pills -->
   <g font-family="Cascadia Mono, JetBrains Mono, Consolas, monospace" font-size="11" font-weight="700">
-    <rect x="696" y="42" width="128" height="26" rx="13" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
-    <text x="760" y="59" text-anchor="middle" fill="#57534E">Windows 10 / 11</text>
+    <rect x="656" y="42" width="168" height="26" rx="13" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
+    <text x="740" y="59" text-anchor="middle" fill="#57534E">Win 10/11 · Android 10+</text>
     <rect x="834" y="42" width="86" height="26" rx="13" fill="#ECF7EE" stroke="#B7E4C1" stroke-width="1"/>
     <text x="877" y="59" text-anchor="middle" fill="#21833B">AGPL-3.0</text>
   </g>
 
   <!-- Main Positioning Headline -->
-  <text x="40" y="138" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="20" font-weight="700" fill="#1D1D1F">零注入，更安全 · 懂游戏语境的桌面翻译层</text>
-  <text x="40" y="164" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="13" font-weight="500" fill="#57534E">DXGI 增量截屏 · DirectML FP16 / WinRT OCR · 词库直替、流式 AI 与 F10 中译日</text>
+  <text x="40" y="138" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="20" font-weight="700" fill="#1D1D1F">零注入免 Root · 懂游戏语境的双端翻译层</text>
+  <text x="40" y="164" font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="13" font-weight="500" fill="#57534E">DXGI / MediaProjection · PP-OCRv5 FP16 · 共享词库、三档性能与浅暖杏双端界面</text>
 
   <!-- Bottom Row of 5 Evenly-Spaced Feature Pills -->
   <g font-family="Noto Sans SC, PingFang SC, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" font-weight="600">
-    <rect x="40" y="182" width="154" height="30" rx="15" fill="#FAEBDD" stroke="#F0C999" stroke-width="1"/>
-    <text x="117" y="201.5" text-anchor="middle" fill="#C46A00">零进程注入</text>
+    <rect x="40" y="182" width="154" height="30" rx="15" fill="#FFEAD4" stroke="#F5CCA0" stroke-width="1"/>
+    <text x="117" y="201.5" text-anchor="middle" fill="#C46A00">零注入 · 免 Root</text>
 
-    <rect x="208" y="182" width="166" height="30" rx="15" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
-    <text x="291" y="201.5" text-anchor="middle" fill="#1D1D1F">防截屏自捕获</text>
+    <rect x="208" y="182" width="166" height="30" rx="15" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
+    <text x="291" y="201.5" text-anchor="middle" fill="#1D1D1F">隐身与悬浮球手势</text>
 
-    <rect x="388" y="182" width="166" height="30" rx="15" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
-    <text x="471" y="201.5" text-anchor="middle" fill="#1D1D1F">原位底色融合</text>
+    <rect x="388" y="182" width="166" height="30" rx="15" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
+    <text x="471" y="201.5" text-anchor="middle" fill="#1D1D1F">原位融合 · 浅暖杏</text>
 
-    <rect x="568" y="182" width="174" height="30" rx="15" fill="#F9ECE6" stroke="#EADAD3" stroke-width="1"/>
+    <rect x="568" y="182" width="174" height="30" rx="15" fill="#FFF0E2" stroke="#F7DEC8" stroke-width="1"/>
     <text x="655" y="201.5" text-anchor="middle" fill="#1D1D1F">网络 / 离线双模式</text>
 
-    <rect x="756" y="182" width="164" height="30" rx="15" fill="#F9ECE6" stroke="#DECBC2" stroke-width="1"/>
-    <text x="838" y="201.5" text-anchor="middle" fill="#57534E">自定义全局热键</text>
+    <rect x="756" y="182" width="164" height="30" rx="15" fill="#FFF0E2" stroke="#F0CFAF" stroke-width="1"/>
+    <text x="838" y="201.5" text-anchor="middle" fill="#57534E">热键与三档性能</text>
   </g>
 </svg>

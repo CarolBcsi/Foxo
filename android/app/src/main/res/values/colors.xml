@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="foxo_bg_window">#FFF8F2</color>
+    <color name="foxo_card_bg">#FFF0E2</color>
+    <color name="foxo_surface_elevated">#FFFDF9</color>
+    <color name="foxo_surface_soft">#FFE7D1</color>
+    <color name="foxo_surface_muted">#FCE2C9</color>
+    <color name="foxo_border_light">#F7DEC8</color>
+    <color name="foxo_border_ctrl">#F0CFAF</color>
+    <color name="foxo_accent">#FF9500</color>
+    <color name="foxo_accent_dark">#C46A00</color>
+    <color name="foxo_text_primary">#1D1D1F</color>
+    <color name="foxo_text_secondary">#57534E</color>
+    <color name="foxo_text_muted">#857467</color>
+    <color name="foxo_success">#34C759</color>
+    <color name="foxo_danger">#FF3B30</color>
+</resources>

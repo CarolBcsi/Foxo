@@ -99,12 +99,10 @@ GITHUB_MIRRORS = (
 )
 
 CURRENT_RELEASE_NOTES = (
-    'Foxo v0.5.0\n'
-    '- 新增本地运行日志落盘、滚动淘汰与一键脱敏导出：自动记录运行输出与未捕获异常，单文件上限 2 MB、支持 3~30 份数量上限与 20 MB 总容量自动清理，开发者页支持一键导出脱敏 ZIP（附带 diagnostics.json，自动遮蔽 API Key / Bearer / Secret / 邮箱等凭据）。\n'
-    '- 升级为暖瓷扁平 WPF 固实压缩安装程序（Foxo-Setup.exe，约 118 MB）：裁剪无用重型依赖改为目录结构与 Cabinet LZMS 固实压缩，支持自选安装路径、快捷方式、保留配置卸载、旧版 v0.4.0 单文件自动迁移与后续静默自动更新。\n'
-    '- 新增 F10 剪贴板中译日口语聊天：支持游戏词库反向召回、礼貌/口语两档语气、百炼 qwen-mt 自动借用 qwen-flash、鼠标旁无焦点状态浮窗及同会话发后 0ms 回显原中文。\n'
-    '- 专业模式新增「开发者」分页与「允许录屏（演示模式）」：基于 Windows Graphics Capture 窗口级独立抓取，支持 OBS 录屏清晰录到译文且避免自捕获闪烁。\n'
-    '- 专属游戏词库包升级为内置 AI 编程工具 Skill（skills/foxo-game-pack-builder/SKILL.md）直写与文件校验导入；全面替换为自绘暖瓷桌面通知（FoxoToastPopup），启动自动 UAC 提权保障高权限游戏热键响应，修复最小化到任务栏并精简移除内置免费源与 F7 隐身热键。'
+    'Foxo v0.6.0\n'
+    '- Android 客户端正式发布（Foxo-android-arm64.apk）：支持 Android 10+ 免 Root 原地覆盖翻译，提供全屏 / 选区 / Android 14+ 单应用三种捕获模式；方形悬浮 FO/XO 图标支持单击单页、长按自动、双击快捷菜单与贴边半隐；提供低 / 标准 / 高三档性能（默认高性能），内置 PP-OCRv5 日文识别与 cp932 简体过滤、PC/Android 共享游戏词库包三级直替及分区 SQLite 缓存，支持应用内 GitHub 与国内镜像检查更新及 APK 下载安装。\n'
+    '- PC 与 Android 双端界面配色统一升级为柔和零灰感的「浅暖杏」：统一采用浅暖杏白画布 #FFF8F2、分组卡片与输入容器 #FFF0E2、高层浮出表面 #FFFDF9、滑轨槽底 #FCE2C9 及细描边 #F7DEC8 / #F0CFAF，保留高辨识度 #FF9500 暖橙高亮与文字对比度。\n'
+    '- PC 端新增集中主题引擎（foxo/ui/theme.py）：在「设置 -> 界面 -> 界面外观」支持「浅暖杏 / 经典暖瓷」免重启即时无损切换。'
 )
 
 # ============================================================
@@ -232,6 +230,8 @@ DEFAULT_CONFIG = {
 
     # 界面 - 动效档位（'performance' 轻快 | 'balanced' 均衡 | 'comfort' 丰富）
     'animation_level': 'comfort',
+    # 界面 - 主题配色（'soft_porcelain' 浅暖杏 | 'classic' 经典暖瓷）
+    'ui_theme': 'soft_porcelain',
 
     # 选区模式 - 一句话模式
     'sentence_mode': False,
@@ -282,6 +282,8 @@ def load_config():
                 merged['hotkeys'] = clean_hk
                 if merged.get('animation_level') not in ('performance', 'balanced', 'comfort'):
                     merged['animation_level'] = 'comfort'
+                if merged.get('ui_theme') not in ('soft_porcelain', 'classic'):
+                    merged['ui_theme'] = 'soft_porcelain'
                 merged['allow_screen_recording'] = bool(merged.get('allow_screen_recording', False))
                 try:
                     _lmf = int(merged.get('log_max_files', 10))

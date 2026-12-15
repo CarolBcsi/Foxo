@@ -8,18 +8,18 @@
 
 <br/>
 
-<img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-FF9500?style=flat-square&labelColor=1D1D1F" alt="Windows 10 / 11">
+<img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20%C2%B7%20Android%2010%2B-FF9500?style=flat-square&labelColor=1D1D1F" alt="Windows 10 / 11 · Android 10+">
 <img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.5.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.5.0">
+<img src="https://img.shields.io/badge/Version-v0.6.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.6.0">
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-21833B?style=flat-square&labelColor=1D1D1F" alt="AGPL-3.0 License"></a>
 
 </div>
 
-> **零注入、更安全的 Windows PC 游戏实时原地覆盖翻译工具**
+> **零注入、免 Root、更安全的 Windows PC 与 Android 10+ 游戏实时原地覆盖翻译工具**
 >
-> 面向日服与外服 PC 游戏 UI 场景深度打造：支持 **网络翻译 / 本地离线** 一键切换、多游戏专属词库包制作、DirectML FP16 显卡加速、`rapidfuzz` 毫秒级词库直替与 **F10 剪贴板中译日聊天**，固定界面稳如原生，点击详情局部刷新。
+> 面向日服与外服游戏 UI 场景深度打造，双端共用同一代码库与统一游戏词库包：支持 **网络翻译 / 本地离线** 一键切换、多游戏专属词库包制作与 0ms 直替、PP-OCRv5 Mobile（DirectML FP16 / ONNX Runtime）与 `cp932` 日文过滤、点击穿透原位融合覆盖层，以及 PC 端 **F10 剪贴板中译日聊天**。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -47,7 +47,10 @@
 
 ## 使用方式
 
-- **直接下载最新版**：[**点击下载 Foxo-Setup.exe（Releases 最新版本）**](https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-Setup.exe) &nbsp;·&nbsp; [查看 Releases 发布页](https://github.com/miaoyu2233/Foxo/releases/latest)
+- **直接下载最新版**：
+  - Windows 安装程序：[**点击下载 Foxo-Setup.exe（Releases 最新版本）**](https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-Setup.exe)
+  - Android 安装包：[**点击下载 Foxo-android-arm64.apk（Releases 最新版本）**](https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-android-arm64.apk)
+  - 发布页：[**查看 Releases 全部版本**](https://github.com/miaoyu2233/Foxo/releases/latest)
 - **新手图文教程**：[**Foxo 在线使用教程（GitHub Pages）**](https://miaoyu2233.github.io/Foxo/)
 
 ### Windows 安装程序（`Foxo-Setup.exe`）
@@ -55,6 +58,13 @@
 - `Foxo-Setup.exe` 为暖瓷扁平 WPF 固实压缩安装程序（约 `118 MB`，基于 Windows 原生 `Cabinet.dll` LZMS 固实分块压缩与 SHA-256 校验），已随包内置 DirectML 显卡加速运行库与 PP-OCRv5 Mobile（FP16 / FP32）识别模型及词典，**无需配置 Python 或运行环境**；支持自选安装路径、桌面与开始菜单快捷方式、保留 `config.json` 与 `data/` 的暖瓷 `Uninstall.exe` 卸载程序，以及旧版 `v0.4.0` 单文件自动迁移（启动时会通过 Windows UAC 请求管理员权限，仅用于确保 `F6 / F8–F10` 全局热键在以管理员身份运行的游戏前台稳定响应）。
 - 首次启动会自动将内置的 `data/**/*.json` 种子词典、游戏词库包与 `skills/**/*.md` 词库制作 Skill 释放到程序同级目录（绝不覆盖用户已有修改），`config.json`、`translate_cache.db` 与 `logs/` 均保存在安装目录内。
 - 设置页 **关于** 分页支持 GitHub 官方源与国内镜像源自动回退检查更新，并支持一键后台静默覆盖升级。
+
+### Android 客户端（Foxo-android-arm64.apk）
+
+- **免 Root 原地覆盖翻译**：面向 **Android 10+（`API 29+`，`arm64-v8a`）**，**无需 Root**；基于系统 `MediaProjection` 前台服务抓屏，并通过外部全屏覆盖层（`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`）完全穿透触摸与焦点，玩家可正常点击游戏内任意按钮。
+- **方形悬浮 `FO/XO` 图标手势**：支持自由拖拽并在静置后自动贴边半隐；**单击**执行单页翻译或收起当前译文，**长按**切换持续自动翻译，**双击**呼出快捷菜单。
+- **三档自动翻译性能与三种捕获模式**：自动翻译提供 **低性能 / 标准 / 高性能** 三档（默认 **高性能**，与 PC 端 `150 ms` 全屏 / `100 ms` 选区 / `500 ms` 稳态轮询节奏对齐）；支持 **全屏 / 选区 / Android 14+ 单应用** 三种捕获模式。
+- **双端共享核心引擎与内置更新**：内置 PP-OCRv5 Mobile（`ONNX Runtime`）与 `cp932` 日文字符过滤；共享 PC 端三级游戏词库包引擎（内置 `azur_promilia` `v1.6.2`，支持 JSON / CSV / TSV 导入）、分游戏隔离的 SQLite WAL + L1 LRU 缓存、11 项 OpenAI 兼容 AI 预设与离线 **本地模式**；在 **设置 -> 悬浮通用** 内置 GitHub 官方源与国内镜像源自动回退检查更新及 APK 下载安装。
 
 ### 游戏内推荐配置流程
 
@@ -100,7 +110,7 @@
 ### AI 自适应并发、极简扁平界面与录屏演示模式
 
 - **AI 高并发与实时测速弹窗**：跨屏固定确定性 System Prompt（稳定命中服务端 **Prompt Cache**），每片动态注入经单遍词边界正则筛选的相关术语并支持 `response_format=json_object` 自动回退；切页或失焦时强关在途 HTTP Socket 立即让位。主控台底部实时显示当前模型与首字延迟（`TTFT`），点击 **测试日译中效果** 即开实时测速窗展示 `TTFT`、`tok/s` 与总耗时。
-- **900x636 极简扁平单窗与暖瓷桌面通知**：采用暖瓷白画布（`#FFF4F0`）+ 分层柔底（`#F9ECE6`）+ System Orange（`#FF9500`）单色线条 Logo，顶部选项卡在「主页双栏工作台」与「设置面板」间带方向感滑切；自带搜索与行级动效的「选择应用窗口」弹窗；点击右上角关闭按钮自动最小化至 Windows 系统托盘继续驻留，并以自绘暖瓷桌面浮动通知（`FoxoToastPopup`，无焦点、防截屏、悬停暂停倒计时、点击可恢复主窗或直达更新页）替代系统原生托盘气泡。
+- **900x636 极简扁平单窗、双端浅暖杏主题与桌面通知**：PC 与 Android 双端统一采用柔和无灰感的 **浅暖杏** 极简扁平视觉体系——画布 `#FFF8F2`、卡片与输入底 `#FFF0E2`、选中浮层 `#FFFDF9`、悬停洗色 `#FFE7D1`、滑轨槽底 `#FCE2C9`、System Orange `#FF9500` 强调色与纯扁平 `FO / XO` 矢量字标；PC 端通过集中主题引擎 `foxo/ui/theme.py` 支持在 **浅暖杏 / 经典暖瓷** 之间免重启即时无损切换，Android 端由 `FoxoTheme.kt` 统一承载。PC 端顶部选项卡在「主页双栏工作台」与「设置面板」间带方向感滑切；自带搜索与行级动效的「选择应用窗口」弹窗；点击右上角关闭按钮自动最小化至 Windows 系统托盘继续驻留，并以自绘桌面浮动通知（`FoxoToastPopup`，无焦点、防截屏、悬停暂停倒计时、点击可恢复主窗或直达更新页）替代系统原生托盘气泡。
 - **允许录屏（演示模式）、WGC 窗口抓取与脱敏日志导出**：将设置左下角切至 **专业** 模式后解锁 **开发者** 分页，内置 **允许录屏（演示模式）** 开关（默认关闭）。开启后自动关闭覆盖层 `WDA_EXCLUDEFROMCAPTURE` 以便 OBS 等录屏软件用显示器采集直接录到译文（保留原位底色融合与动效），同时底层切换为 Windows Graphics Capture（`WGC`, `windows-capture`）仅采集目标游戏窗口本体，彻底避免录屏时自动翻译出现自捕获闪烁；关闭后立即恢复默认防截屏保护。该分页同时提供 **运行日志** 管理：自动记录运行输出与未捕获异常至本地 `logs/`（单文件上限 `2 MB` 自动滚动，支持 `3~30` 份数量上限与 `20 MB` 总容量自动淘汰最早日志），支持实时查看文件数与体积、打开日志目录、清空日志，以及一键导出脱敏 ZIP（附带 `diagnostics.json` 环境诊断并自动正则遮蔽 API Key / Bearer Token / Secret / 邮箱等凭据）。
 
 <div align="center">
@@ -181,12 +191,12 @@ Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列�
 
 | 视觉维度 | 规范取值 | 实现位置 |
 | :--- | :--- | :--- |
-| **表面体系** | 纯平暖白画布 `#FFF4F0` · 分组卡片/输入底 `#F9ECE6` · 选中浮层 `#FDF8F5` · 悬停洗色 `#F3E3DC` | `foxo/ui/widgets.py` (`THEME`) |
-| **描边与文字** | 细描边 `#EADAD3` / `#DECBC2` · 主字墨黑 `#1D1D1F` · 次字 `#57534E` · 辅助 `#8A827C` | `foxo/ui/widgets.py` |
-| **品牌强调色** | System Orange `#FF9500` / `#C46A00`，浅胶囊底 `#FAEBDD`，纯扁平圆角 `FO / XO` 矢量字标 | `foxo/ui/widgets.py` & `foxo/logo.py` |
+| **表面体系** | 浅暖杏纯平画布 `#FFF8F2` · 分组卡片/输入底 `#FFF0E2` · 选中浮层 `#FFFDF9` · 悬停洗色 `#FFE7D1` · 分段滑轨槽底 `#FCE2C9`（PC 支持 `浅暖杏 / 经典暖瓷` 即时切换） | `foxo/ui/theme.py` & `FoxoTheme.kt` |
+| **描边与文字** | 细描边 `#F7DEC8` / `#F0CFAF` · 主字墨黑 `#1D1D1F` · 次字 `#57534E` · 辅助 `#857467` | `foxo/ui/theme.py` & `FoxoTheme.kt` |
+| **品牌强调色** | System Orange `#FF9500` / `#C46A00`，浅胶囊底 `#FFEAD4`，纯扁平圆角 `FO / XO` 矢量字标 | `foxo/ui/theme.py` / `foxo/logo.py` / `FoxoLogo.kt` |
 | **字体排印** | 免版权开源字体 `Noto Sans SC`（`SIL OFL 1.1`），Medium 500 / Bold 700，`PreferNoHinting` + 灰度平滑抗锯齿 | `foxo/ui/widgets.py` (`ui_font`) |
-| **动效与布局** | `900x636` 顶部选项卡单窗 + 三档 60fps 动效（轻快 / 均衡 / 丰富），覆盖方向感知页面滑切、弹性开关与自绘胶囊滚动条 | `foxo/ui/motion.py` & `foxo/ui/settings_window.py` |
-| **覆盖层默认样式** | 原位边缘底色采样融合 + WCAG 对比度字色、无边框、默认 `92%` 不透明度、`0.80x` 基准字号与批绘合并 | `foxo/ui/overlay.py` & `foxo/color_sampler.py` |
+| **动效与布局** | PC `900x636` 顶部选项卡单窗 + Android Compose 页面，三档 60fps 动效（轻快 / 均衡 / 丰富），方向感知页面滑切、弹性开关与自绘胶囊滚动条 | `foxo/ui/motion.py` & `FoxoMotion.kt` |
+| **覆盖层默认样式** | 原位边缘底色采样融合 + WCAG 对比度字色、无边框、默认 `92%` 不透明度、`0.80x` 基准字号与批绘合并 | `foxo/ui/overlay.py` & `TranslationOverlayView.kt` |
 
 </details>
 
@@ -220,13 +230,29 @@ Foxo/
 │   ├── i18n.py                  # 中英双语界面键值表
 │   ├── logo.py                  # 纯扁平圆角方框 FO/XO 矢量图标生成
 │   └── ui/
+│       ├── theme.py             # 集中主题引擎（浅暖杏 / 经典暖瓷 免重启即时无损切换）
 │       ├── motion.py            # 60fps 动效引擎、双向平滑滚动条、浮动指示器与页面方向滑切
-│       ├── widgets.py           # 纯 QPainter 自绘组件库、顶栏游戏选择器与暖瓷桌面浮动通知 FoxoToastPopup
+│       ├── widgets.py           # 纯 QPainter 自绘组件库、顶栏游戏选择器与桌面浮动通知 FoxoToastPopup
 │       ├── settings_window.py   # 900x636 单窗工作台、内嵌设置页（含词库包/开发者页）、窗口搜索选择器与托盘联动
 │       ├── overlay.py           # 原位底色融合透明置顶覆盖层（DPR 换算、批绘合并、动态防截屏与剪贴板浮窗）
 │       ├── game_dict_dialog.py  # 术语表 / 直替表 / 中文参考库三标签交互编辑器
 │       ├── region_selector.py   # 高 DPI 选区框选器
 │       └── welcome_wizard.py    # 引导向导窗口
+├── android/                     # Android 10+ (API 29+, arm64-v8a) Kotlin + Compose 客户端工程
+│   ├── app/build.gradle.kts     # Gradle 构建配置（同步 foxo/__init__.py 版本号与共享 data/models 资产）
+│   └── app/src/
+│       ├── main/java/com/foxo/android/
+│       │   ├── config/          # 持久化配置、性能三档（低/标准/高）与 11 项 AI 预设
+│       │   ├── ocr/             # PP-OCRv5 Mobile (ONNX Runtime)、cp932 CTC 过滤与边缘取色
+│       │   ├── pack/            # 共享三级游戏词库包引擎（支持 JSON/CSV/TSV 导入）
+│       │   ├── cache/           # 分游戏隔离 SQLite WAL + L1 LRU 缓存
+│       │   ├── translation/     # OpenAI 兼容流式/非流式 AI 翻译与本地离线直替
+│       │   ├── pipeline/        # 后台抓屏-OCR-翻译流水线与悬浮状态机契约
+│       │   ├── capture/         # MediaProjection 前台服务、Android 14+ 单应用捕获与帧差分
+│       │   ├── overlay/         # 方形悬浮 FO/XO 图标手势控制器、选区框选与穿透译文覆盖层
+│       │   ├── updater/         # GitHub 官方源与国内镜像源版本检测及 APK 下载安装
+│       │   └── ui/              # 统一浅暖杏 FoxoTheme.kt、Compose 组件与主页/词库/设置页面
+│       └── test/                # JUnit / Robolectric 单元测试与启动冒烟测试
 ├── data/
 │   ├── game_dict.json           # 通用游戏 UI 术语种子词典
 │   ├── packs/
@@ -256,12 +282,15 @@ Foxo/
 </details>
 
 ```bash
-# 运行全部单元测试
+# 运行 PC 端全部单元测试
 .venv\Scripts\python.exe -m pytest tests/
 
 # 构建 Windows 安装程序 (输出至 dist/Foxo-Setup.exe)
 pip install pyinstaller
 .venv\Scripts\python.exe installer\build_installer.py
+
+# 运行 Android 单元测试并构建 Release APK
+gradle -p android testDebugUnitTest assembleRelease
 ```
 
 <div align="center">

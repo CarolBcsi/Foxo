@@ -360,16 +360,25 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
         from PySide6.QtCore import Qt
         from PySide6.QtGui import QPalette
         from PySide6.QtWidgets import QApplication, QFrame, QVBoxLayout
+        from foxo.ui.theme import get_ui_theme, set_ui_theme
         from foxo.ui.widgets import NoWheelComboBox, apply_light_theme
 
         app = QApplication.instance() or QApplication([])
         app.setStyle('Fusion')
+        orig_theme = get_ui_theme()
+        set_ui_theme('soft_porcelain', persist=False)
         apply_light_theme(app)
 
         pal = app.palette()
-        self.assertEqual(pal.color(QPalette.ColorRole.Base).name().lower(), '#fdf8f5')
+        self.assertEqual(pal.color(QPalette.ColorRole.Base).name().lower(), '#fffdf9')
         self.assertEqual(pal.color(QPalette.ColorRole.Text).name().lower(), '#1d1d1f')
         self.assertEqual(pal.color(QPalette.ColorRole.WindowText).name().lower(), '#1d1d1f')
+
+        set_ui_theme('classic', persist=False)
+        apply_light_theme(app)
+        self.assertEqual(app.palette().color(QPalette.ColorRole.Base).name().lower(), '#fdf8f5')
+        set_ui_theme(orig_theme, persist=False)
+        apply_light_theme(app)
 
         host = QFrame()
         host.setAttribute(Qt.WA_TranslucentBackground, True)
@@ -1243,7 +1252,24 @@ class TestSoftFoxThemeAndCopyrightSafeTypography(unittest.TestCase):
         from PySide6.QtGui import QFont
         from PySide6.QtWidgets import QApplication
         from foxo.config import PROJECT_ROOT
+        from foxo.config import config
+        from foxo.ui.theme import get_ui_theme, set_ui_theme
         from foxo.ui.widgets import THEME, mono_font, ui_font, ui_font_qss
+
+        orig_theme = get_ui_theme()
+        try:
+            set_ui_theme('soft_porcelain', persist=False)
+            self.assertEqual(THEME['accent'], '#FF9500')
+            self.assertEqual(THEME['accent_dark'], '#C46A00')
+            self.assertEqual(THEME['bg_window'], '#FFF8F2')
+            self.assertEqual(THEME['card_bg'], '#FFF0E2')
+            self.assertEqual(THEME['surface_elevated'], '#FFFDF9')
+
+            set_ui_theme('classic', persist=False)
+            self.assertEqual(THEME['card_bg'], '#F9ECE6')
+            self.assertEqual(THEME['surface_elevated'], '#FDF8F5')
+        finally:
+            set_ui_theme(orig_theme, persist=False)
 
         QApplication.instance() or QApplication([])
         ui_files = glob.glob(os.path.join(PROJECT_ROOT, 'foxo', 'ui', '*.py'))
@@ -1268,11 +1294,6 @@ class TestSoftFoxThemeAndCopyrightSafeTypography(unittest.TestCase):
 
         self.assertNotIn('yahei', f.family().lower())
         self.assertNotIn('yahei', ui_font_qss().lower())
-        self.assertEqual(THEME['accent'], '#FF9500')
-        self.assertEqual(THEME['accent_dark'], '#C46A00')
-        self.assertEqual(THEME['bg_window'], '#FFF4F0')
-        self.assertEqual(THEME['card_bg'], '#F9ECE6')
-        self.assertEqual(THEME['surface_elevated'], '#FDF8F5')
 
 
 class TestDirtyRectExpansionAndAdaptiveOverlay(unittest.TestCase):
@@ -3847,7 +3868,7 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
 
         app = QApplication.instance() or QApplication([])
         apply_light_theme(app)
-        self.assertEqual(THEME['bg_window'], '#FFF4F0')
+        self.assertEqual(THEME['bg_window'], '#FFF8F2')
 
         orig_warmup = config.get('ocr_warmup', True)
         orig_auto = config.get('auto_check_update', True)
@@ -3906,9 +3927,10 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
         from unittest.mock import patch
         from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QApplication
-        from foxo.config import PROJECT_ROOT, config
+        from foxo.config import DEFAULT_CONFIG, PROJECT_ROOT, config
         from foxo.ui.game_dict_dialog import GameDictDialog
         from foxo.ui.settings_window import SettingsWindow
+        from foxo.ui.theme import get_ui_theme, set_ui_theme
         from foxo.ui.welcome_wizard import WelcomeWizard
         from foxo.ui.widgets import (
             AnimatedModeCard,
@@ -3930,8 +3952,11 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                     src = f.read()
                 self.assertNotIn(forbidden, src, f'Legacy color {forbidden} found in {path}')
 
-        self.assertEqual(THEME['card_bg'], '#F9ECE6')
-        self.assertEqual(THEME['surface_elevated'], '#FDF8F5')
+        self.assertEqual(DEFAULT_CONFIG['ui_theme'], 'soft_porcelain')
+        orig_theme = get_ui_theme()
+        set_ui_theme('soft_porcelain', persist=False)
+        self.assertEqual(THEME['card_bg'], '#FFF0E2')
+        self.assertEqual(THEME['surface_elevated'], '#FFFDF9')
         self.assertNotIn('#FFFFFF', FOXO_INPUT_QSS.upper())
         self.assertNotIn('#FFFFFF', FOXO_TABLE_QSS.upper())
 
@@ -3994,7 +4019,7 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
         finally:
             wiz.close()
 
-        # SettingsWindow 主页右侧卡片使用统一 #F9ECE6 扁平表面
+        # SettingsWindow 主页右侧卡片随当前主题动态映射，且切回 classic 后 100% 还原 #F9ECE6
         orig_warmup = config.get('ocr_warmup', True)
         orig_auto = config.get('auto_check_update', True)
         config['ocr_warmup'] = False
@@ -4010,9 +4035,18 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                 win.show()
                 app.processEvents()
                 for card in (win._mode_card_box, win._status_card_box, win._hotkey_card_box, win._action_bar_wrap):
+                    self.assertIn('#FFF0E2', card.styleSheet().upper())
+                    self.assertNotIn('#FFFFFF', card.styleSheet().upper())
+
+                set_ui_theme('classic', persist=False)
+                app.processEvents()
+                self.assertEqual(THEME['card_bg'], '#F9ECE6')
+                self.assertEqual(THEME['surface_elevated'], '#FDF8F5')
+                for card in (win._mode_card_box, win._status_card_box, win._hotkey_card_box, win._action_bar_wrap):
                     self.assertIn('#F9ECE6', card.styleSheet().upper())
                     self.assertNotIn('#FFFFFF', card.styleSheet().upper())
         finally:
+            set_ui_theme(orig_theme, persist=False)
             config['ocr_warmup'] = orig_warmup
             config['auto_check_update'] = orig_auto
             if win is not None:
@@ -4272,6 +4306,90 @@ class TestPipelineOptimizations(unittest.TestCase):
                 parent = parent.parentWidget()
         finally:
             panel.close()
+
+    def test_ui_theme_engine_and_settings_switcher(self):
+        """集中主题引擎与设置界面配色切换器应支持 soft_porcelain <-> classic 无损往返切换"""
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QFrame, QWidget
+        from foxo.config import DEFAULT_CONFIG, config
+        from foxo.ui.settings_window import SettingsPanel
+        from foxo.ui.theme import (
+            THEME,
+            UI_THEME_SOFT,
+            UI_THEME_CLASSIC,
+            apply_theme_to_widget_tree,
+            get_ui_theme,
+            set_ui_theme,
+            tcol,
+            thex,
+            tqss,
+        )
+
+        app = QApplication.instance() or QApplication([])
+        orig_theme = get_ui_theme()
+        self.assertEqual(DEFAULT_CONFIG['ui_theme'], UI_THEME_SOFT)
+
+        panel = None
+        w_root = None
+        try:
+            set_ui_theme(UI_THEME_SOFT, persist=False)
+            self.assertEqual(get_ui_theme(), UI_THEME_SOFT)
+            self.assertEqual(thex('#F9ECE6'), '#FFF0E2')
+            self.assertEqual(tcol((237, 224, 217), 150).getRgb(), (252, 226, 201, 150))
+            self.assertEqual(
+                tqss('background: #F9ECE6; border: 1px solid #DECBC2;'),
+                'background: #FFF0E2; border: 1px solid #F0CFAF;',
+            )
+
+            w_root = QWidget()
+            w_child = QFrame(w_root)
+            raw_qss = 'QFrame { background: #F9ECE6; border: 1px solid #EADAD3; }'
+            w_child.setStyleSheet(raw_qss)
+            apply_theme_to_widget_tree(w_root)
+            self.assertIn('#FFF0E2', w_child.styleSheet().upper())
+            self.assertIn('#F7DEC8', w_child.styleSheet().upper())
+
+            set_ui_theme(UI_THEME_CLASSIC, persist=False)
+            apply_theme_to_widget_tree(w_root)
+            self.assertEqual(w_child.styleSheet(), raw_qss)
+            self.assertEqual(thex('#F9ECE6'), '#F9ECE6')
+            self.assertEqual(tcol((237, 224, 217), 150).getRgb(), (237, 224, 217, 150))
+
+            set_ui_theme(UI_THEME_SOFT, persist=False)
+            with patch('foxo.ui.theme.save_config') as mock_save:
+                panel = SettingsPanel(embedded=True)
+                panel.setAttribute(Qt.WA_DontShowOnScreen, True)
+                panel._switch_tab('ui')
+                app.processEvents()
+
+                seg = panel._ui_theme_seg_control
+                self.assertIsNotNone(seg)
+                self.assertEqual(seg.current_key(), UI_THEME_SOFT)
+
+                emitted = []
+                panel.ui_theme_changed.connect(emitted.append)
+                seg.set_current(UI_THEME_CLASSIC, animate=False)
+                panel._on_ui_theme_changed(UI_THEME_CLASSIC)
+                app.processEvents()
+
+                self.assertEqual(config['ui_theme'], UI_THEME_CLASSIC)
+                self.assertEqual(THEME['card_bg'], '#F9ECE6')
+                self.assertEqual(emitted, [UI_THEME_CLASSIC])
+                mock_save.assert_called()
+
+                seg.set_current(UI_THEME_SOFT, animate=False)
+                panel._on_ui_theme_changed(UI_THEME_SOFT)
+                app.processEvents()
+                self.assertEqual(config['ui_theme'], UI_THEME_SOFT)
+                self.assertEqual(THEME['card_bg'], '#FFF0E2')
+                self.assertEqual(emitted, [UI_THEME_CLASSIC, UI_THEME_SOFT])
+        finally:
+            if w_root is not None:
+                w_root.close()
+            if panel is not None:
+                panel.close()
+            set_ui_theme(orig_theme, persist=False)
 
 
 if __name__ == '__main__':

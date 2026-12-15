@@ -254,6 +254,7 @@ def _force_opaque_topmost(dlg):
     dlg.setStyleSheet(_DIALOG_QSS)
     for combo in dlg.findChildren(QComboBox):
         style_combobox_popup(combo)
+    apply_theme_to_widget_tree(dlg)
     # 设为应用模态，阻塞主窗口直到对话框关闭
     dlg.setWindowModality(Qt.ApplicationModal)
 
@@ -319,9 +320,18 @@ from foxo.ui.widgets import (
     show_foxo_message_box,
     style_combobox_popup,
     style_completer_popup,
+    apply_light_theme,
     ui_font,
     ui_font_qss,
     mono_font,
+)
+from foxo.ui.theme import (
+    tcol,
+    tqss,
+    get_ui_theme,
+    set_ui_theme,
+    apply_theme_to_widget_tree,
+    apply_theme_to_all_windows,
 )
 from foxo.ui.motion import (
     attach_smooth_scroll,
@@ -937,6 +947,7 @@ class _TranslationTestDialog(QDialog):
                 pass
 
         self._build_ui()
+        apply_theme_to_widget_tree(self)
 
     @staticmethod
     def _format_ms(ms: int) -> str:
@@ -1134,9 +1145,9 @@ class _TranslationTestDialog(QDialog):
         is_ai = self._provider == 'ai'
 
         self.ttft_value_label.setText('--')
-        self.ttft_value_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
+        self.ttft_value_label.setStyleSheet(tqss('color: #8A827C; background: transparent; border: none;'))
         self.speed_value_label.setText('--')
-        self.speed_value_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
+        self.speed_value_label.setStyleSheet(tqss('color: #8A827C; background: transparent; border: none;'))
         self.speed_sub_label.setText(tr('流式输出') if is_ai else tr('非流式接口'))
         self.total_value_label.setText('0.0s')
         self.total_value_label.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
@@ -1144,9 +1155,9 @@ class _TranslationTestDialog(QDialog):
         self.status_label.setText(
             tr('正在请求翻译，等待首字响应...') if is_ai else tr('正在请求翻译接口...')
         )
-        self.status_label.setStyleSheet('color: #8A827C; background: transparent;')
+        self.status_label.setStyleSheet(tqss('color: #8A827C; background: transparent;'))
         self.result_label.setText(tr('等待返回...'))
-        self.result_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
+        self.result_label.setStyleSheet(tqss('color: #8A827C; background: transparent; border: none;'))
 
         self.retest_btn.setEnabled(False)
         self.close_btn.setText(tr('取消'))
@@ -1183,7 +1194,7 @@ class _TranslationTestDialog(QDialog):
 
             if res.get('cancelled'):
                 self.status_label.setText(tr('已取消测试'))
-                self.status_label.setStyleSheet('color: #8A827C; background: transparent;')
+                self.status_label.setStyleSheet(tqss('color: #8A827C; background: transparent;'))
                 return
 
             total_ms = res.get('total_ms')
@@ -1209,7 +1220,7 @@ class _TranslationTestDialog(QDialog):
                         self.speed_sub_label.setText(sub_txt)
                 else:
                     self.speed_value_label.setText('--')
-                    self.speed_value_label.setStyleSheet('color: #8A827C; background: transparent; border: none;')
+                    self.speed_value_label.setStyleSheet(tqss('color: #8A827C; background: transparent; border: none;'))
                     if not res.get('is_stream'):
                         self.speed_sub_label.setText(tr('非流式接口'))
 
@@ -1418,8 +1429,8 @@ class _FlatPresetRowDelegate(QStyledItemDelegate):
         radius = 10.0
 
         # 卡片底色与选中态描边
-        bg = _mix_color(QColor(243, 227, 220, 0), QColor(243, 227, 220, 235), h)
-        bg = _mix_color(bg, QColor(253, 248, 245, 255), s)
+        bg = _mix_color(tcol((243, 227, 220), 0), tcol((243, 227, 220), 235), h)
+        bg = _mix_color(bg, tcol((253, 248, 245), 255), s)
         painter.setBrush(QBrush(bg))
         if s > 0.01:
             border_col = QColor('#FF9500')
@@ -1477,7 +1488,7 @@ class _FlatPresetRowDelegate(QStyledItemDelegate):
                 elided_model = fm_pill.elidedText(model_text, Qt.ElideRight, max(16, int(max_pill_w - 14.0)))
                 pill_w = min(max_pill_w, float(fm_pill.horizontalAdvance(elided_model)) + 14.0)
                 pill_rect = QRectF(pill_x, card.top() + 7.0, pill_w, 18.0)
-                pill_bg = _mix_color(QColor('#EDE0D9'), QColor('#FAEBDD'), s)
+                pill_bg = _mix_color(tcol('#EDE0D9'), tcol('#FAEBDD'), s)
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(QBrush(pill_bg))
                 painter.drawRoundedRect(pill_rect, 6.0, 6.0)
@@ -1490,7 +1501,7 @@ class _FlatPresetRowDelegate(QStyledItemDelegate):
             url_font = ui_font(8.5, QFont.Medium)
             painter.setFont(url_font)
             elided_url = painter.fontMetrics().elidedText(url_text, Qt.ElideRight, avail_w)
-            painter.setPen(QPen(QColor('#8A827C')))
+            painter.setPen(QPen(tcol('#8A827C')))
             painter.drawText(
                 QRectF(text_left, card.top() + 26.0, float(avail_w), 16.0),
                 Qt.AlignVCenter | Qt.AlignLeft,
@@ -1524,7 +1535,7 @@ class _FlatPresetRowDelegate(QStyledItemDelegate):
             next_h = parent.row_hover_progress(row + 1) if hasattr(parent, 'row_hover_progress') else 0.0
             next_s = parent.row_select_progress(row + 1) if hasattr(parent, 'row_select_progress') else 0.0
             if max(h, s, next_h, next_s) < 0.15:
-                painter.setPen(QPen(QColor(234, 218, 211, 145), 1.0))
+                painter.setPen(QPen(tcol((234, 218, 211), 145), 1.0))
                 line_y = float(option.rect.bottom()) + 0.5
                 painter.drawLine(QPointF(text_left, line_y), QPointF(card.right() - 12.0, line_y))
 
@@ -1712,6 +1723,7 @@ class SettingsPanel(QFrame):
     relaunch_admin_requested = Signal()
     packs_changed = Signal()
     recording_mode_changed = Signal(bool)
+    ui_theme_changed = Signal(str)
 
     _CTRL_COL_W = 280
     _FORM_LABEL_W = 86
@@ -1844,6 +1856,7 @@ class SettingsPanel(QFrame):
             config['translation_source'] = 'ai'
 
         self._build_ui()
+        apply_theme_to_widget_tree(self)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1863,7 +1876,7 @@ class SettingsPanel(QFrame):
         p.setCompositionMode(QPainter.CompositionMode_Clear)
         p.fillRect(self.rect(), QBrush(QColor(0, 0, 0, 0)))
         p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-        p.setBrush(QBrush(QColor('#FFF4F0')))
+        p.setBrush(QBrush(tcol('#FFF4F0')))
         p.setPen(QPen(QColor(186, 166, 156, 110), 1))
         p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 22, 22)
         p.end()
@@ -2110,6 +2123,7 @@ class SettingsPanel(QFrame):
         self._dev_open_log_btn = None
         self._dev_clear_log_btn = None
         self._dev_log_limit_slider = None
+        self._ui_theme_seg_control = None
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
         self._about_widgets = {}
@@ -2164,6 +2178,7 @@ class SettingsPanel(QFrame):
             self._scroll.verticalScrollBar().setValue(0)
         if hasattr(self, '_scroll_ctrl') and self._scroll_ctrl is not None:
             self._scroll_ctrl.stop_and_sync()
+        apply_theme_to_widget_tree(self)
         if animate:
             self.trigger_tab_entrance(start_opacity=0.0)
 
@@ -4700,6 +4715,47 @@ class SettingsPanel(QFrame):
     def _build_ui_tab(self):
         c = self.content_container
 
+        # 界面外观配色（置于顶部，方便即时对比切换）
+        c.addWidget(SectionDivider(tr('界面外观')))
+
+        t_row_w = QWidget()
+        t_row_w.setStyleSheet('background: transparent;')
+        t_row = QHBoxLayout(t_row_w)
+        t_row.setContentsMargins(0, 4, 0, 4)
+        t_row.setSpacing(16)
+
+        t_txt = QVBoxLayout()
+        t_txt.setContentsMargins(0, 0, 0, 0)
+        t_txt.setSpacing(2)
+        t_lbl = QLabel(tr('界面配色'))
+        t_lbl.setFont(ui_font(10.0, QFont.Medium))
+        t_lbl.setStyleSheet('color: #1D1D1F;')
+        t_txt.addWidget(t_lbl)
+
+        t_tip = QLabel(tr('在浅暖杏与经典暖瓷之间即时切换，便于对比外观'))
+        t_tip.setFont(ui_font(8.8, QFont.Medium))
+        t_tip.setStyleSheet('color: #8A827C;')
+        t_tip.setWordWrap(True)
+        t_tip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        t_txt.addWidget(t_tip)
+
+        self._ui_theme_seg_control = AnimatedSegmentedControl(
+            [
+                ('soft_porcelain', tr('浅暖杏')),
+                ('classic', tr('经典暖瓷')),
+            ],
+            current_key=get_ui_theme(),
+            height=36,
+            font_size=9.5,
+            radius=9.0,
+        )
+        self._ui_theme_seg_control.setFixedWidth(self._CTRL_COL_W)
+        self._ui_theme_seg_control.changed.connect(self._on_ui_theme_changed)
+
+        t_row.addLayout(t_txt, 1)
+        t_row.addWidget(self._ui_theme_seg_control, 0, Qt.AlignRight | Qt.AlignVCenter)
+        c.addWidget(t_row_w)
+
         # 翻译弹层样式（Rino 去框化分节线 + 双列统一对齐栅格）
         c.addWidget(SectionDivider(tr('翻译弹层样式')))
 
@@ -4800,6 +4856,14 @@ class SettingsPanel(QFrame):
         c.addWidget(m_row_w)
 
         c.addStretch()
+
+    def _on_ui_theme_changed(self, theme_key: str):
+        key = set_ui_theme(theme_key, persist=True)
+        app = QApplication.instance()
+        if app is not None:
+            apply_light_theme(app)
+            apply_theme_to_all_windows()
+        self.ui_theme_changed.emit(key)
 
     # ============== 快捷键页 ==============
 
@@ -6019,8 +6083,8 @@ class _FlatWindowRowDelegate(QStyledItemDelegate):
         radius = 10.0
 
         # 卡片底色与选中态描边
-        bg = _mix_color(QColor(243, 227, 220, 0), QColor(243, 227, 220, 235), h)
-        bg = _mix_color(bg, QColor(253, 248, 245, 255), s)
+        bg = _mix_color(tcol((243, 227, 220), 0), tcol((243, 227, 220), 235), h)
+        bg = _mix_color(bg, tcol((253, 248, 245), 255), s)
         painter.setBrush(QBrush(bg))
         if s > 0.01:
             border_col = QColor('#FF9500')
@@ -6047,8 +6111,8 @@ class _FlatWindowRowDelegate(QStyledItemDelegate):
 
         # 前置 28x28 矢量窗口图标磁贴
         tile = QRectF(card.left() + 14.0, card.center().y() - 14.0, 28.0, 28.0)
-        tile_bg = _mix_color(QColor('#EDE0D9'), QColor('#E8D8D0'), h)
-        tile_bg = _mix_color(tile_bg, QColor('#FAEBDD'), s)
+        tile_bg = _mix_color(tcol('#EDE0D9'), tcol('#E8D8D0'), h)
+        tile_bg = _mix_color(tile_bg, tcol('#FAEBDD'), s)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QBrush(tile_bg))
         painter.drawRoundedRect(tile, 8.0, 8.0)
@@ -6106,7 +6170,7 @@ class _FlatWindowRowDelegate(QStyledItemDelegate):
             next_h = parent.row_hover_progress(row + 1) if hasattr(parent, 'row_hover_progress') else 0.0
             next_s = parent.row_select_progress(row + 1) if hasattr(parent, 'row_select_progress') else 0.0
             if max(h, s, next_h, next_s) < 0.15:
-                painter.setPen(QPen(QColor(234, 218, 211, 140), 1.0))
+                painter.setPen(QPen(tcol((234, 218, 211), 140), 1.0))
                 line_y = float(option.rect.bottom()) + 0.5
                 painter.drawLine(QPointF(text_left, line_y), QPointF(card.right() - 12.0, line_y))
 
@@ -6377,6 +6441,7 @@ class _WindowPickerDialog(QDialog):
         self.window_list.currentItemChanged.connect(self._on_current_item_changed)
 
         self._populate('')
+        apply_theme_to_widget_tree(self)
 
     def _populate(self, keyword: str = '', preserve_hwnd=None):
         if self.window_list is None:
@@ -7195,6 +7260,7 @@ class SettingsWindow(QWidget):
         self.settings_panel.relaunch_admin_requested.connect(self._relaunch_as_admin)
         self.settings_panel.packs_changed.connect(self._refresh_game_pack_selector)
         self.settings_panel.recording_mode_changed.connect(self._on_recording_mode_changed)
+        self.settings_panel.ui_theme_changed.connect(self._on_ui_theme_changed)
         self.settings_panel.installEventFilter(self)
 
         self._page_stack.addWidget(self._home_page)
@@ -7205,6 +7271,22 @@ class SettingsWindow(QWidget):
         self._update_trans_mode_desc()
         self._refresh_model_latency_bar()
         self._refresh_hotkey_hints()
+        apply_theme_to_widget_tree(self)
+
+    def _on_ui_theme_changed(self, _theme_key: str):
+        apply_theme_to_widget_tree(self)
+        for extra in (
+            getattr(self, '_trans_mode_tooltip', None),
+            getattr(self, '_tray_menu', None),
+            getattr(getattr(self, '_game_pack_btn', None), '_popup', None),
+            getattr(self, '_toast', None),
+            getattr(self, '_clip_toast', None),
+        ):
+            if extra is not None:
+                apply_theme_to_widget_tree(extra)
+        if getattr(self, 'overlay', None) is not None:
+            self.overlay.update()
+        self.update()
 
     def _panel_rect_for_size(self, w, h):
         sm = _RoundedShadowFrame.SHADOW_MARGIN
@@ -8416,7 +8498,7 @@ class SettingsWindow(QWidget):
             self._last_latency_model = model_id
             self._last_ttft_ms = None
             self.ttft_label.setText(tr('首字延迟 --'))
-            self.ttft_label.setStyleSheet('color: #8A827C; background: transparent;')
+            self.ttft_label.setStyleSheet(tqss('color: #8A827C; background: transparent;'))
             return
 
         ms = int(self._last_ttft_ms)

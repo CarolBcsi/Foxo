@@ -37,6 +37,7 @@ from foxo.ui.widgets import (
     show_foxo_message_box,
     ui_font,
 )
+from foxo.ui.theme import apply_theme_to_widget_tree
 from foxo.ui.motion import (
     attach_smooth_scroll,
     animate_window_open,
@@ -109,6 +110,7 @@ class GameDictDialog(QWidget):
         self._cascade = CascadeEntranceController(self)
         self._init_ui()
         self._reload_targets()
+        apply_theme_to_widget_tree(self)
 
     def paintEvent(self, event):
         p = QPainter(self)

@@ -1480,6 +1480,15 @@ _TRANSLATIONS = {
     '将删除所有历史运行日志文件，仅保留当前会话的空白日志。是否继续？': {
         'en': 'This will delete all historical log files, keeping only a fresh log for the current session. Continue?'
     },
+
+    # ===== 界面配色切换 =====
+    '界面外观': {'en': 'Appearance'},
+    '界面配色': {'en': 'Color Theme'},
+    '在浅暖杏与经典暖瓷之间即时切换，便于对比外观': {
+        'en': 'Switch instantly between Light Apricot and Classic Porcelain to compare styles'
+    },
+    '浅暖杏': {'en': 'Light Apricot'},
+    '经典暖瓷': {'en': 'Classic Porcelain'},
 }
 
 # 初始化语言

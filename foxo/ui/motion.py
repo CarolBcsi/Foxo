@@ -23,6 +23,7 @@ except ImportError:
         return obj is not None
 
 from foxo.config import config, save_config
+from foxo.ui.theme import tcol
 
 
 @dataclass(frozen=True)
@@ -706,8 +707,8 @@ class FloatingNavIndicator(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
 
         rect = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
-        p.setBrush(QBrush(QColor('#FDF8F5')))
-        p.setPen(QPen(QColor('#EADAD3'), 1.0))
+        p.setBrush(QBrush(tcol('#FDF8F5')))
+        p.setPen(QPen(tcol('#EADAD3'), 1.0))
         p.drawRoundedRect(rect, 9.0, 9.0)
 
         bar_h = min(h - 10.0, 18.0 + 7.0 * self._stretch)
@@ -1118,7 +1119,7 @@ class _PageTransitionOverlay(QWidget):
         self._dir = 1.0 if int(direction) >= 0 else -1.0
         self._slide_px = max(0.0, float(slide_px))
         self._use_scale = bool(use_scale)
-        self._bg_color = QColor(bg_color)
+        self._bg_color = tcol(bg_color)
         self._progress = 0.0
         self._anim = None
 

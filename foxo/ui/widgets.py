@@ -38,6 +38,16 @@ from foxo.ui.motion import (
     attach_smooth_scroll,
     is_headless_or_hidden,
 )
+from foxo.ui.theme import (
+    THEME,
+    tcol,
+    thex,
+    tqss,
+    get_ui_theme,
+    set_ui_theme,
+    apply_theme_to_widget_tree,
+    apply_theme_to_all_windows,
+)
 
 
 UI_FONT_CANDIDATES = (
@@ -161,45 +171,6 @@ def mono_font(size: float = 9.0, weight=QFont.Bold) -> QFont:
     return f
 
 
-THEME = {
-    'bg_top': '#FFF4F0',
-    'bg_mid': '#FFF4F0',
-    'bg_bot': '#FFF4F0',
-    'bg_window': '#FFF4F0',
-    'card_bg': '#F9ECE6',
-    'surface_elevated': '#FDF8F5',
-    'surface_soft': '#F3E3DC',
-    'surface_muted': '#EDE0D9',
-    'border_light': '#EADAD3',
-    'border_ctrl': '#DECBC2',
-    'border_hover': '#FFC980',
-    'border_neutral_hover': '#CBB5AA',
-    'accent': '#FF9500',
-    'accent_light': '#FFA933',
-    'accent_hover': '#F28B00',
-    'accent_pressed': '#D97A00',
-    'accent_dark': '#C46A00',
-    'accent_deep': '#995200',
-    'accent_soft': '#FFC980',
-    'accent_bg': '#FAEBDD',
-    'accent_bg_soft': '#FDF2E8',
-    'accent_bg_pressed': '#F5DFC9',
-    'accent_badge_border': '#F0C999',
-    'text_primary': '#1D1D1F',
-    'text_secondary': '#57534E',
-    'text_muted': '#8A827C',
-    'text_subtle': '#A69D96',
-    'danger': '#FF3B30',
-    'danger_light': '#FF5A52',
-    'danger_bg': '#FDECEB',
-    'danger_border': '#F5B8B4',
-    'success': '#34C759',
-    'success_bg': '#ECF7EE',
-    'success_border': '#B7E4C1',
-    'warning': '#FF9500',
-}
-
-
 _COMBO_VIEW_QSS = """
 QAbstractItemView {
     background: transparent;
@@ -239,11 +210,11 @@ class _FlatComboItemDelegate(QStyledItemDelegate):
 
         row_rect = QRectF(option.rect).adjusted(4.0, 1.5, -4.0, -1.5)
         if is_active and is_hl:
-            bg = QColor('#FAEBDD')
+            bg = tcol('#FAEBDD')
         elif is_active:
-            bg = QColor('#F9EFE7')
+            bg = tcol('#F9EFE7')
         elif is_hl:
-            bg = QColor('#F3E3DC')
+            bg = tcol('#F3E3DC')
         else:
             bg = None
 
@@ -324,8 +295,8 @@ class _FlatPopoverFrameFilter(QObject):
             else:
                 content = QRectF(0.6, 0.6, max(2.0, w - 1.2), max(2.0, h - 1.2))
 
-            p.setBrush(QBrush(QColor('#FDF8F5')))
-            p.setPen(QPen(QColor('#DECBC2'), 1.0))
+            p.setBrush(QBrush(tcol('#FDF8F5')))
+            p.setPen(QPen(tcol('#DECBC2'), 1.0))
             p.drawRoundedRect(content, self.RADIUS, self.RADIUS)
 
             p.setBrush(Qt.NoBrush)
@@ -403,12 +374,12 @@ def _position_combobox_popup(combo: QComboBox):
 def build_light_palette() -> QPalette:
     """构建 Foxo 浅色主题调色板，避免 Windows 深色模式下 Fusion 回退到暗色文字/底色"""
     pal = QPalette()
-    bg_window = QColor('#FFF4F0')
-    bg_base = QColor('#FDF8F5')
-    bg_alt = QColor('#F9ECE6')
-    bg_btn = QColor('#F3E3DC')
+    bg_window = tcol('#FFF4F0')
+    bg_base = tcol('#FDF8F5')
+    bg_alt = tcol('#F9ECE6')
+    bg_btn = tcol('#F3E3DC')
     fg_text = QColor('#1D1D1F')
-    fg_muted = QColor('#8A827C')
+    fg_muted = tcol('#8A827C')
     accent = QColor('#FF9500')
     accent_dark = QColor('#C46A00')
     white = QColor('#FFFFFF')
@@ -427,9 +398,9 @@ def build_light_palette() -> QPalette:
         pal.setColor(group, QPalette.ColorRole.BrightText, white)
         pal.setColor(group, QPalette.ColorRole.Light, bg_base)
         pal.setColor(group, QPalette.ColorRole.Midlight, bg_btn)
-        pal.setColor(group, QPalette.ColorRole.Mid, QColor('#DECBC2'))
+        pal.setColor(group, QPalette.ColorRole.Mid, tcol('#DECBC2'))
         pal.setColor(group, QPalette.ColorRole.Dark, fg_muted)
-        pal.setColor(group, QPalette.ColorRole.Shadow, QColor('#8A827C'))
+        pal.setColor(group, QPalette.ColorRole.Shadow, tcol('#8A827C'))
         pal.setColor(group, QPalette.ColorRole.Highlight, accent)
         pal.setColor(group, QPalette.ColorRole.HighlightedText, white)
         pal.setColor(group, QPalette.ColorRole.Link, accent_dark)
@@ -444,8 +415,8 @@ def build_light_palette() -> QPalette:
     pal.setColor(disabled, QPalette.ColorRole.PlaceholderText, fg_muted)
     pal.setColor(disabled, QPalette.ColorRole.Button, bg_btn)
     pal.setColor(disabled, QPalette.ColorRole.ButtonText, fg_muted)
-    pal.setColor(disabled, QPalette.ColorRole.Highlight, QColor('#EADAD3'))
-    pal.setColor(disabled, QPalette.ColorRole.HighlightedText, QColor('#8A827C'))
+    pal.setColor(disabled, QPalette.ColorRole.Highlight, tcol('#EADAD3'))
+    pal.setColor(disabled, QPalette.ColorRole.HighlightedText, tcol('#8A827C'))
     return pal
 
 
@@ -519,6 +490,7 @@ def style_combobox_popup(combo: QComboBox):
             flt = _FlatPopoverFrameFilter(container, combo=combo, draw_shadow=True)
             container.installEventFilter(flt)
             container._foxo_popover_filter = flt
+    apply_theme_to_widget_tree(view)
 
 
 def style_completer_popup(completer):
@@ -557,6 +529,7 @@ def style_completer_popup(completer):
         flt = _FlatPopoverFrameFilter(popup, combo=None, draw_shadow=False)
         popup.installEventFilter(flt)
         popup._foxo_popover_filter = flt
+    apply_theme_to_widget_tree(popup)
 
 
 class NoWheelSlider(QSlider):
@@ -709,7 +682,7 @@ class NoWheelSlider(QSlider):
 
         # 底槽
         p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor('#EDE0D9')))
+        p.setBrush(QBrush(tcol('#EDE0D9')))
         p.drawRoundedRect(QRectF(pad, cy - 2.0, track_w, 4.0), 2.0, 2.0)
 
         # 暖橙扁平进度条
@@ -732,9 +705,9 @@ class NoWheelSlider(QSlider):
         p.drawEllipse(QPointF(kx, cy + 1.0), thumb_r, thumb_r)
 
         p.setBrush(QBrush(QColor('#FFFDFC')))
-        ring_col = _lerp_color(QColor('#DECBC2'), QColor('#FF9500'), max(self._hover_p * 0.7, self._press_p))
+        ring_col = _lerp_color(tcol('#DECBC2'), QColor('#FF9500'), max(self._hover_p * 0.7, self._press_p))
         if not self.isEnabled():
-            ring_col = QColor('#EADAD3')
+            ring_col = tcol('#EADAD3')
         p.setPen(QPen(ring_col, 1.8))
         p.drawEllipse(QPointF(kx, cy), thumb_r - 1.0, thumb_r - 1.0)
         p.end()
@@ -833,7 +806,7 @@ class NoWheelComboBox(QComboBox):
         cx = self.width() - 14.0
         cy = self.height() / 2.0
         highlight = max(self._hover_p, 1.0 if self.hasFocus() else 0.0, self._popup_p)
-        col = _lerp_color(QColor('#57534E'), QColor('#C46A00'), highlight) if self.isEnabled() else QColor('#8A827C')
+        col = _lerp_color(QColor('#57534E'), QColor('#C46A00'), highlight) if self.isEnabled() else tcol('#8A827C')
         p.save()
         p.translate(cx, cy)
         p.rotate(180.0 * self._popup_p)
@@ -1006,9 +979,9 @@ class AnimatedToggleSwitch(QAbstractButton):
         r = h / 2.0
         clamped_off = max(0.0, min(1.0, self._offset))
 
-        off_track = QColor('#E2D2CA') if self.isEnabled() else QColor('#EADAD3')
+        off_track = tcol('#E2D2CA') if self.isEnabled() else tcol('#EADAD3')
         if self._hover_p > 0.01 and self.isEnabled():
-            off_track = _lerp_color(off_track, QColor('#D7C4BA'), self._hover_p)
+            off_track = _lerp_color(off_track, tcol('#D7C4BA'), self._hover_p)
         on_track = self._accent if self.isEnabled() else QColor('#FFC980')
         if self._hover_p > 0.01 and self.isEnabled():
             on_track = _lerp_color(on_track, on_track.darker(104), self._hover_p)
@@ -1216,10 +1189,10 @@ class IconGhostButton(QPushButton):
             bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#FDECEB'), max(self._hover_p, self._press_p))
             fg = _lerp_color(QColor('#57534E'), QColor('#FF3B30'), max(self._hover_p, self._press_p))
         else:
-            bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#F3E3DC'), max(self._hover_p, self._press_p))
+            bg = _lerp_color(QColor(255, 255, 255, 0), tcol('#F3E3DC'), max(self._hover_p, self._press_p))
             fg = _lerp_color(QColor('#57534E'), QColor('#1D1D1F'), max(self._hover_p, self._press_p))
         if self._press_p > 0.02:
-            bg = _lerp_color(bg, QColor('#EDE0D9') if self._kind != 'close' else QColor('#FAD8D6'), self._press_p)
+            bg = _lerp_color(bg, tcol('#EDE0D9') if self._kind != 'close' else QColor('#FAD8D6'), self._press_p)
 
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(bg))
@@ -1445,13 +1418,13 @@ class AnimatedModeCard(QFrame):
         rect = QRectF(3.0, 3.5, w - 6.0, h - 7.0)
 
         # 暖瓷扁平卡片表面：未选分组灰粉 #F9ECE6 -> 悬停 #F3E3DC -> 选中高亮浅瓷 #FDF8F5（零投影、零渐变）
-        rest_or_hover = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
-        bg_col = _lerp_color(rest_or_hover, QColor('#FDF8F5'), self._select_p)
+        rest_or_hover = _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover_p)
+        bg_col = _lerp_color(rest_or_hover, tcol('#FDF8F5'), self._select_p)
         if press_p > 0.01:
-            bg_col = _lerp_color(bg_col, QColor('#EDE0D9'), press_p * 0.45)
+            bg_col = _lerp_color(bg_col, tcol('#EDE0D9'), press_p * 0.45)
 
         border_col = _lerp_color(
-            _lerp_color(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p),
+            _lerp_color(tcol('#EADAD3'), tcol('#DECBC2'), self._hover_p),
             QColor('#FF9500'),
             self._select_p,
         )
@@ -1461,8 +1434,8 @@ class AnimatedModeCard(QFrame):
         p.drawRoundedRect(rect, 14.0, 14.0)
 
         pill_bg = _lerp_color(
-            _lerp_color(QColor('#EDE0D9'), QColor('#E5D5CC'), self._hover_p),
-            QColor('#FAEBDD'),
+            _lerp_color(tcol('#EDE0D9'), tcol('#E5D5CC'), self._hover_p),
+            tcol('#FAEBDD'),
             self._select_p,
         )
         icon_fg = _lerp_color(
@@ -1471,7 +1444,7 @@ class AnimatedModeCard(QFrame):
             self._select_p,
         )
         title_col = QColor('#1D1D1F')
-        desc_col = QColor('#8A827C')
+        desc_col = tcol('#8A827C')
         icon_scale = 1.0 + 0.05 * self._hover_p - 0.03 * press_p
 
         if self._layout_style == 'horizontal':
@@ -1514,15 +1487,15 @@ class AnimatedModeCard(QFrame):
             chk_cx, chk_cy = rect.right() - 24.0, rect.center().y()
             chk_r = 9.0
             if self._select_p > 0.05:
-                c_fill = _lerp_color(QColor('#FDF8F5'), QColor('#FF9500'), self._select_p)
-                p.setPen(QPen(_lerp_color(QColor('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
+                c_fill = _lerp_color(tcol('#FDF8F5'), QColor('#FF9500'), self._select_p)
+                p.setPen(QPen(_lerp_color(tcol('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
                 p.setBrush(QBrush(c_fill))
                 p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
                 tick_p = (self._select_p - 0.25) / 0.75
                 if tick_p > 0.02:
                     draw_animated_checkmark(p, chk_cx, chk_cy, 1.0, tick_p, QColor(255, 255, 255, 255), 1.9)
             else:
-                p.setPen(QPen(_lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p), 1.5))
+                p.setPen(QPen(_lerp_color(tcol('#DECBC2'), tcol('#CBB5AA'), self._hover_p), 1.5))
                 p.setBrush(Qt.NoBrush)
                 p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
         else:
@@ -1742,17 +1715,17 @@ class AnimatedNavButton(QFrame):
         if self._external_indicator:
             hover_alpha = self._hover_p * max(0.0, 1.0 - self._select_p)
             if hover_alpha > 0.01:
-                bg = QColor(243, 227, 220, int(235 * hover_alpha))
+                bg = tcol((243, 227, 220), int(235 * hover_alpha))
                 p.setPen(Qt.NoPen)
                 p.setBrush(QBrush(bg))
                 p.drawRoundedRect(QRectF(0, 1, w, h - 2), 9, 9)
         else:
             bg = _lerp_color(
-                _lerp_color(QColor(255, 255, 255, 0), QColor('#F3E3DC'), self._hover_p),
-                QColor('#FDF8F5'),
+                _lerp_color(QColor(255, 255, 255, 0), tcol('#F3E3DC'), self._hover_p),
+                tcol('#FDF8F5'),
                 self._select_p,
             )
-            p.setPen(QPen(QColor(234, 218, 211, int(255 * self._select_p)), 1.0) if self._select_p > 0.02 else Qt.NoPen)
+            p.setPen(QPen(tcol((234, 218, 211), int(255 * self._select_p)), 1.0) if self._select_p > 0.02 else Qt.NoPen)
             p.setBrush(QBrush(bg))
             p.drawRoundedRect(QRectF(0.5, 1.0, w - 1.0, h - 2.0), 9, 9)
 
@@ -1950,9 +1923,9 @@ class AnimatedPrimaryButton(QPushButton):
 
         if not self.isEnabled():
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(QColor('#EDE0D9')))
+            p.setBrush(QBrush(tcol('#EDE0D9')))
             p.drawRoundedRect(rect, self._radius, self._radius)
-            p.setPen(QPen(QColor('#A69D96')))
+            p.setPen(QPen(tcol('#A69D96')))
             p.setFont(self.font())
             p.drawText(rect, Qt.AlignCenter, self.text())
             p.restore()
@@ -2125,10 +2098,10 @@ class AnimatedSecondaryButton(QPushButton):
         rect = QRectF(2.0, 2.0, max(1.0, w - 4.0), max(1.0, h - 4.0))
 
         if not self.isEnabled():
-            p.setBrush(QBrush(QColor('#F9ECE6')))
-            p.setPen(QPen(QColor('#EADAD3'), 1.0))
+            p.setBrush(QBrush(tcol('#F9ECE6')))
+            p.setPen(QPen(tcol('#EADAD3'), 1.0))
             p.drawRoundedRect(rect, self._radius, self._radius)
-            p.setPen(QPen(QColor('#A69D96')))
+            p.setPen(QPen(tcol('#A69D96')))
             p.setFont(self.font())
             p.drawText(rect, Qt.AlignCenter, self.text())
             p.end()
@@ -2143,9 +2116,9 @@ class AnimatedSecondaryButton(QPushButton):
 
         v = self._variant
         if v == 'ghost':
-            bg = _lerp_color(QColor(255, 255, 255, 0), QColor('#F3E3DC'), self._hover_p)
+            bg = _lerp_color(QColor(255, 255, 255, 0), tcol('#F3E3DC'), self._hover_p)
             if press_p > 0.01:
-                bg = _lerp_color(bg, QColor('#EDE0D9'), press_p)
+                bg = _lerp_color(bg, tcol('#EDE0D9'), press_p)
             bdr = QColor(0, 0, 0, 0)
             fg = _lerp_color(QColor('#57534E'), QColor('#1D1D1F'), max(self._hover_p, press_p))
         elif v == 'danger_ghost':
@@ -2153,19 +2126,19 @@ class AnimatedSecondaryButton(QPushButton):
             bdr = _lerp_color(QColor('#F5B8B4'), QColor('#EE9B96'), self._hover_p)
             fg = _lerp_color(QColor('#D70015'), QColor('#B30012'), self._hover_p)
         elif v in ('accent_soft', 'accent_ghost'):
-            bg = _lerp_color(QColor('#FAEBDD'), QColor('#F5DFC9'), self._hover_p)
+            bg = _lerp_color(tcol('#FAEBDD'), tcol('#F5DFC9'), self._hover_p)
             if press_p > 0.01:
-                bg = _lerp_color(bg, QColor('#EED1B4'), press_p)
-            bdr = _lerp_color(QColor('#F0C999'), QColor('#E5B67D'), self._hover_p)
+                bg = _lerp_color(bg, tcol('#EED1B4'), press_p)
+            bdr = _lerp_color(tcol('#F0C999'), QColor('#E5B67D'), self._hover_p)
             fg = QColor('#C46A00')
         elif v == 'chip':
             bg = _lerp_color(
-                _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p),
-                QColor('#FAEBDD'),
+                _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover_p),
+                tcol('#FAEBDD'),
                 self._active_p,
             )
             bdr = _lerp_color(
-                _lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p),
+                _lerp_color(tcol('#DECBC2'), tcol('#CBB5AA'), self._hover_p),
                 QColor('#FF9500'),
                 self._active_p,
             )
@@ -2176,14 +2149,14 @@ class AnimatedSecondaryButton(QPushButton):
             )
         else:  # outline
             bg = _lerp_color(
-                _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p),
-                QColor('#FAEBDD'),
+                _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover_p),
+                tcol('#FAEBDD'),
                 self._active_p,
             )
             if press_p > 0.01:
-                bg = _lerp_color(bg, QColor('#EDE0D9'), press_p)
+                bg = _lerp_color(bg, tcol('#EDE0D9'), press_p)
             bdr = _lerp_color(
-                _lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p),
+                _lerp_color(tcol('#DECBC2'), tcol('#CBB5AA'), self._hover_p),
                 QColor('#FF9500'),
                 self._active_p,
             )
@@ -2330,8 +2303,8 @@ class AnimatedSegmentedControl(QWidget):
         n = max(1, len(self._options))
 
         # 暖瓷扁平底轨
-        p.setPen(QPen(QColor('#E3D3CB'), 1.0))
-        p.setBrush(QBrush(QColor('#EDE0D9')))
+        p.setPen(QPen(tcol('#E3D3CB'), 1.0))
+        p.setBrush(QBrush(tcol('#EDE0D9')))
         p.drawRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), self._radius, self._radius)
 
         pad = self._pad
@@ -2342,7 +2315,7 @@ class AnimatedSegmentedControl(QWidget):
         if self._hover_idx >= 0 and self._hover_idx != self._current_idx and self._hover_p > 0.02:
             hov_rect = QRectF(pad + self._hover_idx * seg_w + 1.0, pad + 1.0, max(4.0, seg_w - 2.0), h - 2.0 * pad - 2.0)
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(QColor(253, 248, 245, int(145 * self._hover_p))))
+            p.setBrush(QBrush(tcol((253, 248, 245), int(145 * self._hover_p))))
             p.drawRoundedRect(hov_rect, max(3.0, inner_r - 1.0), max(3.0, inner_r - 1.0))
 
         # 运动中段轻微果冻拉伸
@@ -2357,8 +2330,8 @@ class AnimatedSegmentedControl(QWidget):
         p.drawRoundedRect(thumb_rect.translated(0, 1.0), inner_r, inner_r)
 
         # 暖白高亮浮起滑块 #FDF8F5 + 细边框
-        p.setBrush(QBrush(QColor('#FDF8F5')))
-        p.setPen(QPen(QColor('#E5D5CD'), 1.0))
+        p.setBrush(QBrush(tcol('#FDF8F5')))
+        p.setPen(QPen(tcol('#E5D5CD'), 1.0))
         p.drawRoundedRect(thumb_rect, inner_r, inner_r)
 
         # 各段文本
@@ -2550,12 +2523,12 @@ class AnimatedPresetCard(QFrame):
         rect = QRectF(3.0, 3.5, w - 6.0, h - 7.0)
 
         bg_col = _lerp_color(
-            _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p),
-            QColor('#FDF8F5'),
+            _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover_p),
+            tcol('#FDF8F5'),
             self._select_p,
         )
         border_col = _lerp_color(
-            _lerp_color(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p),
+            _lerp_color(tcol('#EADAD3'), tcol('#DECBC2'), self._hover_p),
             QColor('#FF9500'),
             self._select_p,
         )
@@ -2572,8 +2545,8 @@ class AnimatedPresetCard(QFrame):
         p.translate(-icon_cx, -icon_cy)
         pill = QRectF(icon_cx - 21.0, icon_cy - 21.0, 42.0, 42.0)
         pill_bg = _lerp_color(
-            _lerp_color(QColor('#EDE0D9'), QColor('#E5D5CC'), self._hover_p),
-            QColor('#FAEBDD'),
+            _lerp_color(tcol('#EDE0D9'), tcol('#E5D5CC'), self._hover_p),
+            tcol('#FAEBDD'),
             self._select_p,
         )
         p.setPen(Qt.NoPen)
@@ -2593,8 +2566,8 @@ class AnimatedPresetCard(QFrame):
         next_x = tx + p.fontMetrics().horizontalAdvance(self._title) + 8.0
         if self._recommended:
             badge_rect = QRectF(next_x, rect.top() + 13.0, 42.0, 20.0)
-            p.setPen(QPen(QColor('#F0C999'), 1.0))
-            p.setBrush(QBrush(QColor('#FAEBDD')))
+            p.setPen(QPen(tcol('#F0C999'), 1.0))
+            p.setBrush(QBrush(tcol('#FAEBDD')))
             p.drawRoundedRect(badge_rect, 6.0, 6.0)
             p.setPen(QPen(QColor('#C46A00')))
             p.setFont(ui_font(8.5, QFont.Bold))
@@ -2606,12 +2579,12 @@ class AnimatedPresetCard(QFrame):
             det_w = min(p.fontMetrics().horizontalAdvance(self._detail) + 16.0, rect.right() - 48.0 - next_x)
             det_rect = QRectF(next_x, rect.top() + 13.0, det_w, 20.0)
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(_lerp_color(QColor('#EDE0D9'), QColor('#FAEBDD'), self._select_p)))
+            p.setBrush(QBrush(_lerp_color(tcol('#EDE0D9'), tcol('#FAEBDD'), self._select_p)))
             p.drawRoundedRect(det_rect, 6.0, 6.0)
-            p.setPen(QPen(_lerp_color(QColor('#8A827C'), QColor('#C46A00'), self._select_p)))
+            p.setPen(QPen(_lerp_color(tcol('#8A827C'), QColor('#C46A00'), self._select_p)))
             p.drawText(det_rect, Qt.AlignCenter, self._detail)
 
-        p.setPen(QPen(QColor('#8A827C')))
+        p.setPen(QPen(tcol('#8A827C')))
         p.setFont(ui_font(9.5, QFont.Medium))
         p.drawText(QRectF(tx, rect.top() + 40.0, tw, 36.0), Qt.AlignTop | Qt.AlignLeft | Qt.TextWordWrap, self._desc)
 
@@ -2619,14 +2592,14 @@ class AnimatedPresetCard(QFrame):
         chk_cx, chk_cy = rect.right() - 26.0, rect.center().y()
         chk_r = 9.5
         if self._select_p > 0.05:
-            p.setPen(QPen(_lerp_color(QColor('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
-            p.setBrush(QBrush(_lerp_color(QColor('#FDF8F5'), QColor('#FF9500'), self._select_p)))
+            p.setPen(QPen(_lerp_color(tcol('#DECBC2'), QColor('#FF9500'), self._select_p), 1.5))
+            p.setBrush(QBrush(_lerp_color(tcol('#FDF8F5'), QColor('#FF9500'), self._select_p)))
             p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
             tick_p = (self._select_p - 0.25) / 0.75
             if tick_p > 0.02:
                 draw_animated_checkmark(p, chk_cx, chk_cy, 1.0, tick_p, QColor(255, 255, 255, 255), 1.9)
         else:
-            p.setPen(QPen(_lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p), 1.5))
+            p.setPen(QPen(_lerp_color(tcol('#DECBC2'), tcol('#CBB5AA'), self._hover_p), 1.5))
             p.setBrush(Qt.NoBrush)
             p.drawEllipse(QPointF(chk_cx, chk_cy), chk_r, chk_r)
         p.restore()
@@ -2778,12 +2751,12 @@ class AnimatedCollapsibleBar(QAbstractButton):
 
         rect = QRectF(2.0, 2.0, max(1.0, w - 4.0), max(1.0, h - 4.0))
 
-        base_bg = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
-        bg_col = _lerp_color(base_bg, QColor('#FDF8F5'), self._expand_p)
+        base_bg = _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover_p)
+        bg_col = _lerp_color(base_bg, tcol('#FDF8F5'), self._expand_p)
         if press_p > 0.01:
-            bg_col = _lerp_color(bg_col, QColor('#EDE0D9'), press_p * 0.5)
+            bg_col = _lerp_color(bg_col, tcol('#EDE0D9'), press_p * 0.5)
         border_col = _lerp_color(
-            _lerp_color(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p),
+            _lerp_color(tcol('#EADAD3'), tcol('#DECBC2'), self._hover_p),
             QColor('#FF9500'),
             self._expand_p,
         )
@@ -2794,12 +2767,12 @@ class AnimatedCollapsibleBar(QAbstractButton):
         # 右侧矢量箭头与提示文案
         arrow_cx = w - 16.0
         arrow_col = _lerp_color(
-            QColor('#8A827C'),
+            tcol('#8A827C'),
             QColor('#C46A00'),
             max(self._hover_p, self._expand_p),
         )
         if not self.isEnabled():
-            arrow_col = QColor('#A69D96')
+            arrow_col = tcol('#A69D96')
         p.save()
         p.translate(arrow_cx, cy)
         p.rotate(180.0 * self._expand_p)
@@ -2819,7 +2792,7 @@ class AnimatedCollapsibleBar(QAbstractButton):
             badge_w = float(p.fontMetrics().horizontalAdvance(self._badge))
             badge_right = arrow_cx - 12.0
             badge_left = max(40.0, badge_right - badge_w - 4.0)
-            badge_col = _lerp_color(QColor('#8A827C'), QColor('#C46A00'), self._expand_p)
+            badge_col = _lerp_color(tcol('#8A827C'), QColor('#C46A00'), self._expand_p)
             p.setPen(QPen(badge_col))
             p.drawText(
                 QRectF(badge_left, 0.0, badge_right - badge_left, h),
@@ -2833,7 +2806,7 @@ class AnimatedCollapsibleBar(QAbstractButton):
             p.setPen(Qt.NoPen)
             p.setBrush(QBrush(QColor(255, 149, 0, 52)))
             p.drawEllipse(QPointF(16.0, cy), 6.0, 6.0)
-        dot_col = QColor('#FF9500') if self._active else QColor('#CBB5AA')
+        dot_col = QColor('#FF9500') if self._active else tcol('#CBB5AA')
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(dot_col))
         p.drawEllipse(QPointF(16.0, cy), 3.5, 3.5)
@@ -2854,7 +2827,7 @@ class AnimatedCollapsibleBar(QAbstractButton):
             if avail_w > 16.0:
                 sub_font = ui_font(9.5, QFont.Medium)
                 p.setFont(sub_font)
-                p.setPen(QPen(QColor('#8A827C')))
+                p.setPen(QPen(tcol('#8A827C')))
                 sub_elided = p.fontMetrics().elidedText(self._subtitle, Qt.ElideRight, int(avail_w))
                 p.drawText(QRectF(sub_x, 0.0, avail_w, h), Qt.AlignLeft | Qt.AlignVCenter, sub_elided)
 
@@ -2912,8 +2885,8 @@ class AnimatedSettingCard(QFrame):
         w, h = float(self.width()), float(self.height())
         rect = QRectF(1.0, 1.0, max(2.0, w - 2.0), max(2.0, h - 2.0))
 
-        bg = _lerp_color(QColor('#F9ECE6'), QColor('#F5E7E0'), self._hover_p)
-        bdr = _lerp_color(QColor('#EADAD3'), QColor('#DECBC2'), self._hover_p)
+        bg = _lerp_color(tcol('#F9ECE6'), tcol('#F5E7E0'), self._hover_p)
+        bdr = _lerp_color(tcol('#EADAD3'), tcol('#DECBC2'), self._hover_p)
         p.setPen(QPen(bdr, 1.0))
         p.setBrush(QBrush(bg))
         p.drawRoundedRect(rect, 14.0, 14.0)
@@ -2932,18 +2905,9 @@ class AnimatedSettingCard(QFrame):
 # ============================================================
 
 _TRAY_STATUS_STYLES = {
-    'idle': (
-        QColor('#EDE0D9'), QColor('#DECBC2'),
-        QColor('#8A827C'), QColor('#57534E'),
-    ),
-    'running': (
-        QColor('#ECF7EE'), QColor('#B7E4C1'),
-        QColor('#34C759'), QColor('#1F8E3D'),
-    ),
-    'hidden': (
-        QColor('#FAEBDD'), QColor('#F0C999'),
-        QColor('#FF9500'), QColor('#C46A00'),
-    ),
+    'idle': ('#EDE0D9', '#DECBC2', '#8A827C', '#57534E'),
+    'running': ('#ECF7EE', '#B7E4C1', '#34C759', '#1F8E3D'),
+    'hidden': ('#FAEBDD', '#F0C999', '#FF9500', '#C46A00'),
 }
 
 
@@ -3012,7 +2976,7 @@ class _TrayMenuHeader(QWidget):
         cy = h / 2.0
 
         if callable(self._on_click) and (self._hovered or self._pressed):
-            tint = QColor('#EDE0D9') if self._pressed else QColor('#F3E3DC')
+            tint = tcol('#EDE0D9') if self._pressed else tcol('#F3E3DC')
             p.setPen(Qt.NoPen)
             p.setBrush(QBrush(tint))
             p.drawRoundedRect(QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0), 8.0, 8.0)
@@ -3031,9 +2995,10 @@ class _TrayMenuHeader(QWidget):
         p.drawText(QRectF(tx, 0.0, 96.0, h), Qt.AlignLeft | Qt.AlignVCenter, 'Foxo')
 
         # 右侧状态胶囊
-        bg_c, bd_c, dot_c, fg_c = _TRAY_STATUS_STYLES.get(
+        bg_hex, bd_hex, dot_hex, fg_hex = _TRAY_STATUS_STYLES.get(
             self._status_kind, _TRAY_STATUS_STYLES['idle']
         )
+        bg_c, bd_c, dot_c, fg_c = tcol(bg_hex), tcol(bd_hex), tcol(dot_hex), tcol(fg_hex)
         badge_font = ui_font(8.5, QFont.Bold)
         p.setFont(badge_font)
         tw = float(p.fontMetrics().horizontalAdvance(self._status_text))
@@ -3070,7 +3035,7 @@ class _TrayMenuDivider(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         y = int(self.height() // 2)
-        p.setPen(QPen(QColor('#EADAD3'), 1.0))
+        p.setPen(QPen(tcol('#EADAD3'), 1.0))
         p.drawLine(8, y, max(8, self.width() - 8), y)
         p.end()
 
@@ -3290,9 +3255,9 @@ class _TrayMenuItem(QWidget):
             if tone in ('danger', 'danger_active'):
                 bg = QColor(255, 59, 48, int(24 * t))
             else:
-                bg = QColor(243, 227, 220, int(245 * t))
+                bg = tcol((243, 227, 220), int(245 * t))
             if pr > 0.01:
-                bg = _lerp_color(bg, QColor('#EDE0D9') if tone not in ('danger', 'danger_active') else QColor('#FAD8D6'), pr)
+                bg = _lerp_color(bg, tcol('#EDE0D9') if tone not in ('danger', 'danger_active') else QColor('#FAD8D6'), pr)
             p.setPen(Qt.NoPen)
             p.setBrush(QBrush(bg))
             p.drawRoundedRect(rect, 8.0, 8.0)
@@ -3310,8 +3275,8 @@ class _TrayMenuItem(QWidget):
 
         # 色彩计算
         if not enabled:
-            icon_col = QColor('#CBB5AA')
-            text_col = QColor('#8A827C')
+            icon_col = tcol('#CBB5AA')
+            text_col = tcol('#8A827C')
             bold = False
         elif tone == 'accent':
             icon_col = _lerp_color(QColor('#FF9500'), QColor('#C46A00'), t)
@@ -3322,7 +3287,7 @@ class _TrayMenuItem(QWidget):
             text_col = _lerp_color(QColor('#D70015'), QColor('#B30012'), t)
             bold = True
         elif tone == 'danger':
-            icon_col = _lerp_color(QColor('#8A827C'), QColor('#FF3B30'), t)
+            icon_col = _lerp_color(tcol('#8A827C'), QColor('#FF3B30'), t)
             text_col = _lerp_color(QColor('#57534E'), QColor('#D70015'), t)
             bold = False
         else:
@@ -3353,16 +3318,16 @@ class _TrayMenuItem(QWidget):
             sc_rect = QRectF(sc_x, sc_y, sc_w, sc_h)
 
             if not enabled:
-                sc_bg = QColor('#F9ECE6')
-                sc_bd = QColor('#EADAD3')
-                sc_fg = QColor('#CBB5AA')
+                sc_bg = tcol('#F9ECE6')
+                sc_bd = tcol('#EADAD3')
+                sc_fg = tcol('#CBB5AA')
             elif tone in ('danger', 'danger_active'):
-                sc_bg = _lerp_color(QColor('#EDE0D9'), QColor('#FDECEB'), t)
-                sc_bd = _lerp_color(QColor('#DECBC2'), QColor('#F5B8B4'), t)
+                sc_bg = _lerp_color(tcol('#EDE0D9'), QColor('#FDECEB'), t)
+                sc_bd = _lerp_color(tcol('#DECBC2'), QColor('#F5B8B4'), t)
                 sc_fg = _lerp_color(QColor('#57534E'), QColor('#D70015'), t)
             else:
-                sc_bg = _lerp_color(QColor('#EDE0D9'), QColor('#FAEBDD'), t)
-                sc_bd = _lerp_color(QColor('#DECBC2'), QColor('#F0C999'), t)
+                sc_bg = _lerp_color(tcol('#EDE0D9'), tcol('#FAEBDD'), t)
+                sc_bd = _lerp_color(tcol('#DECBC2'), tcol('#F0C999'), t)
                 sc_fg = _lerp_color(QColor('#57534E'), QColor('#C46A00'), t)
 
             p.setPen(QPen(sc_bd, 1.0))
@@ -3437,8 +3402,8 @@ class _TrayCardContainer(QWidget):
             sr = card_rect.adjusted(-expand, -expand + 3, expand, expand + 3)
             p.drawRoundedRect(sr, r + expand * 0.45, r + expand * 0.45)
 
-        p.setBrush(QBrush(QColor('#FFF4F0')))
-        p.setPen(QPen(QColor('#DECBC2'), 1.0))
+        p.setBrush(QBrush(tcol('#FFF4F0')))
+        p.setPen(QPen(tcol('#DECBC2'), 1.0))
         p.drawRoundedRect(QRectF(card_rect), float(r), float(r))
         p.end()
 
@@ -3470,6 +3435,7 @@ class FoxoTrayMenu(QMenu):
         self._wa.setDefaultWidget(self._card)
         self.addAction(self._wa)
         self._sync_size()
+        apply_theme_to_widget_tree(self)
 
     def _sync_size(self):
         self._card.card_layout.activate()
@@ -3757,8 +3723,8 @@ class RoundedTableFrame(QFrame):
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
         rect = QRectF(0.6, 0.6, max(2.0, w - 1.2), max(2.0, h - 1.2))
-        p.setBrush(QBrush(QColor('#F9ECE6')))
-        p.setPen(QPen(QColor('#EADAD3'), 1.0))
+        p.setBrush(QBrush(tcol('#F9ECE6')))
+        p.setPen(QPen(tcol('#EADAD3'), 1.0))
         p.drawRoundedRect(rect, self._radius, self._radius)
         p.end()
 
@@ -3809,11 +3775,11 @@ class _SearchClearButton(QPushButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         cx, cy = self.width() / 2.0, self.height() / 2.0
-        bg = _lerp_color(QColor(237, 224, 217, 150), QColor('#E5D5CC'), self._hover_p)
+        bg = _lerp_color(tcol((237, 224, 217), 150), tcol('#E5D5CC'), self._hover_p)
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(bg))
         p.drawEllipse(QPointF(cx, cy), 8.5, 8.5)
-        fg = _lerp_color(QColor('#8A827C'), QColor('#57534E'), self._hover_p)
+        fg = _lerp_color(tcol('#8A827C'), QColor('#57534E'), self._hover_p)
         p.setPen(QPen(fg, 1.5, Qt.SolidLine, Qt.RoundCap))
         d = 2.8
         p.drawLine(QPointF(cx - d, cy - d), QPointF(cx + d, cy + d))
@@ -3945,14 +3911,14 @@ class FoxoSearchBar(QWidget):
         inset = bw / 2.0 + 0.2
         rect = QRectF(inset, inset, max(2.0, w - 2.0 * inset), max(2.0, h - 2.0 * inset))
 
-        border = _lerp_color(QColor('#EADAD3'), QColor('#CBB5AA'), self._hover_p)
+        border = _lerp_color(tcol('#EADAD3'), tcol('#CBB5AA'), self._hover_p)
         border = _lerp_color(border, QColor('#FF9500'), self._focus_p)
-        p.setBrush(QBrush(QColor('#FDF8F5')))
+        p.setBrush(QBrush(tcol('#FDF8F5')))
         p.setPen(QPen(border, bw))
         p.drawRoundedRect(rect, 10.0, 10.0)
 
         # 左侧矢量放大镜图标
-        icon_col = _lerp_color(QColor('#8A827C'), QColor('#FF9500'), self._focus_p)
+        icon_col = _lerp_color(tcol('#8A827C'), QColor('#FF9500'), self._focus_p)
         p.setPen(QPen(icon_col, 1.6, Qt.SolidLine, Qt.RoundCap))
         p.setBrush(Qt.NoBrush)
         lx, ly = 16.5, h / 2.0 - 0.5
@@ -4018,8 +3984,8 @@ class FoxoRoundedWindowFrame(QFrame):
             p.drawRoundedRect(shadow_rect, r + ex * 0.45, r + ex * 0.45)
 
         # Step 3: 极净纯平画布背景 + 1px 细描边
-        p.setBrush(QBrush(QColor('#FFF4F0')))
-        p.setPen(QPen(QColor(186, 166, 156, 110), 1))
+        p.setBrush(QBrush(tcol('#FFF4F0')))
+        p.setPen(QPen(tcol((186, 166, 156), 110), 1))
         p.drawRoundedRect(content_rect, r, r)
 
         # 极微内高光描边
@@ -4154,9 +4120,9 @@ class _MessageBadge(QWidget):
         if self._icon == QMessageBox.Critical:
             bg, bd, fg = QColor('#FDECEB'), QColor('#F5B8B4'), QColor('#FF3B30')
         elif self._icon == QMessageBox.Warning:
-            bg, bd, fg = QColor('#FAEBDD'), QColor('#F0C999'), QColor('#FF9500')
+            bg, bd, fg = tcol('#FAEBDD'), tcol('#F0C999'), QColor('#FF9500')
         else:
-            bg, bd, fg = QColor('#FAEBDD'), QColor('#F0C999'), QColor('#C46A00')
+            bg, bd, fg = tcol('#FAEBDD'), tcol('#F0C999'), QColor('#C46A00')
 
         p.setBrush(QBrush(bg))
         p.setPen(QPen(bd, 1.2))
@@ -4232,6 +4198,7 @@ class FoxoMessageDialog(QDialog):
         self.setFont(ui_font(10.0, QFont.Medium))
 
         self._build_ui()
+        apply_theme_to_widget_tree(self)
 
     def _build_ui(self):
         from foxo.i18n import tr
@@ -4509,9 +4476,9 @@ class _TooltipOptionCard(QFrame):
         w, h = float(self.width()), float(self.height())
         rect = QRectF(0.75, 0.75, max(2.0, w - 1.5), max(2.0, h - 1.5))
 
-        bg = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
-        bg = _lerp_color(bg, QColor('#FDF8F5'), self._active_p)
-        bd = _lerp_color(QColor('#EADAD3'), QColor('#FF9500'), self._active_p)
+        bg = _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover_p)
+        bg = _lerp_color(bg, tcol('#FDF8F5'), self._active_p)
+        bd = _lerp_color(tcol('#EADAD3'), QColor('#FF9500'), self._active_p)
         bw = 1.0 + 0.25 * self._active_p
 
         p.setBrush(QBrush(bg))
@@ -4570,6 +4537,7 @@ class FoxoTooltipPopup(QWidget):
 
         self._build_ui()
         self._refresh_styles()
+        apply_theme_to_widget_tree(self)
 
     def _build_ui(self):
         m = self.SHADOW_MARGIN
@@ -4779,8 +4747,8 @@ class FoxoTooltipPopup(QWidget):
             sr = card_rect.adjusted(-expand, -expand + 2, expand, expand + 2)
             p.drawRoundedRect(sr, r + expand * 0.45, r + expand * 0.45)
 
-        p.setBrush(QBrush(QColor('#FFF4F0')))
-        p.setPen(QPen(QColor('#DECBC2'), 1.0))
+        p.setBrush(QBrush(tcol('#FFF4F0')))
+        p.setPen(QPen(tcol('#DECBC2'), 1.0))
         p.drawRoundedRect(QRectF(card_rect), float(r), float(r))
 
         p.setBrush(Qt.NoBrush)
@@ -5108,23 +5076,23 @@ class HotkeyCaptureButton(QPushButton):
             p.drawRoundedRect(rect.adjusted(-1.0, -1.0, 1.0, 1.0), 9.0, 9.0)
 
         if self._recording:
-            bg = _lerp_color(QColor('#FAEBDD'), QColor('#FDF2E8'), self._pulse_p)
+            bg = _lerp_color(tcol('#FAEBDD'), tcol('#FDF2E8'), self._pulse_p)
             bd = QColor('#FF9500')
             fg = QColor('#C46A00')
             bd_w = 1.5
             label = self._preview_mods or self._prompt_text or tr('请按下按键...')
             font = ui_font(9.2, QFont.Bold)
         elif self._hotkey:
-            bg = _lerp_color(QColor('#FAEBDD'), QColor('#F5DFC9'), self._hover_p)
-            bd = _lerp_color(QColor('#F0C999'), QColor('#FF9500'), self._hover_p)
+            bg = _lerp_color(tcol('#FAEBDD'), tcol('#F5DFC9'), self._hover_p)
+            bd = _lerp_color(tcol('#F0C999'), QColor('#FF9500'), self._hover_p)
             fg = QColor('#C46A00')
             bd_w = 1.0 + 0.3 * self._hover_p
             label = self._hotkey
             font = mono_font(9.5, QFont.Bold)
         else:
-            bg = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover_p)
-            bd = _lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p)
-            fg = _lerp_color(QColor('#8A827C'), QColor('#57534E'), self._hover_p)
+            bg = _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover_p)
+            bd = _lerp_color(tcol('#DECBC2'), tcol('#CBB5AA'), self._hover_p)
+            fg = _lerp_color(tcol('#8A827C'), QColor('#57534E'), self._hover_p)
             bd_w = 1.0
             label = self._empty_text or tr('未设置')
             font = ui_font(9.2, QFont.Medium)
@@ -5246,11 +5214,11 @@ class _RinoTopTabItem(QAbstractButton):
         if hp > 0.01 and sp < 0.8:
             hv_alpha = int(190 * hp * (1.0 - sp))
             p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(QColor(243, 227, 220, hv_alpha)))
+            p.setBrush(QBrush(tcol((243, 227, 220), hv_alpha)))
             p.drawRoundedRect(QRectF(4.0, 4.0, max(2.0, w - 8.0), max(2.0, h - 10.0)), 8.0, 8.0)
 
         fg = _lerp_color(
-            _lerp_color(QColor('#8A827C'), QColor('#57534E'), hp),
+            _lerp_color(tcol('#8A827C'), QColor('#57534E'), hp),
             QColor('#1D1D1F'),
             sp,
         )
@@ -5432,13 +5400,13 @@ class _GamePackMenuRow(QAbstractButton):
         p.setRenderHint(QPainter.Antialiasing, True)
         r = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
 
-        base_bg = QColor('#FDF8F5') if self._selected else QColor('#FFF4F0')
-        hover_bg = QColor('#F3E3DC')
+        base_bg = tcol('#FDF8F5') if self._selected else tcol('#FFF4F0')
+        hover_bg = tcol('#F3E3DC')
         bg = _lerp_color(base_bg, hover_bg, self._hover * (0.45 if self._selected else 0.85))
 
         p.setBrush(QBrush(bg))
         if self._selected:
-            p.setPen(QPen(QColor('#EADAD3'), 1.0))
+            p.setPen(QPen(tcol('#EADAD3'), 1.0))
         else:
             p.setPen(Qt.NoPen)
         p.drawRoundedRect(r, 9.0, 9.0)
@@ -5463,7 +5431,7 @@ class _GamePackMenuRow(QAbstractButton):
             p.drawText(QRect(left_x, int(r.top()) + 5, avail_w, 18), Qt.AlignLeft | Qt.AlignVCenter, elided_title)
             sub_font = ui_font(8.1, QFont.Medium)
             p.setFont(sub_font)
-            p.setPen(QColor('#8A827C'))
+            p.setPen(tcol('#8A827C'))
             fm_s = p.fontMetrics()
             elided_sub = fm_s.elidedText(self._subtitle, Qt.ElideRight, avail_w)
             p.drawText(QRect(left_x, int(r.top()) + 22, avail_w, 16), Qt.AlignLeft | Qt.AlignVCenter, elided_sub)
@@ -5531,15 +5499,15 @@ class _GamePackCreateRow(QAbstractButton):
         p.setRenderHint(QPainter.Antialiasing, True)
         r = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
 
-        bg = _lerp_color(QColor('#FFF4F0'), QColor('#FAEBDD'), self._hover)
+        bg = _lerp_color(tcol('#FFF4F0'), tcol('#FAEBDD'), self._hover)
         p.setBrush(QBrush(bg))
         p.setPen(Qt.NoPen)
         p.drawRoundedRect(r, 9.0, 9.0)
 
         cx = r.left() + 20.0
         cy = r.center().y()
-        p.setBrush(QBrush(QColor('#FAEBDD')))
-        p.setPen(QPen(QColor('#F0C999'), 1.0))
+        p.setBrush(QBrush(tcol('#FAEBDD')))
+        p.setPen(QPen(tcol('#F0C999'), 1.0))
         p.drawEllipse(QPointF(cx, cy), 8.5, 8.5)
 
         p.setPen(QPen(QColor('#C46A00'), 1.7, Qt.SolidLine, Qt.RoundCap))
@@ -5612,6 +5580,7 @@ class _GamePackDropdownPopup(QWidget):
         self._create_row = _GamePackCreateRow(tr('创建专属游戏'), self)
         self._create_row.clicked.connect(self._on_create_clicked)
         root.addWidget(self._create_row)
+        apply_theme_to_widget_tree(self)
 
     def populate(self, packs, active_id: str):
         from foxo.i18n import tr
@@ -5678,8 +5647,8 @@ class _GamePackDropdownPopup(QWidget):
             p.setBrush(QBrush(QColor(45, 32, 24, alpha)))
             p.drawRoundedRect(sr, self.BORDER_RADIUS + i, self.BORDER_RADIUS + i)
 
-        p.setBrush(QBrush(QColor('#FFF4F0')))
-        p.setPen(QPen(QColor('#DECBC2'), 1.0))
+        p.setBrush(QBrush(tcol('#FFF4F0')))
+        p.setPen(QPen(tcol('#DECBC2'), 1.0))
         p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), self.BORDER_RADIUS, self.BORDER_RADIUS)
         p.end()
 
@@ -5875,12 +5844,12 @@ class GamePackDropdownButton(QAbstractButton):
         r = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
 
         if self._popup_open:
-            bg = QColor('#FDF8F5')
+            bg = tcol('#FDF8F5')
             border = QColor('#FF9500')
             bw = 1.25
         else:
-            bg = _lerp_color(QColor('#F9ECE6'), QColor('#F3E3DC'), self._hover)
-            border = _lerp_color(QColor('#EADAD3'), QColor('#CBB5AA'), self._hover)
+            bg = _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover)
+            border = _lerp_color(tcol('#EADAD3'), tcol('#CBB5AA'), self._hover)
             bw = 1.0
 
         p.setBrush(QBrush(bg))
@@ -5888,7 +5857,7 @@ class GamePackDropdownButton(QAbstractButton):
         p.drawRoundedRect(r, 9.0, 9.0)
 
         # 左侧状态圆点
-        dot_color = QColor('#FF9500') if self._active_id != 'none' else QColor('#8A827C')
+        dot_color = QColor('#FF9500') if self._active_id != 'none' else tcol('#8A827C')
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(dot_color))
         p.drawEllipse(QPointF(r.left() + 13.0, r.center().y()), 3.2, 3.2)
@@ -5970,19 +5939,19 @@ class _ToastBadge(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(QBrush(QColor('#FF9500')))
                 p.drawRoundedRect(QRectF(1.0, 1.0, 32.0, 32.0), 8.5, 8.5)
-                p.setPen(QPen(QColor('#FFF4F0')))
+                p.setPen(QPen(tcol('#FFF4F0')))
                 p.setFont(ui_font(9.5, QFont.Bold))
                 p.drawText(QRectF(1.0, 1.0, 32.0, 32.0), Qt.AlignCenter, 'FX')
             if self._tone == 'success':
                 dot_c = QPointF(27.0, 27.0)
                 p.setPen(Qt.NoPen)
-                p.setBrush(QBrush(QColor('#FFF4F0')))
+                p.setBrush(QBrush(tcol('#FFF4F0')))
                 p.drawEllipse(dot_c, 5.8, 5.8)
                 p.setBrush(QBrush(QColor('#34C759')))
                 p.drawEllipse(dot_c, 4.2, 4.2)
         elif self._tone == 'warning':
-            p.setBrush(QBrush(QColor('#FAEBDD')))
-            p.setPen(QPen(QColor('#F0C999'), 1.0))
+            p.setBrush(QBrush(tcol('#FAEBDD')))
+            p.setPen(QPen(tcol('#F0C999'), 1.0))
             p.drawRoundedRect(QRectF(1.0, 1.0, 32.0, 32.0), 9.0, 9.0)
             p.setPen(QPen(QColor('#C46A00'), 2.2, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(cx, cy - 6.2), QPointF(cx, cy + 1.4))
@@ -6047,12 +6016,12 @@ class _ToastCloseButton(QAbstractButton):
         p.setRenderHint(QPainter.Antialiasing, True)
         cx, cy = self.width() / 2.0, self.height() / 2.0
         if self._hover_p > 0.01:
-            bg = QColor('#F3E3DC')
+            bg = tcol('#F3E3DC')
             bg.setAlpha(int(round(255 * self._hover_p)))
             p.setPen(Qt.NoPen)
             p.setBrush(QBrush(bg))
             p.drawEllipse(QPointF(cx, cy), 10.5, 10.5)
-        fg = _lerp_color(QColor('#8A827C'), QColor('#1D1D1F'), self._hover_p)
+        fg = _lerp_color(tcol('#8A827C'), QColor('#1D1D1F'), self._hover_p)
         p.setPen(QPen(fg, 1.6, Qt.SolidLine, Qt.RoundCap))
         d = 3.8
         p.drawLine(QPointF(cx - d, cy - d), QPointF(cx + d, cy + d))
@@ -6140,6 +6109,7 @@ class FoxoToastPopup(QWidget):
         self._close_btn.setToolTip(tr('关闭通知'))
         self._close_btn.clicked.connect(lambda: self.dismiss(animate=True))
         root.addWidget(self._close_btn, 0, Qt.AlignTop)
+        apply_theme_to_widget_tree(self)
 
     def _get_hp(self):
         return self._hover_p
@@ -6403,8 +6373,8 @@ class FoxoToastPopup(QWidget):
             sr = card_rect.adjusted(-expand, -expand + 3, expand, expand + 3)
             p.drawRoundedRect(sr, r + expand * 0.45, r + expand * 0.45)
 
-        bg = _lerp_color(QColor('#FFF4F0'), QColor('#FDF8F5'), self._hover_p)
-        bd = _lerp_color(QColor('#DECBC2'), QColor('#CBB5AA'), self._hover_p)
+        bg = _lerp_color(tcol('#FFF4F0'), tcol('#FDF8F5'), self._hover_p)
+        bd = _lerp_color(tcol('#DECBC2'), tcol('#CBB5AA'), self._hover_p)
         p.setBrush(QBrush(bg))
         p.setPen(QPen(bd, 1.0))
         p.drawRoundedRect(QRectF(card_rect), float(r), float(r))
@@ -6433,7 +6403,7 @@ class FoxoToastPopup(QWidget):
                 track_w,
                 2.2,
             )
-            p.setBrush(QBrush(QColor(234, 218, 211, 150)))
+            p.setBrush(QBrush(tcol((234, 218, 211), 150)))
             p.drawRoundedRect(track_rect, 1.1, 1.1)
 
             prog_ratio = max(0.0, min(1.0, float(self._progress)))

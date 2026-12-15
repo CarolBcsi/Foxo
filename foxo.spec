@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for Foxo v0.5.0 (--onedir 目录打包，供安装程序固实压缩)"""
+"""PyInstaller spec for Foxo v0.6.0 (--onedir 目录打包，供安装程序固实压缩)"""
 
 import os
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Foxo</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_settings">Settings</string>
+    <string name="tab_packs">Packs</string>
+
+    <string name="mode_fullscreen">Fullscreen</string>
+    <string name="mode_fullscreen_desc">Capture the full screen and translate UI and dialogs in place</string>
+    <string name="mode_region">Region</string>
+    <string name="mode_region_desc">Select a dialog or subtitle box for fast, low-power translation</string>
+    <string name="mode_single_app">Single App</string>
+    <string name="mode_single_app_desc">Android 14+ single-app capture for zero-flicker overlay translation</string>
+
+    <string name="perf_low">Low</string>
+    <string name="perf_standard">Standard</string>
+    <string name="perf_high">High</string>
+
+    <string name="motion_performance">Performance</string>
+    <string name="motion_balanced">Balanced</string>
+    <string name="motion_comfort">Comfort</string>
+
+    <string name="service_channel_name">Foxo Translation Service</string>
+    <string name="service_notif_title">Foxo is ready</string>
+    <string name="service_notif_body">Tap the floating Foxo icon for single-page translation, hold 1.5s for auto mode.</string>
+
+    <string name="floating_idle">Idle</string>
+    <string name="floating_translating">Translating</string>
+    <string name="floating_single_page">Single Page</string>
+    <string name="floating_auto">Auto Mode</string>
+</resources>

@@ -15,6 +15,7 @@ except ImportError:
 from foxo.capture import make_click_through, raise_window_topmost, set_exclude_from_capture
 from foxo.config import config
 from foxo.ui.widgets import ui_font, ui_font_family
+from foxo.ui.theme import tcol
 
 LABEL_MAX_W = 1600      # 单个翻译弹层最大宽度
 LABEL_MIN_W = 24        # 最小宽度（紧凑适配短词，不再硬撑宽）
@@ -1040,7 +1041,7 @@ class ClipboardStatusToast(QWidget):
         path.addRoundedRect(rect, radius, radius)
 
         p.fillPath(path, QColor(255, 244, 240, 242))
-        p.setPen(QPen(QColor('#EADAD3'), 1.0))
+        p.setPen(QPen(tcol('#EADAD3'), 1.0))
         p.drawPath(path)
 
         dot_col = self._DOT_COLORS.get(self._kind, self._DOT_COLORS['info'])

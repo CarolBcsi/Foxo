@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Foxo</string>
+    <string name="tab_home">主页</string>
+    <string name="tab_settings">设置</string>
+    <string name="tab_packs">词库</string>
+
+    <string name="mode_fullscreen">全屏模式</string>
+    <string name="mode_fullscreen_desc">抓取全屏画面，原地覆盖翻译界面与对话文本</string>
+    <string name="mode_region">选区模式</string>
+    <string name="mode_region_desc">框选剧情字幕或特定面板区域，更快更省电</string>
+    <string name="mode_single_app">单应用模式</string>
+    <string name="mode_single_app_desc">Android 14+ 单应用捕获，切出不误译且免自捕获闪烁</string>
+
+    <string name="perf_low">低性能</string>
+    <string name="perf_standard">标准</string>
+    <string name="perf_high">高性能</string>
+
+    <string name="motion_performance">轻快</string>
+    <string name="motion_balanced">均衡</string>
+    <string name="motion_comfort">舒适</string>
+
+    <string name="service_channel_name">Foxo 屏幕翻译服务</string>
+    <string name="service_notif_title">Foxo 翻译服务运行中</string>
+    <string name="service_notif_body">单击方形悬浮图标翻译当前页，再点关闭，长按 1.5 秒开启自动翻译。</string>
+
+    <string name="floating_idle">待机</string>
+    <string name="floating_translating">翻译中</string>
+    <string name="floating_single_page">单页翻译</string>
+    <string name="floating_auto">自动翻译</string>
+</resources>
