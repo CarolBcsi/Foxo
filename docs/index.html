@@ -12,6 +12,7 @@
       --surface: #FFF0E2;
       --elevated: #FFFDF9;
       --hover: #FFE7D1;
+      --track: #FCE2C9;
       --border: #F7DEC8;
       --border-strong: #F0CFAF;
       --ink: #1D1D1F;
@@ -36,7 +37,7 @@
 
     html {
       scroll-behavior: smooth;
-      scroll-padding-top: 84px;
+      scroll-padding-top: 118px;
     }
 
     body {
@@ -135,18 +136,22 @@
     }
 
     .nav-links {
-      display: flex;
+      display: none;
       align-items: center;
       gap: 6px;
       flex-wrap: wrap;
     }
 
+    .nav-links[data-platform-nav].active {
+      display: flex;
+    }
+
     .nav-links a {
       color: var(--ink-secondary);
-      font-size: 13.5px;
+      font-size: 13px;
       font-weight: 600;
-      padding: 6px 12px;
-      border-radius: 10px;
+      padding: 5px 11px;
+      border-radius: 9px;
       transition: background-color 0.16s ease, color 0.16s ease;
     }
 
@@ -154,6 +159,83 @@
       background: var(--hover);
       color: var(--ink);
       text-decoration: none;
+    }
+
+    /* 顶部平台切换分段控件 */
+    .platform-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 14px;
+      background: var(--track);
+      border: 1px solid var(--border-strong);
+    }
+
+    .platform-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 16px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-family: var(--sans);
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .platform-btn:hover {
+      background: rgba(255, 253, 249, 0.55);
+      color: var(--ink);
+    }
+
+    .platform-btn.active {
+      background: var(--elevated);
+      color: var(--accent-dark);
+      border-color: var(--accent-border);
+      box-shadow: 0 1px 4px rgba(29, 29, 31, 0.06);
+    }
+
+    .platform-sub {
+      font-size: 11.5px;
+      font-weight: 600;
+      opacity: 0.78;
+    }
+
+    .topbar-subnav {
+      border-top: 1px solid var(--border);
+      background: rgba(255, 248, 242, 0.78);
+    }
+
+    .topbar-subnav-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 6px 20px;
+    }
+
+    .platform-panel {
+      display: none;
+    }
+
+    .platform-panel.active {
+      display: block;
+      animation: panelIn 0.2s ease-out;
+    }
+
+    @keyframes panelIn {
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
     }
 
     /* 主内容容器 */
@@ -635,6 +717,35 @@
     }
 
     @media (max-width: 700px) {
+      html {
+        scroll-padding-top: 142px;
+      }
+
+      .topbar-inner {
+        padding: 10px 16px;
+        gap: 10px;
+      }
+
+      .platform-switcher {
+        width: 100%;
+      }
+
+      .platform-btn {
+        flex: 1;
+        padding: 8px 10px;
+        font-size: 13px;
+      }
+
+      .topbar-subnav-inner {
+        padding: 6px 16px;
+        overflow-x: auto;
+        white-space: nowrap;
+      }
+
+      .nav-links[data-platform-nav].active {
+        flex-wrap: nowrap;
+      }
+
       .hero, .section-card {
         padding: 20px;
       }
@@ -663,19 +774,35 @@
         <span>Foxo 使用教程</span>
         <span class="version-pill">v0.6.0</span>
       </a>
-      <nav class="nav-links" aria-label="页面导航">
-        <a href="#install">下载安装</a>
-        <a href="#android">安卓版指南</a>
-        <a href="#offline">离线模式</a>
-        <a href="#api">配置 API</a>
-        <a href="#packs">多游戏词库</a>
-        <a href="#chat">聊天中译日</a>
-        <a href="#tips">热键与 FAQ</a>
-      </nav>
+      <div class="platform-switcher" role="tablist" aria-label="教程平台切换">
+        <button class="platform-btn active" type="button" role="tab" aria-selected="true" data-platform-tab="desktop">桌面版教程 <span class="platform-sub">Windows</span></button>
+        <button class="platform-btn" type="button" role="tab" aria-selected="false" data-platform-tab="mobile">移动版教程 <span class="platform-sub">Android</span></button>
+      </div>
+    </div>
+    <div class="topbar-subnav">
+      <div class="topbar-subnav-inner">
+        <nav class="nav-links active" data-platform-nav="desktop" aria-label="桌面版页面导航">
+          <a href="#install">下载安装</a>
+          <a href="#offline">离线模式</a>
+          <a href="#api">配置 API</a>
+          <a href="#packs">多游戏词库</a>
+          <a href="#chat">聊天中译日</a>
+          <a href="#tips">热键与 FAQ</a>
+        </nav>
+        <nav class="nav-links" data-platform-nav="mobile" aria-label="移动版页面导航">
+          <a href="#android">下载与权限</a>
+          <a href="#m-gestures">悬浮标手势</a>
+          <a href="#m-modes">模式与性能</a>
+          <a href="#m-api">离线与 API</a>
+          <a href="#m-packs">词库与缓存</a>
+          <a href="#m-faq">更新与 FAQ</a>
+        </nav>
+      </div>
     </div>
   </header>
 
   <main id="top" class="container">
+    <div class="platform-panel active" role="tabpanel" data-platform-panel="desktop">
     <section class="hero">
       <div class="hero-top">
         <div class="hero-logo-box">
@@ -688,25 +815,23 @@
           </svg>
         </div>
         <div>
-          <h1>Foxo 新手上手教程</h1>
-          <div class="hero-subtitle">Windows 10 / 11 · Android 10+ 零注入实时游戏 UI 原地覆盖翻译工具</div>
+          <h1>Foxo 桌面版上手教程</h1>
+          <div class="hero-subtitle">Windows 10 / 11 零注入实时游戏 UI 原地覆盖翻译工具</div>
         </div>
       </div>
 
       <p class="hero-desc">
-        Windows 端下载安装包 <code>Foxo-Setup.exe</code> 一键安装即可开箱使用，Android 10+ 端安装 <code>Foxo-android-arm64.apk</code> 即可实现免 Root 悬浮翻译且不遮挡游戏点击，双端均无需配置运行环境或额外下载模型。启动后可先用<strong>离线模式</strong>零费用翻译大部分游戏界面与词库内容；如需翻译剧情对话等全部文本，再接入 AI API 即可，并支持<strong>给任意游戏制作专属词库包</strong>、PC 端按 <kbd>F10</kbd> 一键将中文聊天译为自然日语以及一键导出脱敏排查日志。
+        下载安装包 <code>Foxo-Setup.exe</code> 一键安装即可开箱使用，内置 DirectML 显卡加速运行库与日文 PP-OCRv5 模型，无需配置 Python 或额外下载模型。启动后可先用<strong>离线模式</strong>零费用翻译大部分游戏界面与词库内容；如需翻译剧情对话等全部文本，再接入 AI API 即可，并支持<strong>给任意游戏制作专属词库包</strong>、按 <kbd>F10</kbd> 一键将中文聊天译为自然日语以及一键导出脱敏排查日志。
       </p>
 
       <div class="hero-actions">
         <a class="btn btn-primary" href="https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-Setup.exe">直接下载最新 Foxo-Setup.exe</a>
-        <a class="btn btn-primary" href="https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-android-arm64.apk">下载 Android 版 Foxo-android-arm64.apk</a>
         <a class="btn btn-secondary" href="https://github.com/miaoyu2233/Foxo/releases/latest" target="_blank" rel="noopener">查看 Releases 发布页</a>
         <a class="btn btn-secondary" href="https://github.com/miaoyu2233/Foxo" target="_blank" rel="noopener">GitHub 项目主页</a>
       </div>
 
       <div class="hero-tags">
-        <span class="tag tag-accent">浅暖杏双端统一 UI</span>
-        <span class="tag tag-accent">Android 10+ 免 Root</span>
+        <span class="tag tag-accent">浅暖杏 / 经典暖瓷双配色</span>
         <span class="tag tag-success">离线模式零费用可用</span>
         <span class="tag">自带 DirectML + PP-OCRv5 模型</span>
         <span class="tag">多游戏专属词库包</span>
@@ -736,79 +861,9 @@
       </div>
     </section>
 
-    <section id="android" class="section-card">
-      <div class="section-header">
-        <span class="step-badge">STEP 02</span>
-        <h2>Android 10+ 手机 / 平板安装与悬浮使用指南</h2>
-      </div>
-      <p>
-        Android 版适用于 <code>Android 10+</code>（API 29+）及 <code>arm64-v8a</code> 设备，<strong>无需 Root 权限</strong>。程序采用纯外部透明覆盖层并开启触摸穿透，译文浮于画面上方时不会遮挡或拦截游戏按钮点击。
-      </p>
-
-      <ol class="steps-list">
-        <li class="step-item">
-          <span class="step-num">1</span>
-          <div class="step-body">
-            <strong>安装 APK：</strong>点击顶部按钮下载 <code>Foxo-android-arm64.apk</code> 并完成安装（已内置 PP-OCRv5 日文识别模型与基础游戏词库，无需额外配置运行环境）。
-          </div>
-        </li>
-        <li class="step-item">
-          <span class="step-num">2</span>
-          <div class="step-body">
-            <strong>授予悬浮窗与屏幕捕获授权：</strong>首次开启服务时按引导授予「悬浮窗权限（显示在其他应用上层）」，并在系统弹窗中同意「屏幕共享 / 录制授权」；建议同步允许通知权限并将电池优化设为不受限制，防止后台翻译服务被系统清理。
-          </div>
-        </li>
-      </ol>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>方形 <code>FO/XO</code> 悬浮标手势</th>
-              <th>触发动作</th>
-              <th>使用说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>单击</strong></td>
-              <td>单页翻译 / 关闭本页译文</td>
-              <td>立刻对当前游戏画面识别并叠加译文，再次单击收起本页译文</td>
-            </tr>
-            <tr>
-              <td><strong>长按</strong></td>
-              <td>开启 / 停止自动翻译</td>
-              <td>持续监测画面变化并实时刷新原位译文，长按可随时启停</td>
-            </tr>
-            <tr>
-              <td><strong>双击</strong></td>
-              <td>呼出快捷胶囊菜单</td>
-              <td>快速切换捕获模式、重选区域、隐藏译文或直达设置页面</td>
-            </tr>
-            <tr>
-              <td><strong>拖动</strong></td>
-              <td>自由摆放与空闲贴边</td>
-              <td>拖动至屏幕任意顺手位置，空闲后自动贴边半隐以减少视野遮挡</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="info-grid">
-        <div class="sub-card">
-          <h3>捕获模式与三档性能调节</h3>
-          <p>支持 <strong>全屏</strong>、<strong>选区</strong>（可配合译文置顶避让防字幕区闪烁）与 <strong>Android 14+ 单应用捕获</strong>（仅捕获指定游戏，切出不误译且避免自捕获）。提供 <strong>低性能</strong>、<strong>标准</strong> 与 <strong>高性能</strong>（默认 <strong>高性能</strong>）三档节奏调节。</p>
-        </div>
-        <div class="sub-card">
-          <h3>离线词库、在线 AI 与应用内更新</h3>
-          <p>与桌面端共享词库包与缓存分区机制：免 Key 可先用 <strong>离线本地词库</strong>直替，需全量翻译时可填入阿里云百炼 Qwen、DeepSeek 等 <strong>在线 AI 预设</strong>，也支持 JSON 词库包导入；在 <strong>设置 -> 悬浮通用</strong> 中支持 GitHub 与镜像源检查更新并下载新版本。</p>
-        </div>
-      </div>
-    </section>
-
     <section id="offline" class="section-card">
       <div class="section-header">
-        <span class="step-badge">STEP 03</span>
+        <span class="step-badge">STEP 02</span>
         <h2>使用离线模式翻译大部分内容（免费）</h2>
       </div>
       <p>
@@ -822,14 +877,14 @@
         </div>
         <div class="sub-card">
           <h3>什么时候需要继续配置 API</h3>
-          <p>离线模式下，未命中词库或缓存的文本（如长段主线剧情、支线对话、活动公告或版本新增文本）会保持原样不遮挡。如果你希望<strong>翻译游戏内的全部内容</strong>，请按下面第四步接入 AI API。</p>
+          <p>离线模式下，未命中词库或缓存的文本（如长段主线剧情、支线对话、活动公告或版本新增文本）会保持原样不遮挡。如果你希望<strong>翻译游戏内的全部内容</strong>，请按下面第三步接入 AI API。</p>
         </div>
       </div>
     </section>
 
     <section id="api" class="section-card">
       <div class="section-header">
-        <span class="step-badge">STEP 04</span>
+        <span class="step-badge">STEP 03</span>
         <h2>需要翻译全部内容？接入 AI API（DeepSeek / Qwen）</h2>
       </div>
       <p>
@@ -842,7 +897,8 @@
         <p><strong>后续日常游玩：</strong>Foxo 会将每次翻译结果自动写入本地 SQLite 缓存，并配合词库直替与服务端 Prompt Cache。等大部分常见界面、按钮、菜单和日常文本都翻译缓存完毕后，<strong>后续日常游玩几乎不消耗任何金额</strong>。</p>
       </div>
 
-      <div class="provider-tabs" role="tablist" aria-label="AI 服务商教程切换">
+      <div class="provider-tab-group">
+      <div class="provider-tabs" role="tablist" aria-label="桌面版 AI 服务商教程切换">
         <button class="provider-tab active" type="button" role="tab" aria-selected="true" data-provider-tab="deepseek">方案 A：DeepSeek 官方 API</button>
         <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="qwen">方案 B：阿里云百炼 Qwen</button>
       </div>
@@ -948,11 +1004,12 @@
           </li>
         </ol>
       </div>
+      </div>
     </section>
 
     <section id="packs" class="section-card">
       <div class="section-header">
-        <span class="step-badge">STEP 05</span>
+        <span class="step-badge">STEP 04</span>
         <h2>给其他游戏制作专属词库包</h2>
       </div>
       <p>
@@ -978,7 +1035,7 @@
 
     <section id="chat" class="section-card">
       <div class="section-header">
-        <span class="step-badge">STEP 06</span>
+        <span class="step-badge">STEP 05</span>
         <h2>游戏内聊天中译日（F10 剪贴板翻译）</h2>
       </div>
       <p>
@@ -1020,7 +1077,7 @@
 
     <section id="tips" class="section-card">
       <div class="section-header">
-        <span class="step-badge">STEP 07</span>
+        <span class="step-badge">STEP 06</span>
         <h2>翻译模式、全局热键与常见问题</h2>
       </div>
       <p>
@@ -1090,20 +1147,322 @@
           <div class="faq-q">后续想完全不花钱怎么办？</div>
           <div class="faq-a">用网络翻译跑过一轮常用菜单、图鉴和装备后，常用句子已经全部写入本地缓存。之后随时在主页切回「本地翻译」，依然可以继续秒出已经缓存和词库覆盖的所有内容。</div>
         </div>
-        <div class="faq-item">
-          <div class="faq-q">Android 版免 Root 显示悬浮译文时，还能正常点击游戏按钮吗？</div>
-          <div class="faq-a">可以。Foxo Android 版采用纯外部悬浮覆盖层并启用触摸穿透，译文仅作视觉叠加，点击与滑动会直接透传给底层游戏，无需 Root 且不会触发游戏反作弊限制。</div>
+      </div>
+    </section>
+    </div>
+
+    <div class="platform-panel" role="tabpanel" data-platform-panel="mobile">
+    <section class="hero">
+      <div class="hero-top">
+        <div class="hero-logo-box">
+          <svg width="38" height="38" viewBox="0 0 100 100" aria-hidden="true">
+            <rect x="6.8" y="6.8" width="86.4" height="86.4" rx="21.5" ry="21.5" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 24.4 43.6 L 24.4 26.0 Q 24.4 22.4 28.0 22.4 L 42.4 22.4 M 24.4 33.2 L 39.4 33.2" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="56.8" y="22.4" width="20.0" height="21.2" rx="10.0" ry="10.0" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 24.0 56.8 L 42.4 77.2 M 42.4 56.8 L 24.0 77.2" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="56.8" y="56.4" width="20.0" height="21.2" rx="10.0" ry="10.0" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
         </div>
-        <div class="faq-item">
-          <div class="faq-q">Android 14+ 的「单应用捕获」模式有什么优势？</div>
-          <div class="faq-a">开启单应用捕获后，系统仅录制所选游戏窗口的画面：切出回复消息或回到桌面时不会误触发翻译，也能从底层避免悬浮译文被自捕获导致的画面闪烁；Android 10–13 设备会自动回退为全屏或选区捕获。</div>
+        <div>
+          <h1>Foxo 移动版上手教程</h1>
+          <div class="hero-subtitle">Android 10+ 免 Root 悬浮实时游戏 UI 原地覆盖翻译工具</div>
         </div>
-        <div class="faq-item">
-          <div class="faq-q">Android 版如何检查并安装应用更新？</div>
-          <div class="faq-a">进入 Android 端 <strong>设置 -> 悬浮通用</strong>，点击检查更新即可通过 GitHub 官方源或自动切换镜像源获取新版 <code>Foxo-android-arm64.apk</code> 并完成下载安装，也可在该页面开启启动时自动检查更新。</div>
+      </div>
+
+      <p class="hero-desc">
+        在 Android 10 及以上手机或平板直接安装 <code>Foxo-android-arm64.apk</code>，<strong>无需 Root 权限</strong>，采用纯外部悬浮覆盖层并启用触摸穿透，译文贴合原位显示同时不遮挡、不拦截游戏按钮点击。内置日文 PP-OCRv5 识别模型与游戏词库包，支持离线本地词库直替与在线 AI 预设，并在应用内支持 GitHub 与镜像源一键检查更新。
+      </p>
+
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://github.com/miaoyu2233/Foxo/releases/latest/download/Foxo-android-arm64.apk">直接下载 Android 版 Foxo-android-arm64.apk</a>
+        <a class="btn btn-secondary" href="https://github.com/miaoyu2233/Foxo/releases/latest" target="_blank" rel="noopener">查看 Releases 发布页</a>
+        <a class="btn btn-secondary" href="https://github.com/miaoyu2233/Foxo" target="_blank" rel="noopener">GitHub 项目主页</a>
+      </div>
+
+      <div class="hero-tags">
+        <span class="tag tag-accent">Android 10+ · arm64-v8a</span>
+        <span class="tag tag-accent">无需 Root · 正常点击游戏</span>
+        <span class="tag">方形 FO/XO 悬浮标</span>
+        <span class="tag">低 / 标准 / 高三档性能</span>
+        <span class="tag">内置 PP-OCRv5 模型</span>
+        <span class="tag">浅暖杏统一 UI</span>
+      </div>
+    </section>
+
+    <section id="android" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 01</span>
+        <h2>下载安装 APK 与首次权限授权</h2>
+      </div>
+      <p>
+        适用于 <code>Android 10+</code>（API 29 及以上）与 <code>arm64-v8a</code> 架构设备，安装包已内置 PP-OCRv5 日文增强识别模型与《蓝色星原：旅谣》基础词库，安装后即可开箱使用。
+      </p>
+
+      <ol class="steps-list">
+        <li class="step-item">
+          <span class="step-num">1</span>
+          <div class="step-body">
+            <strong>下载并安装 APK：</strong>点击上方按钮下载 <code>Foxo-android-arm64.apk</code> 并在手机上允许安装未知来源应用，完成安装（全程无需 Root）。
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">2</span>
+          <div class="step-body">
+            <strong>授予悬浮窗权限：</strong>打开 Foxo 主页后点击「配置权限」或「启动悬浮 Foxo」，按引导开启「显示在其他应用上层」权限，以便在游戏中叠加悬浮图标与原位译文。
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">3</span>
+          <div class="step-body">
+            <strong>授予屏幕捕获权限：</strong>在系统弹出的「屏幕共享 / 录制授权」确认框点击立即开始（Android 14+ 推荐选择「单个应用」仅捕获游戏本体，切出游戏不误译且免自捕获闪烁）。
+          </div>
+        </li>
+        <li class="step-item">
+          <span class="step-num">4</span>
+          <div class="step-body">
+            <strong>允许后台驻留（推荐）：</strong>建议同步授予通知权限（维持前台服务通知栏存活）并在主页状态栏点选「电池优化：设为不受限制」，防止游戏时被系统后台回收。
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section id="m-gestures" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 02</span>
+        <h2>方形 FO/XO 悬浮图标手势操作</h2>
+      </div>
+      <p>
+        点击主页 <strong>启动悬浮 Foxo</strong> 后，屏幕边缘会出现方形 <code>FO/XO</code> 悬浮标；进入游戏后无需切出应用，通过以下手势即可完成全部控制：
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>悬浮标手势</th>
+              <th>触发动作</th>
+              <th>使用说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>单击</strong></td>
+              <td>单页翻译 / 关闭本页译文</td>
+              <td>对当前游戏画面立刻识别并原位叠加中文译文；再次单击立即收起本页译文</td>
+            </tr>
+            <tr>
+              <td><strong>长按</strong></td>
+              <td>开启 / 停止自动翻译</td>
+              <td>持续检测画面变化并自动实时刷新译文，适合过剧情与动态界面；长按可随时启停</td>
+            </tr>
+            <tr>
+              <td><strong>双击</strong></td>
+              <td>呼出快捷胶囊菜单</td>
+              <td>在游戏画面直接切换捕获模式、重选区域、隐藏译文、暂停服务或返回设置页面</td>
+            </tr>
+            <tr>
+              <td><strong>拖动</strong></td>
+              <td>自由定位与空闲贴边半隐</td>
+              <td>拖拽至不挡按键的任意边缘位置；无操作片刻后自动贴边半隐，轻触即唤醒</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="m-modes" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 03</span>
+        <h2>捕获模式与三档自动翻译性能</h2>
+      </div>
+      <p>
+        在主页顶部与快捷控制区，可以根据手机性能与游玩习惯搭配三种捕获模式与三档自动翻译节奏：
+      </p>
+
+      <div class="info-grid">
+        <div class="sub-card">
+          <h3>三种屏幕捕获模式</h3>
+          <p><strong>全屏模式：</strong>捕获整个手机画面并原位覆盖 UI 与对话。<br /><strong>选区模式：</strong>框选剧情字幕栏或固定面板识别，省电更快，并可开启译文置顶避让。<br /><strong>单应用模式（Android 14+）：</strong>仅捕获指定的单个游戏，切出看聊天软件时不误译且从底层避免自捕获闪烁。</p>
+        </div>
+        <div class="sub-card">
+          <h3>三档自动翻译性能（默认高性能）</h3>
+          <p><strong>低性能：</strong>较长轮询间隔与省电识别节奏，适合长时间轻度挂机或续航优先场景。<br /><strong>标准：</strong>平衡帧检测周期与功耗发热，适合日常剧情阅读与常规配置设备。<br /><strong>高性能（默认）：</strong>与 PC 端保持同等响应节奏，快速响应切屏、弹框与菜单翻页。</p>
         </div>
       </div>
     </section>
+
+    <section id="m-api" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 04</span>
+        <h2>离线词库与在线 AI API 配置</h2>
+      </div>
+      <p>
+        Android 端与桌面端支持相同的双模式策略：在主页「快捷控制 -> 翻译模式」或「设置 -> 翻译源」中可随时切换 <strong>本地词库</strong> 与 <strong>在线 AI</strong>。
+      </p>
+
+      <div class="info-grid">
+        <div class="sub-card">
+          <h3>本地词库模式（免费 · 无需 API Key）</h3>
+          <p>切换到 <strong>本地词库</strong> 后全程不访问网络，直接利用内置游戏词库包与本地缓存 0ms 替换技能、装备、词条、料理与常用 UI。未命中词库的剧情对白会保留原文不遮挡。</p>
+        </div>
+        <div class="sub-card">
+          <h3>在线 AI 模式（全内容翻译 · 极低消耗）</h3>
+          <p>切换到 <strong>在线 AI</strong> 并填入 Key 后，已命中词库与缓存的内容继续 0ms 秒出不重复计费，仅新文本流式调用 AI 补全并自动写入本地 SQLite 缓存，后续游玩几乎零花费。</p>
+        </div>
+      </div>
+
+      <div class="provider-tab-group" style="margin-top: 16px;">
+      <div class="provider-tabs" role="tablist" aria-label="移动版 AI 服务商教程切换">
+        <button class="provider-tab active" type="button" role="tab" aria-selected="true" data-provider-tab="deepseek">方案 A：DeepSeek 官方 API</button>
+        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="qwen">方案 B：阿里云百炼 Qwen</button>
+      </div>
+
+      <div class="provider-panel active" role="tabpanel" data-provider-panel="deepseek">
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>获取 DeepSeek API Key：</strong>在手机或电脑浏览器打开 <a href="https://platform.deepseek.com/" target="_blank" rel="noopener">DeepSeek 开放平台</a> 登录充值少量余额，进入 <strong>API keys</strong> 新建并复制密钥（<code>sk-你的密钥</code>）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>进入移动版翻译源设置：</strong>在 Foxo 顶部栏点击 <strong>设置 -> 翻译源</strong>，将翻译模式保持为 <strong>在线 AI</strong>。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>一键填充 AI 快捷预设：</strong>展开 <strong>AI 快捷预设</strong>，点选 <strong>DeepSeek Flash</strong>，应用会自动填好接口地址与模型名，也可直接粘贴以下参数：
+              <div class="copy-box">
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">接口地址</span>
+                    <code class="copy-value" id="val-m-ds-url">https://api.deepseek.com/v1</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-m-ds-url">复制</button>
+                </div>
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">默认模型</span>
+                    <code class="copy-value" id="val-m-ds-model">deepseek-flash</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-m-ds-model">复制</button>
+                </div>
+              </div>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div class="step-body">
+              <strong>粘贴密钥并启动：</strong>填入 <strong>API Key</strong>，可开启「关闭深度思考」降低首字延迟（默认已开启），点击测试按钮确认连通后，回到主页点击 <strong>启动悬浮 Foxo</strong> 切入游戏使用。
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="provider-panel" role="tabpanel" data-provider-panel="qwen">
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>获取百炼 API Key：</strong>打开 <a href="https://bailian.console.aliyun.com/" target="_blank" rel="noopener">阿里云百炼控制台</a>，开通权限后在 <strong>API-KEY 管理</strong> 新建并复制密钥（<code>sk-你的密钥</code>）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>进入移动版翻译源设置：</strong>在 Foxo 顶部栏点击 <strong>设置 -> 翻译源</strong>，保持翻译模式为 <strong>在线 AI</strong>。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>一键填充 AI 快捷预设：</strong>展开 <strong>AI 快捷预设</strong>，点选 <strong>百炼 Qwen-Flash</strong> 自动填充配置（或手动核对下方参数）：
+              <div class="copy-box">
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">接口地址</span>
+                    <code class="copy-value" id="val-m-qwen-url">https://dashscope.aliyuncs.com/compatible-mode/v1</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-m-qwen-url">复制</button>
+                </div>
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">默认模型</span>
+                    <code class="copy-value" id="val-m-qwen-model">qwen-flash</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-m-qwen-model">复制</button>
+                </div>
+              </div>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div class="step-body">
+              <strong>粘贴密钥并启动：</strong>填入 <strong>API Key</strong>（也支持自定义拉取模型列表），测试连通正常后回到主页点击 <strong>启动悬浮 Foxo</strong> 即可进游戏翻译。
+            </div>
+          </li>
+        </ol>
+      </div>
+      </div>
+    </section>
+
+    <section id="m-packs" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 05</span>
+        <h2>游戏词库包导入与分游戏缓存</h2>
+      </div>
+      <p>
+        Android 版与 PC 版共享三级游戏词库引擎与《蓝色星原：旅谣》v1.6.2 词库（<code>528</code> 条核心术语 + <code>1,777</code> 条直替），支持在顶部 <strong>词库</strong> 分页或主页下拉框快速管理：
+      </p>
+
+      <div class="info-grid">
+        <div class="sub-card">
+          <h3>切换、编辑与导入词库文件</h3>
+          <p>在顶部 <strong>词库</strong> 页可搜索与浏览当前游戏术语和直替条目，也支持一键导入自制或从电脑端传来的 <strong>JSON 词库包</strong> 及 <strong>CSV / TSV</strong> 词表，启用后立刻以 0ms 优先级直替命中。</p>
+        </div>
+        <div class="sub-card">
+          <h3>按游戏分区隔离的本地缓存</h3>
+          <p>SQLite WAL + 内存 LRU 缓存按当前激活的游戏词库包分区存储，不同游戏之间绝不串译。如需清空某款游戏的历史译文或释放空间，可在 <strong>设置 -> 性能识别</strong> 查看条数并按当前游戏清除。</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="m-faq" class="section-card">
+      <div class="section-header">
+        <span class="step-badge">STEP 06</span>
+        <h2>应用内更新与移动版常见问题</h2>
+      </div>
+      <p>
+        Android 版支持对齐桌面端的版本检测与发布公告查看：进入 <strong>设置 -> 悬浮通用</strong>，可开启启动静默检查更新或手动点击检查，支持 GitHub 官方源与国内镜像源自动回退下载新版 APK 调起安装。
+      </p>
+
+      <div class="faq-list">
+        <div class="faq-item">
+          <div class="faq-q">免 Root 显示悬浮译文时，还能正常点击游戏按钮吗？</div>
+          <div class="faq-a">可以。译文覆盖层启用了无焦点触摸穿透（<code>FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE</code>），仅作视觉显示；所有点击与滑动手势会原封不动透传给底层游戏，只有方形 <code>FO/XO</code> 悬浮标本身可拖拽和点击控制。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">Android 14+ 的「单应用模式」有什么优势？</div>
+          <div class="faq-a">开启单应用捕获后，系统仅录制所选游戏本身的画面：切出回微信或回到桌面时不会误识别并触发翻译，也能从底层避免译文覆盖层被截屏自捕获导致的闪烁；Android 10–13 设备使用全屏或选区模式配合避让逻辑同样可用。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">玩到一半悬浮图标或翻译突然被系统关闭怎么办？</div>
+          <div class="faq-a">国产手机系统后台策略较严格，请在主页或系统设置中为 Foxo 关闭「电池优化 / 后台限制」，允许「显示通知」并在多任务卡片向下锁定 Foxo，即可稳定驻留后台。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">手机端如何检查并安装新版更新？</div>
+          <div class="faq-a">进入 <strong>设置 -> 悬浮通用</strong> 卡片即可查看当前版本公告并点击「检查更新」，检测到新版本后点击下载即可自动校验 APK 完整性并调起系统安装器完成升级。</div>
+        </div>
+        <div class="faq-item">
+          <div class="faq-q">玩过一轮之后，如何进一步节省 AI 费用？</div>
+          <div class="faq-a">日常菜单、装备与常用按钮经过一轮在线翻译后已自动写入本地分区缓存。之后可在主页直接将翻译模式切为 <strong>本地词库</strong>，仍可离线秒出已缓存和词库覆盖的所有内容。</div>
+        </div>
+      </div>
+    </section>
+    </div>
 
     <footer class="footer">
       Foxo · AGPL-3.0 License · <a href="https://github.com/miaoyu2233/Foxo" target="_blank" rel="noopener">miaoyu2233/Foxo</a> · <a href="https://github.com/miaoyu2233/Foxo/releases/latest" target="_blank" rel="noopener">Releases 下载</a>
@@ -1159,21 +1518,113 @@
         });
       }
 
-      var tabButtons = document.querySelectorAll('[data-provider-tab]');
-      var tabPanels = document.querySelectorAll('[data-provider-panel]');
-      for (var j = 0; j < tabButtons.length; j++) {
-        tabButtons[j].addEventListener('click', function () {
-          var name = this.getAttribute('data-provider-tab');
-          for (var k = 0; k < tabButtons.length; k++) {
-            var isTarget = tabButtons[k].getAttribute('data-provider-tab') === name;
-            tabButtons[k].classList.toggle('active', isTarget);
-            tabButtons[k].setAttribute('aria-selected', isTarget ? 'true' : 'false');
+      var platformButtons = document.querySelectorAll('[data-platform-tab]');
+      var platformNavs = document.querySelectorAll('[data-platform-nav]');
+      var platformPanels = document.querySelectorAll('[data-platform-panel]');
+
+      function detectPlatformByHash(hash) {
+        if (!hash) return '';
+        var clean = hash.replace(/^#/, '');
+        if (!clean || clean === 'top') return '';
+        if (clean === 'mobile' || clean === 'android' || clean.indexOf('m-') === 0) return 'mobile';
+        if (clean === 'desktop' || clean === 'install' || clean === 'offline' || clean === 'api' || clean === 'packs' || clean === 'chat' || clean === 'tips') return 'desktop';
+        return '';
+      }
+
+      function switchPlatform(target, options) {
+        var opts = options || {};
+        var mode = target === 'mobile' ? 'mobile' : 'desktop';
+        for (var i = 0; i < platformButtons.length; i++) {
+          var isBtn = platformButtons[i].getAttribute('data-platform-tab') === mode;
+          platformButtons[i].classList.toggle('active', isBtn);
+          platformButtons[i].setAttribute('aria-selected', isBtn ? 'true' : 'false');
+        }
+        for (var j = 0; j < platformNavs.length; j++) {
+          var isNav = platformNavs[j].getAttribute('data-platform-nav') === mode;
+          platformNavs[j].classList.toggle('active', isNav);
+        }
+        for (var k = 0; k < platformPanels.length; k++) {
+          var isPanel = platformPanels[k].getAttribute('data-platform-panel') === mode;
+          platformPanels[k].classList.toggle('active', isPanel);
+        }
+        if (opts.persist !== false) {
+          try {
+            window.localStorage.setItem('foxo_tutorial_platform', mode);
+          } catch (e) {}
+        }
+        if (opts.clearHash && window.history && window.history.replaceState) {
+          try {
+            var url = window.location.pathname + window.location.search;
+            window.history.replaceState(null, '', url);
+          } catch (e) {}
+        }
+        if (opts.scrollTop) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }
+
+      var initialPlatform = '';
+      if (window.location.search) {
+        var queryMatch = /[?&]platform=(desktop|mobile)\b/i.exec(window.location.search);
+        if (queryMatch) {
+          initialPlatform = queryMatch[1].toLowerCase();
+        }
+      }
+      if (!initialPlatform) {
+        initialPlatform = detectPlatformByHash(window.location.hash);
+      }
+      if (!initialPlatform) {
+        try {
+          var savedPlatform = window.localStorage.getItem('foxo_tutorial_platform');
+          if (savedPlatform === 'desktop' || savedPlatform === 'mobile') {
+            initialPlatform = savedPlatform;
           }
-          for (var m = 0; m < tabPanels.length; m++) {
-            var match = tabPanels[m].getAttribute('data-provider-panel') === name;
-            tabPanels[m].classList.toggle('active', match);
-          }
+        } catch (e) {}
+      }
+      if (!initialPlatform && /Android/i.test(navigator.userAgent || '')) {
+        initialPlatform = 'mobile';
+      }
+      switchPlatform(initialPlatform || 'desktop', { persist: false, clearHash: false, scrollTop: false });
+
+      for (var p = 0; p < platformButtons.length; p++) {
+        platformButtons[p].addEventListener('click', function () {
+          var target = this.getAttribute('data-platform-tab');
+          switchPlatform(target, { persist: true, clearHash: true, scrollTop: true });
         });
+      }
+
+      window.addEventListener('hashchange', function () {
+        var fromHash = detectPlatformByHash(window.location.hash);
+        if (fromHash) {
+          switchPlatform(fromHash, { persist: true, clearHash: false, scrollTop: false });
+          var hashId = window.location.hash.replace(/^#/, '');
+          var targetEl = hashId ? document.getElementById(hashId) : null;
+          if (targetEl && targetEl.scrollIntoView) {
+            targetEl.scrollIntoView({ behavior: 'smooth' });
+          }
+        }
+      });
+
+      var tabGroups = document.querySelectorAll('.provider-tab-group');
+      for (var g = 0; g < tabGroups.length; g++) {
+        (function (group) {
+          var tabButtons = group.querySelectorAll('[data-provider-tab]');
+          var tabPanels = group.querySelectorAll('[data-provider-panel]');
+          for (var j = 0; j < tabButtons.length; j++) {
+            tabButtons[j].addEventListener('click', function () {
+              var name = this.getAttribute('data-provider-tab');
+              for (var k = 0; k < tabButtons.length; k++) {
+                var isTarget = tabButtons[k].getAttribute('data-provider-tab') === name;
+                tabButtons[k].classList.toggle('active', isTarget);
+                tabButtons[k].setAttribute('aria-selected', isTarget ? 'true' : 'false');
+              }
+              for (var m = 0; m < tabPanels.length; m++) {
+                var match = tabPanels[m].getAttribute('data-provider-panel') === name;
+                tabPanels[m].classList.toggle('active', match);
+              }
+            });
+          }
+        })(tabGroups[g]);
       }
     })();
   </script>
