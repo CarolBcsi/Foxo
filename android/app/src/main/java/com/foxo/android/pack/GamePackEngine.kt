@@ -5,6 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -241,6 +244,9 @@ fun indelNormalizedSimilarity(a: String, b: String, scoreCutoff: Double = 0.0): 
     return if (ratio >= scoreCutoff) ratio else 0.0
 }
 
+val BUILTIN_PROTECTED_PACK_IDS: Set<String> = setOf("azur_promilia")
+val RESERVED_PACK_IDS: Set<String> = setOf("none", "__global__", "con", "prn", "aux", "nul")
+
 data class GamePackMeta(
     val id: String,
     val name: String,
@@ -248,6 +254,9 @@ data class GamePackMeta(
     val destLang: String = "zh-CN",
     val version: String = "1.0.0",
     val description: String = "",
+    val archetype: String = "",
+    val source: String = "",
+    val updatedAt: String = "",
 )
 
 data class GamePackEntry(
@@ -262,6 +271,15 @@ data class GamePackSummary(
     val id: String,
     val name: String,
     val version: String,
+    val termsCount: Int,
+    val entriesCount: Int,
+    val updatedAt: String = "",
+    val canDelete: Boolean = false,
+)
+
+data class SavedPackInfo(
+    val packId: String,
+    val file: File?,
     val termsCount: Int,
     val entriesCount: Int,
 )
@@ -719,7 +737,10 @@ class GamePack(
             put("src_lang", meta.srcLang)
             put("dest_lang", meta.destLang)
             put("version", meta.version)
+            if (meta.archetype.isNotBlank()) put("archetype", meta.archetype)
+            if (meta.source.isNotBlank()) put("source", meta.source)
             if (meta.description.isNotBlank()) put("description", meta.description)
+            if (meta.updatedAt.isNotBlank()) put("updated_at", meta.updatedAt)
         }
         val termsJson = JSONObject()
         for ((k, v) in terms) {
@@ -788,6 +809,9 @@ class GamePack(
                 destLang = metaObj?.optString("dest_lang", "zh-CN") ?: "zh-CN",
                 version = metaObj?.optString("version", "1.0.0") ?: "1.0.0",
                 description = metaObj?.optString("description", "") ?: "",
+                archetype = metaObj?.optString("archetype", "") ?: "",
+                source = metaObj?.optString("source", "") ?: "",
+                updatedAt = metaObj?.optString("updated_at", "") ?: "",
             )
 
             val termsMap = LinkedHashMap<String, String>()
@@ -870,9 +894,13 @@ class GamePackManager private constructor(
                 version = p.meta.version,
                 termsCount = p.terms.size,
                 entriesCount = p.entries.size,
+                updatedAt = p.meta.updatedAt,
+                canDelete = p.packId !in BUILTIN_PROTECTED_PACK_IDS && p.packId !in RESERVED_PACK_IDS,
             )
         }
     }
+
+    fun getPackIds(): Set<String> = synchronized(lock) { packs.keys.toSet() }
 
     fun getPack(packId: String?): GamePack? {
         if (packId.isNullOrBlank() || packId == "none") return null
@@ -945,9 +973,101 @@ class GamePackManager private constructor(
         val dir = userPacksDir ?: return null
         dir.mkdirs()
         val outFile = File(dir, "${pack.packId}.json")
-        outFile.writeText(pack.toJsonString(), Charsets.UTF_8)
+        val tmpFile = File(dir, "${pack.packId}.json.tmp")
+        tmpFile.writeText(pack.toJsonString(), Charsets.UTF_8)
+        if (!tmpFile.renameTo(outFile)) {
+            tmpFile.copyTo(outFile, overwrite = true)
+            tmpFile.delete()
+        }
         reload()
         return outFile
+    }
+
+    fun savePackData(pack: GamePack, mergeExisting: Boolean = true): SavedPackInfo {
+        var finalPack = pack
+        val dir = userPacksDir
+        val diskFile = if (dir != null) File(dir, "${pack.packId}.json") else null
+        if (mergeExisting) {
+            val existing: GamePack? = if (diskFile != null && diskFile.isFile) {
+                try {
+                    GamePack.fromJson(pack.packId, diskFile.readText(Charsets.UTF_8))
+                } catch (_: Exception) {
+                    getPack(pack.packId)
+                }
+            } else {
+                getPack(pack.packId)
+            }
+            if (existing != null) {
+                val oldM = existing.meta
+                val newM = pack.meta
+                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                val mergedMeta = GamePackMeta(
+                    id = pack.packId,
+                    name = newM.name.ifBlank { oldM.name },
+                    srcLang = newM.srcLang.ifBlank { oldM.srcLang },
+                    destLang = newM.destLang.ifBlank { oldM.destLang },
+                    version = newM.version.ifBlank { oldM.version },
+                    description = newM.description.ifBlank { oldM.description },
+                    archetype = newM.archetype.ifBlank { oldM.archetype },
+                    source = newM.source.ifBlank { oldM.source },
+                    updatedAt = today,
+                )
+
+                val mergedTerms = LinkedHashMap<String, String>(existing.terms)
+                for ((k, v) in pack.terms) {
+                    if (!mergedTerms.containsKey(k) || mergedTerms[k].isNullOrBlank()) {
+                        mergedTerms[k] = v
+                    }
+                }
+
+                val mergedEntries = ArrayList<GamePackEntry>(existing.entries)
+                val existingKeys = HashSet<String>(existing.entries.size)
+                for (e in existing.entries) {
+                    val srcTrim = e.src.trim()
+                    if (srcTrim.isNotEmpty()) {
+                        existingKeys.add(normalizeForMatch(srcTrim).ifEmpty { srcTrim })
+                    }
+                }
+                for (e in pack.entries) {
+                    val srcTrim = e.src.trim()
+                    if (srcTrim.isEmpty()) continue
+                    val k = normalizeForMatch(srcTrim).ifEmpty { srcTrim }
+                    if (k !in existingKeys) {
+                        mergedEntries.add(e)
+                        existingKeys.add(k)
+                    }
+                }
+
+                finalPack = GamePack(
+                    packId = pack.packId,
+                    meta = mergedMeta,
+                    termsMap = mergedTerms,
+                    entriesList = mergedEntries,
+                )
+            }
+        }
+        val savedFile = saveUserPack(finalPack)
+        return SavedPackInfo(
+            packId = finalPack.packId,
+            file = savedFile,
+            termsCount = finalPack.terms.size,
+            entriesCount = finalPack.entries.size,
+        )
+    }
+
+    fun deleteCustomPack(packId: String): Boolean {
+        val pid = packId.trim()
+        if (pid.isEmpty() || pid in BUILTIN_PROTECTED_PACK_IDS || pid in RESERVED_PACK_IDS) {
+            return false
+        }
+        val dir = userPacksDir ?: return false
+        val target = File(dir, "$pid.json")
+        if (!target.isFile) return false
+        val deleted = target.delete()
+        if (deleted) {
+            reload()
+        }
+        return deleted
     }
 
     fun importPackFromJson(rawJson: String, fallbackPackId: String = "custom_pack"): Pair<GamePack, Int> {

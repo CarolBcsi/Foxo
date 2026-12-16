@@ -2327,6 +2327,158 @@ class TestSpeedInterruptAndStability(unittest.TestCase):
         kept = _trim_leading_icon_words([w_num, w_cnt])
         self.assertEqual([w.text for w in kept], ['1', '回観測'])
 
+    def test_split_dense_horizontal_box_splits_toolbar_and_preserves_sentences(self):
+        """横向密集工具栏粘连框应按字符间距与边界精准拆分，正常句子与词库整句不得误拆"""
+        from foxo.worker import _split_dense_horizontal_box
+
+        def _mk_boxes(items):
+            boxes = []
+            chars = []
+            for ch, x1, x2 in items:
+                chars.append(ch)
+                boxes.append([[x1, 70.0], [x2, 70.0], [x2, 92.0], [x1, 92.0]])
+            return boxes, chars
+
+        toolbar_items = [
+            ('ク', 126.0, 141.0), ('エ', 143.0, 156.0), ('ス', 156.0, 170.0), ('ト', 171.0, 186.0),
+            (' ', 188.0, 203.0),
+            ('編', 203.0, 220.0), ('成', 220.0, 236.0),
+            (' ', 249.0, 264.0),
+            ('記', 265.0, 281.0), ('録', 285.0, 302.0),
+            ('イ', 315.0, 330.0), ('ベ', 331.0, 344.0), ('ン', 344.0, 358.0), ('ト', 359.0, 375.0),
+            ('漫', 383.0, 400.0), ('遊', 400.0, 416.0), ('記', 416.0, 432.0),
+            (' ', 437.0, 452.0),
+            ('観', 453.0, 469.0), ('測', 469.0, 486.0),
+            (' ', 499.0, 514.0),
+            ('活', 518.0, 535.0), ('躍', 535.0, 551.0),
+            (' ', 564.0, 579.0),
+            ('キ', 580.0, 596.0), ('ボ', 597.0, 612.0),
+            (' ', 621.0, 635.0),
+            ('キ', 635.0, 649.0), ('ャ', 650.0, 665.0), ('ラ', 670.0, 686.0),
+        ]
+        w_boxes, words = _mk_boxes(toolbar_items)
+        full_box = [[124.0, 68.0], [688.0, 68.0], [688.0, 94.0], [124.0, 94.0]]
+        parts = _split_dense_horizontal_box(
+            full_box, ''.join(words), 0.90, w_boxes, words, src_lang='ja'
+        )
+        self.assertEqual(
+            [p[1] for p in parts],
+            ['クエスト', '編成', '記録', 'イベント', '漫遊記', '観測', '活躍', 'キボ', 'キャラ'],
+        )
+        self.assertTrue(all(p[3] for p in parts))
+
+        # 正常含标点日语长句与属性增益短行不得误拆分
+        sent_items = [
+            ('こ', 100.0, 116.0), ('れ', 117.0, 133.0), ('は', 134.0, 150.0), ('、', 151.0, 159.0),
+            ('テ', 173.0, 189.0), ('ス', 190.0, 206.0), ('ト', 207.0, 223.0), ('で', 224.0, 240.0),
+            ('す', 241.0, 257.0), ('。', 258.0, 265.0),
+        ]
+        sw_boxes, s_words = _mk_boxes(sent_items)
+        sent_box = [[98.0, 68.0], [268.0, 68.0], [268.0, 94.0], [98.0, 94.0]]
+        sent_parts = _split_dense_horizontal_box(
+            sent_box, ''.join(s_words), 0.96, sw_boxes, s_words, src_lang='ja'
+        )
+        self.assertEqual(len(sent_parts), 1)
+        self.assertFalse(sent_parts[0][3])
+
+        # 属性数值（攻撃力 +15%）与英文句不得按普通空格切碎
+        stat_items = [
+            ('攻', 100.0, 116.0), ('撃', 117.0, 133.0), ('力', 134.0, 150.0),
+            (' ', 151.0, 158.0), ('+', 159.0, 168.0), ('1', 169.0, 178.0),
+            ('5', 179.0, 188.0), ('%', 189.0, 201.0),
+        ]
+        st_boxes, st_words = _mk_boxes(stat_items)
+        stat_parts = _split_dense_horizontal_box(
+            [[98.0, 68.0], [204.0, 68.0], [204.0, 94.0], [98.0, 94.0]],
+            ''.join(st_words), 0.95, st_boxes, st_words, src_lang='ja',
+        )
+        self.assertEqual(len(stat_parts), 1)
+
+        # 单假名碎片保护：不得拆出孤立单假名「ラ」
+        kana_guard_items = [
+            ('キ', 100.0, 116.0), ('ャ', 117.0, 132.0), ('ラ', 142.0, 158.0),
+        ]
+        kg_boxes, kg_words = _mk_boxes(kana_guard_items)
+        kg_parts = _split_dense_horizontal_box(
+            [[98.0, 68.0], [160.0, 68.0], [160.0, 94.0], [98.0, 94.0]],
+            ''.join(kg_words), 0.95, kg_boxes, kg_words, src_lang='ja',
+        )
+        self.assertEqual(len(kg_parts), 1)
+
+    def test_merge_same_row_fragments_preserves_adjacent_ui_buttons(self):
+        """同行紧邻按钮（クエスト/編成/記録/イベント/漫遊記）不得被误合，真实断行碎片仍应拼合"""
+        from foxo.worker import _merge_same_row_fragments
+
+        buttons = [
+            ([[127.0, 71.0], [190.0, 71.0], [190.0, 89.0], [127.0, 89.0]], 'クエスト'),
+            ([[202.0, 71.0], [242.0, 71.0], [242.0, 89.0], [202.0, 89.0]], '編成'),
+            ([[268.0, 71.0], [306.0, 71.0], [306.0, 89.0], [268.0, 89.0]], '記録'),
+            ([[318.0, 70.0], [378.0, 70.0], [378.0, 90.0], [318.0, 90.0]], 'イベント'),
+            ([[386.0, 70.0], [442.0, 70.0], [442.0, 90.0], [386.0, 90.0]], '漫遊記'),
+        ]
+        merged = _merge_same_row_fragments(buttons, 'ja')
+        ordered = [t for _, t in sorted(merged, key=lambda it: it[0][0][0])]
+        self.assertEqual(ordered, ['クエスト', '編成', '記録', 'イベント', '漫遊記'])
+
+    def test_winrt_split_ocr_line_words_separates_dense_toolbar(self):
+        """WinRT 整行词元列表应按水平间距拆分成独立工具栏标签，正常句子保持完整"""
+        from types import SimpleNamespace
+        from foxo.ocr_winrt import _split_ocr_line_words, _join_ocr_words
+
+        def _w(t, x1, x2, y=71.0, h=17.0):
+            return SimpleNamespace(
+                text=t,
+                bounding_rect=SimpleNamespace(x=x1, y=y, width=x2 - x1, height=h),
+            )
+
+        words = [
+            _w('ク', 128.0, 141.0), _w('エ', 143.0, 158.0), _w('ス', 160.0, 174.0), _w('ト', 179.0, 190.0),
+            _w('編', 205.0, 222.0), _w('成', 223.0, 240.0),
+            _w('記', 269.0, 286.0), _w('録', 287.0, 305.0),
+            _w('イ', 319.0, 334.0), _w('へ', 335.0, 351.0), _w('ン', 352.0, 366.0), _w('ト', 371.0, 382.0),
+            _w('漫', 388.0, 405.0), _w('遊', 406.0, 424.0), _w('記', 424.0, 441.0),
+            _w('観', 461.0, 478.0), _w('測', 479.0, 496.0),
+            _w('活', 525.0, 542.0), _w('躍', 543.0, 561.0),
+            _w('キ', 589.0, 606.0), _w('ボ', 608.0, 625.0),
+            _w('キ', 644.0, 661.0), _w('ャ', 664.0, 677.0), _w('ラ', 681.0, 696.0),
+        ]
+        groups = _split_ocr_line_words(words)
+        self.assertEqual(
+            [_join_ocr_words(g) for g in groups],
+            ['クエスト', '編成', '記録', 'イへント', '漫遊記', '観測', '活躍', 'キボ', 'キャラ'],
+        )
+
+        # 正常英语句子不得按单词空格拆分
+        en_words = [
+            _w('Press', 100.0, 145.0), _w('any', 152.0, 180.0), _w('key', 187.0, 214.0),
+        ]
+        en_groups = _split_ocr_line_words(en_words)
+        self.assertEqual([_join_ocr_words(g) for g in en_groups], ['Press any key'])
+
+    def test_anchored_match_blocks_subbox_stealing_merged_wide_box(self):
+        """上一帧合并宽框在下帧拆成多个子框时，子框不得通过包含度复用旧合并译文并撑大撞框"""
+        from foxo.worker import _match_prev_anchored_items, _normalize_ocr_text
+
+        prev_merged = [{
+            'box': [[265, 70], [490, 70], [490, 90], [265, 90]],
+            'x1': 265.0, 'y1': 70.0, 'x2': 490.0, 'y2': 90.0, 'w': 225.0, 'h': 20.0,
+            'cx': 377.5, 'cy': 80.0,
+            'text': '記録イベント漫遊記観測',
+            'norm': _normalize_ocr_text('記録イベント漫遊記観測'),
+            'translated': '记录活动漫游记观测',
+            'style': {},
+            'suppressed': False,
+        }]
+        split_cur = [
+            ([[265, 70], [303, 70], [303, 90], [265, 90]], '記録'),
+            ([[314, 70], [377, 70], [377, 90], [314, 90]], 'イベント'),
+            ([[382, 70], [435, 70], [435, 90], [382, 90]], '漫遊記'),
+            ([[452, 70], [488, 70], [488, 90], [452, 90]], '観測'),
+        ]
+        all_matched, matched_map = _match_prev_anchored_items(split_cur, prev_merged)
+        self.assertFalse(all_matched)
+        self.assertEqual(matched_map, {})
+
 
 class TestTranslationTestDialogAndCentering(unittest.TestCase):
     def test_translation_test_dialog_displays_live_ttft_speed_and_retests(self):

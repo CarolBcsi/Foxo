@@ -1097,6 +1097,59 @@ def animate_widget_fade_in(widget: QWidget, duration_ms: int = 170, force: bool 
     anim.start()
 
 
+def _build_bottom_rounded_rect_path(rect: QRectF, radius: float) -> QPainterPath:
+    """构造上边直角、底部两角圆角的闭合绘制路径。"""
+    path = QPainterPath()
+    r = min(max(0.0, float(radius)), rect.width() / 2.0, rect.height())
+    if r <= 0.0:
+        path.addRect(rect)
+        return path
+
+    x, y, w, h = rect.x(), rect.y(), rect.width(), rect.height()
+    d = 2.0 * r
+    path.moveTo(x, y)
+    path.lineTo(x + w, y)
+    path.lineTo(x + w, y + h - r)
+    path.arcTo(QRectF(x + w - d, y + h - d, d, d), 0.0, -90.0)
+    path.lineTo(x + r, y + h)
+    path.arcTo(QRectF(x, y + h - d, d, d), -90.0, -90.0)
+    path.closeSubpath()
+    return path
+
+
+def _resolve_stack_bottom_radius(stack: QStackedWidget) -> float:
+    """探测 QStackedWidget 是否左右下三边贴合圆角主窗外框并解析底部圆角半径。"""
+    if stack is None or not _qt_is_valid(stack):
+        return 0.0
+    sw, sh = stack.width(), stack.height()
+    if sw <= 4 or sh <= 4:
+        return 0.0
+
+    cur = stack.parentWidget()
+    while cur is not None and _qt_is_valid(cur):
+        if hasattr(cur, 'BORDER_RADIUS') and hasattr(cur, 'SHADOW_MARGIN'):
+            try:
+                radius = float(getattr(cur, 'BORDER_RADIUS', 0.0) or 0.0)
+                margin = int(getattr(cur, 'SHADOW_MARGIN', 0) or 0)
+            except (TypeError, ValueError):
+                return 0.0
+            if radius <= 0.0:
+                return 0.0
+            tl = stack.mapTo(cur, QPoint(0, 0))
+            br = stack.mapTo(cur, QPoint(sw, sh))
+            if (
+                abs(tl.x() - margin) <= 2
+                and abs(br.x() - (cur.width() - margin)) <= 2
+                and abs(br.y() - (cur.height() - margin)) <= 2
+            ):
+                return radius
+            return 0.0
+        if cur.isWindow():
+            break
+        cur = cur.parentWidget()
+    return 0.0
+
+
 class _PageTransitionOverlay(QWidget):
     """QStackedWidget 方向感知滑动交叉淡入覆盖层（自动防重复叠压并自释放）"""
 
@@ -1109,6 +1162,7 @@ class _PageTransitionOverlay(QWidget):
         slide_px: float = 24.0,
         use_scale: bool = True,
         bg_color: str = '#FFF4F0',
+        bottom_radius: float = 0.0,
     ):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -1120,6 +1174,7 @@ class _PageTransitionOverlay(QWidget):
         self._slide_px = max(0.0, float(slide_px))
         self._use_scale = bool(use_scale)
         self._bg_color = tcol(bg_color)
+        self._bottom_radius = max(0.0, float(bottom_radius))
         self._progress = 0.0
         self._anim = None
 
@@ -1166,10 +1221,24 @@ class _PageTransitionOverlay(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
 
+        clip_path = None
+        if self._bottom_radius > 0.0 and w > 4.0 and h > 2.0:
+            # 左右下各内缩 1px 避开外框描边，顶部紧贴分隔线不缩进
+            inset = 1.0
+            r = max(0.0, self._bottom_radius - inset)
+            clip_path = _build_bottom_rounded_rect_path(
+                QRectF(inset, 0.0, w - 2.0 * inset, h - inset),
+                r,
+            )
+
         # 用纯平画布底色遮挡底层已切换的目标页，防止未完成动画期间透底
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(self._bg_color))
-        p.drawRect(self.rect())
+        if clip_path is not None:
+            p.drawPath(clip_path)
+            p.setClipPath(clip_path)
+        else:
+            p.drawRect(self.rect())
 
         t = self._progress
         old_alpha = max(0.0, 1.0 - min(1.0, t / 0.65))
@@ -1204,6 +1273,7 @@ def animate_stack_page_transition(
     slide_px: int = 24,
     duration_ms: int = None,
     bg_color: str = '#FFF4F0',
+    bottom_radius: float = None,
 ):
     """QStackedWidget 方向感知滑动 + 淡入切换（兼容索引或页控件，自动跳过无头态）"""
     if stack is None or not _qt_is_valid(stack):
@@ -1266,6 +1336,11 @@ def animate_stack_page_transition(
 
     profile = current_motion_profile()
     dur = profile.tab_ms if duration_ms is None else max(90, int(duration_ms))
+    resolved_radius = (
+        _resolve_stack_bottom_radius(stack)
+        if bottom_radius is None
+        else max(0.0, float(bottom_radius))
+    )
     overlay = _PageTransitionOverlay(
         stack,
         old_pix=old_pix,
@@ -1274,6 +1349,7 @@ def animate_stack_page_transition(
         slide_px=float(slide_px),
         use_scale=(get_motion_level() == 'comfort'),
         bg_color=bg_color,
+        bottom_radius=resolved_radius,
     )
     stack._page_transition_overlay = overlay
 

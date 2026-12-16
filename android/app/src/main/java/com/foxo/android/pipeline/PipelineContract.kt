@@ -109,6 +109,10 @@ object FoxoServiceBridge {
         serviceRef.get()?.openRegionSelector()
     }
 
+    fun requestReloadGamePacks() {
+        serviceRef.get()?.reloadGamePacks()
+    }
+
     fun requestStopService(context: Context) {
         val service = serviceRef.get()
         if (service != null) {

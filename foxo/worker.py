@@ -181,6 +181,15 @@ _re_noise_punct = re.compile(r'[\s・•·,，.。、!！?？:：;；/\\\-ー―
 _re_trail_90 = re.compile(r'(ます|です|ました|でした|ません|ください|できる|できます|てきます)[90]$')
 _re_bad_zero_trans = re.compile(r'(?<![\d.])0{4,}')
 _re_korean = re.compile(r'[\uAC00-\uD7AF\u1100-\u11FF]')
+_TRAILING_SPACE_PUNCT = frozenset('、。，．！？!?,.;:：；」』）】〉》〕｝"\'’')
+_LEADING_SPACE_PUNCT = frozenset('「『（【〈《〔｛"\'‘')
+_MID_JOIN_PUNCT = frozenset('・•·ー―─〜～…+-＋－/／×xX=')
+_re_kana_only = re.compile(r'^[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF65-\uFF9Fー]+$')
+_re_kata = re.compile(r'[\u30A0-\u30FF\u31F0-\u31FF\uFF65-\uFF9F]')
+_re_kanji = re.compile(r'[\u4E00-\u9FFF\u3400-\u4DBF]')
+_re_row_cont_start = re.compile(
+    r'^(?:[\u3041-\u3096]|[。、，．！？!?,.;:：；\)）\]】%％]|[\(\（]\d|[+\-＋－]\s*\d)'
+)
 
 
 _DML_REC_NARROW_BUCKETS = (320, 512, 640)
@@ -515,6 +524,158 @@ def _tighten_rapidocr_box(box):
     return box
 
 
+def _split_dense_horizontal_box(box, text, conf, word_boxes, words, src_lang='ja'):
+    """利用 CTC 字符级水平坐标与间距拆分被 DBNet 粘连的横向密集排列 UI 标签（如顶部工具栏）"""
+    if not box or not text or not word_boxes or not words or len(word_boxes) != len(words):
+        return [(box, text, conf, False, box)]
+    x1, y1, x2, y2, w, h = _box_rect(box)
+    if w < h * 2.5 or len(words) < 4:
+        return [(box, text, conf, False, box)]
+    if lookup_glossary_fast(str(text).strip(), allow_leading_strip=False) is not None:
+        return [(box, text, conf, False, box)]
+
+    tb = _tighten_rapidocr_box(box)
+    _tx1, _ty1, _tx2, _ty2, _tw, tight_h = _box_rect(tb)
+
+    tokens = []
+    saw_space = False
+    for ch, wb in zip(words, word_boxes):
+        if not ch or str(ch).isspace():
+            saw_space = True
+            continue
+        if not wb:
+            continue
+        wx1 = float(min(p[0] for p in wb))
+        wx2 = float(max(p[0] for p in wb))
+        tokens.append((str(ch), wx1, wx2, saw_space))
+        saw_space = False
+
+    if len(tokens) < 4:
+        return [(box, text, conf, False, box)]
+
+    cjk_ws = [
+        wx2 - wx1
+        for ch, wx1, wx2, _ in tokens
+        if _re_japanese_full.match(ch) and (wx2 - wx1) >= 4.0
+    ]
+    char_w = float(np.median(cjk_ws)) if cjk_ws else max(8.0, tight_h * 0.85)
+    gaps = [tokens[k][1] - tokens[k - 1][2] for k in range(1, len(tokens))]
+
+    split_indices = set()
+    for k in range(1, len(tokens)):
+        c_left = tokens[k - 1][0]
+        c_right = tokens[k][0]
+        had_sp = tokens[k][3]
+        gap = gaps[k - 1]
+        both_cjk = bool(
+            (_re_japanese_full.match(c_left) or _re_korean.match(c_left))
+            and (_re_japanese_full.match(c_right) or _re_korean.match(c_right))
+        )
+        if c_left in _TRAILING_SPACE_PUNCT or c_right in _LEADING_SPACE_PUNCT:
+            req_gap = max(tight_h * 1.35, char_w * 1.55)
+        elif c_left in _MID_JOIN_PUNCT or c_right in _MID_JOIN_PUNCT:
+            req_gap = max(tight_h * 1.40, char_w * 1.60)
+        elif both_cjk:
+            if had_sp:
+                req_gap = max(4.0, tight_h * 0.42, char_w * 0.48)
+            else:
+                req_gap = max(8.0, tight_h * 0.62, char_w * 0.72)
+        else:
+            req_gap = max(14.0, tight_h * 1.45, char_w * 1.65)
+        if gap >= req_gap:
+            split_indices.add(k)
+
+    # 第二遍：已确认为多段密集工具栏行（>= 3 段）时，在词表命中或文字体系切换处切分紧邻按钮（如 イベント | 漫遊記）
+    if len(split_indices) >= 2:
+        intra_gaps = [
+            gaps[k - 1]
+            for k in range(1, len(tokens))
+            if k not in split_indices and gaps[k - 1] >= 0
+        ]
+        med_intra = float(np.median(intra_gaps)) if intra_gaps else 1.0
+        bounds = [0] + sorted(split_indices) + [len(tokens)]
+        extra_splits = set()
+        for bi in range(len(bounds) - 1):
+            s0, s1 = bounds[bi], bounds[bi + 1]
+            if s1 - s0 < 4:
+                continue
+            for k in range(s0 + 2, s1 - 1):
+                c_left = tokens[k - 1][0]
+                c_right = tokens[k][0]
+                gap = gaps[k - 1]
+                if not (_re_japanese_full.match(c_left) and _re_japanese_full.match(c_right)):
+                    continue
+                if (c_left in _TRAILING_SPACE_PUNCT or c_right in _LEADING_SPACE_PUNCT
+                        or c_left in _MID_JOIN_PUNCT or c_right in _MID_JOIN_PUNCT):
+                    continue
+                if gap < max(5.5, char_w * 0.35, med_intra * 2.5 + 3.0):
+                    continue
+                left_t = ''.join(t[0] for t in tokens[s0:k])
+                right_t = ''.join(t[0] for t in tokens[k:s1])
+                has_gloss = (
+                    lookup_glossary_fast(left_t, allow_leading_strip=False) is not None
+                    or lookup_glossary_fast(right_t, allow_leading_strip=False) is not None
+                )
+                script_jump = (
+                    (bool(_re_kata.match(c_left)) and bool(_re_kanji.match(c_right)))
+                    or (bool(_re_kanji.match(c_left)) and bool(_re_kata.match(c_right)))
+                )
+                if has_gloss or script_jump:
+                    extra_splits.add(k)
+        split_indices |= extra_splits
+
+    if not split_indices:
+        return [(box, text, conf, False, box)]
+
+    def _is_valid_single(ch, gap_val):
+        return gap_val >= max(16.0, tight_h * 1.40) and not _re_kana_only.match(ch)
+
+    changed = True
+    while changed and split_indices:
+        changed = False
+        bounds = [0] + sorted(split_indices) + [len(tokens)]
+        for bi in range(len(bounds) - 1):
+            s0, s1 = bounds[bi], bounds[bi + 1]
+            if s1 - s0 == 1:
+                ch = tokens[s0][0]
+                left_k = s0 if s0 in split_indices else None
+                right_k = s1 if s1 in split_indices else None
+                left_g = gaps[left_k - 1] if left_k is not None else 9999.0
+                right_g = gaps[right_k - 1] if right_k is not None else 9999.0
+                if not _is_valid_single(ch, min(left_g, right_g)):
+                    drop_k = (
+                        left_k
+                        if (left_k is not None and (right_k is None or left_g <= right_g))
+                        else right_k
+                    )
+                    if drop_k is not None:
+                        split_indices.discard(drop_k)
+                        changed = True
+                        break
+
+    if not split_indices:
+        return [(box, text, conf, False, box)]
+
+    bounds = [0] + sorted(split_indices) + [len(tokens)]
+    out = []
+    for bi in range(len(bounds) - 1):
+        s0, s1 = bounds[bi], bounds[bi + 1]
+        seg_toks = tokens[s0:s1]
+        seg_text = ''.join(t[0] for t in seg_toks)
+        sx1 = seg_toks[0][1]
+        sx2 = seg_toks[-1][2]
+        pad_l = min(2.5, max(0.0, (sx1 - tokens[s0 - 1][2]) * 0.35)) if s0 > 0 else max(0.0, min(2.5, sx1 - x1))
+        pad_r = min(2.5, max(0.0, (tokens[s1][1] - sx2) * 0.35)) if s1 < len(tokens) else max(0.0, min(2.5, x2 - sx2))
+        crop_x1 = max(x1, (tokens[s0 - 1][2] + sx1) / 2.0) if s0 > 0 else x1
+        crop_x2 = min(x2, (sx2 + tokens[s1][1]) / 2.0) if s1 < len(tokens) else x2
+        if crop_x2 - crop_x1 < 4.0:
+            crop_x1, crop_x2 = min(x1, sx1), max(x2, sx2)
+        seg_box = [[sx1 - pad_l, y1], [sx2 + pad_r, y1], [sx2 + pad_r, y2], [sx1 - pad_l, y2]]
+        crop_box = [[crop_x1, y1], [crop_x2, y1], [crop_x2, y2], [crop_x1, y2]]
+        out.append((seg_box, seg_text, conf, True, crop_box))
+    return out
+
+
 def _extract_digits(text):
     """提取归一化文本中的阿拉伯数字序列，防止数值变动被模糊锚定误吞"""
     return ''.join(re.findall(r'\d+', text or ''))
@@ -524,6 +685,31 @@ def _match_prev_anchored_items(to_translate, prev_anchored, pos_tol=18.0, fuzzy_
     """在动态视频/3D 背景下按位置与归一化文本锚定复用上一帧结果（支持同行字幕抖动截断复用）"""
     if not to_translate or not prev_anchored:
         return False, {}
+
+    prev_rects = {}
+    for j, prev in enumerate(prev_anchored):
+        if 'x1' in prev and 'w' in prev and 'h' in prev:
+            px1, px2 = float(prev['x1']), float(prev['x2'])
+            pw, ph = max(1.0, float(prev['w'])), max(1.0, float(prev['h']))
+        elif prev.get('box'):
+            px1, _py1, px2, _py2, pw, ph = _box_rect(prev['box'])
+        else:
+            px1 = float(prev['cx']) - 20.0
+            px2 = float(prev['cx']) + 20.0
+            pw, ph = 40.0, 24.0
+        prev_rects[j] = (px1, px2, pw, ph, float(prev['cy']))
+
+    # 若同一旧框同时与多个当前框横向重叠，说明上一帧发生了粘连合并、本帧已拆分，禁止子框盗用合并旧框
+    overlap_counts = {}
+    for box, _text in to_translate:
+        x1, y1, x2, y2, w, _h = _box_rect(box)
+        cy = (y1 + y2) / 2.0
+        for j, (px1, px2, pw, ph, pcy) in prev_rects.items():
+            x_ov = max(0.0, min(x2, px2) - max(x1, px1))
+            if (abs(cy - pcy) <= max(pos_tol, ph * 0.90)
+                    and (x_ov / max(1.0, min(w, pw))) >= 0.40):
+                overlap_counts[j] = overlap_counts.get(j, 0) + 1
+    split_prev_indices = {j for j, cnt in overlap_counts.items() if cnt >= 2}
 
     used_prev = set()
     matched_map = {}
@@ -545,20 +731,14 @@ def _match_prev_anchored_items(to_translate, prev_anchored, pos_tol=18.0, fuzzy_
             if not p_norm:
                 continue
 
-            if 'x1' in prev and 'w' in prev and 'h' in prev:
-                px1, px2 = float(prev['x1']), float(prev['x2'])
-                pw, ph = max(1.0, float(prev['w'])), max(1.0, float(prev['h']))
-            elif prev.get('box'):
-                px1, _py1, px2, _py2, pw, ph = _box_rect(prev['box'])
-            else:
-                px1 = float(prev['cx']) - 20.0
-                px2 = float(prev['cx']) + 20.0
-                pw, ph = 40.0, 24.0
-
+            px1, px2, pw, ph, pcy = prev_rects[j]
             near_center = abs(cx - float(prev['cx'])) <= pos_tol and abs(cy - float(prev['cy'])) <= pos_tol
+            if j in split_prev_indices and (not near_center or w < pw * 0.70):
+                continue
+
             x_ov = max(0.0, min(x2, px2) - max(x1, px1))
             same_row_overlap = (
-                abs(cy - float(prev['cy'])) <= max(pos_tol, ph * 0.90)
+                abs(cy - pcy) <= max(pos_tol, ph * 0.90)
                 and (x_ov / max(1.0, min(w, pw))) >= 0.40
             )
             if not near_center and not same_row_overlap:
@@ -582,7 +762,7 @@ def _match_prev_anchored_items(to_translate, prev_anchored, pos_tol=18.0, fuzzy_
                 ) * 0.001
             elif (same_row_overlap or (
                 abs(x1 - px1) <= max(20.0, ph * 1.2)
-                and abs(cy - float(prev['cy'])) <= max(pos_tol, ph * 0.90)
+                and abs(cy - pcy) <= max(pos_tol, ph * 0.90)
             )) and min(len(norm), len(p_norm)) >= 6:
                 if cur_digits and prev_digits and cur_digits != prev_digits:
                     continue
@@ -590,8 +770,10 @@ def _match_prev_anchored_items(to_translate, prev_anchored, pos_tol=18.0, fuzzy_
                 contain = matched_chars / float(min(len(norm), len(p_norm)))
                 if cur_digits == prev_digits and ratio >= 0.78:
                     eff_sim = ratio
-                # 仅在噪声截断或等长抖动时启用包含度复用；字幕打字机显著变长时允许重新翻译
-                elif len(norm) <= len(p_norm) + 2:
+                # 仅在噪声截断或等长抖动时启用包含度复用；要求长度与宽度占比达标防子框盗用宽框
+                elif (len(norm) <= len(p_norm) + 2
+                      and len(norm) >= len(p_norm) * 0.60
+                      and w >= pw * 0.55):
                     if ratio < 0.72 and contain < 0.72:
                         continue
                     eff_sim = max(ratio, contain)
@@ -599,7 +781,7 @@ def _match_prev_anchored_items(to_translate, prev_anchored, pos_tol=18.0, fuzzy_
                     if ratio < 0.85:
                         continue
                     eff_sim = ratio
-                score = eff_sim * 0.95 - abs(cy - float(prev['cy'])) * 0.002
+                score = eff_sim * 0.95 - abs(cy - pcy) * 0.002
             else:
                 continue
 
@@ -1070,8 +1252,23 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
             if abs(it['h'] - r['h']) / max_h > 0.40:
                 continue
             gap_x = it['x1'] - r['x2']
-            if gap_x < -min_h * 0.85 or gap_x > max_h * 0.75:
+            if gap_x < -min_h * 0.85 or gap_x > max_h * 0.50:
                 continue
+            if gap_x > max_h * 0.25:
+                prev_t = r['text'].strip()
+                cur_t = it['text'].strip()
+                is_cont = bool(_re_row_cont_start.match(cur_t))
+                if not is_cont:
+                    if len(prev_t) <= 6 and lookup_glossary_fast(prev_t, allow_leading_strip=False) is not None:
+                        continue
+                    if len(prev_t) <= 6 and len(cur_t) <= 6:
+                        continue
+                    if prev_t and prev_t[-1] in '。！？.!?」』】':
+                        continue
+                    if len(prev_t) < 8:
+                        continue
+                elif prev_t and prev_t[-1] in '。！？.!?」』】' and cur_t and cur_t[0] not in '。、，．！？!?,.;:：；)）]】%％(（':
+                    continue
             cand = (cy_diff, abs(gap_x))
             if best_score is None or cand < best_score:
                 best_score = cand
@@ -1750,7 +1947,136 @@ def _box_iou(box_a, box_b):
     return inter / max(1.0, area_a + area_b - inter)
 
 
-def _run_rapidocr_dml_box_reuse(ocr_model, ocr_img, ocr_kwargs, scale, dirty_rects, prev_ocr_results):
+def _expand_rapidocr_boxes_with_split(ocr_model, crop_img_src, dt_boxes_src, rec_res_list, text_score, src_lang='ja'):
+    """对高分辨率 RapidOCR 识别结果计算词框、拆分横向粘连 UI 行并对拆分切片批量重识别"""
+    if dt_boxes_src is None or rec_res_list is None:
+        return []
+    cal_fn = getattr(ocr_model, 'cal_rec_boxes', None)
+    can_word_box = callable(cal_fn)
+    crops_for_cal = []
+    boxes_for_cal = []
+    recs_for_cal = []
+    plain_results = []
+
+    for b, r in zip(dt_boxes_src, rec_res_list):
+        if not r or len(r) < 2 or not r[0] or not str(r[0]).strip():
+            continue
+        conf = float(r[1])
+        if conf < float(text_score):
+            continue
+        if can_word_box and len(r) >= 3 and r[2]:
+            boxes_for_cal.append(b)
+            recs_for_cal.append(r)
+        else:
+            b_list = b.tolist() if hasattr(b, 'tolist') else list(b)
+            plain_results.append([b_list, str(r[0]), conf])
+
+    if not recs_for_cal:
+        return plain_results
+
+    try:
+        crops_for_cal = ocr_model.get_crop_img_list(crop_img_src, boxes_for_cal)
+    except Exception:
+        for b, r in zip(boxes_for_cal, recs_for_cal):
+            b_list = b.tolist() if hasattr(b, 'tolist') else list(b)
+            plain_results.append([b_list, str(r[0]), float(r[1])])
+        return plain_results
+
+    final_items = list(plain_results)
+    rerec_jobs = []
+    for crop, b, r in zip(crops_for_cal, boxes_for_cal, recs_for_cal):
+        b_list = b.tolist() if hasattr(b, 'tolist') else list(b)
+        txt = str(r[0])
+        conf = float(r[1])
+        try:
+            wb_res = cal_fn([crop], [b], [r])
+        except Exception:
+            wb_res = None
+        if not wb_res or len(wb_res[0]) < 5:
+            final_items.append([b_list, txt, conf])
+            continue
+        _rt, _rc, w_boxes, words, _w_confs = wb_res[0]
+        parts = _split_dense_horizontal_box(b_list, txt, conf, w_boxes, words, src_lang=src_lang)
+        for seg_box, seg_txt, seg_conf, was_split, crop_box in parts:
+            idx = len(final_items)
+            final_items.append([seg_box, seg_txt, seg_conf])
+            if was_split:
+                cx1, cy1, cx2, cy2, cw, ch = _box_rect(crop_box)
+                if cw >= 4.0 and ch >= 4.0:
+                    rerec_jobs.append((idx, np.array(crop_box, dtype=np.float32), seg_txt))
+
+    if rerec_jobs:
+        try:
+            rerec_boxes = [cb for _, cb, _ in rerec_jobs]
+            rerec_crops = ocr_model.get_crop_img_list(crop_img_src, rerec_boxes)
+            rerec_res, _ = ocr_model.text_rec(rerec_crops, False)
+            for (idx, cb, old_t), r_item in zip(rerec_jobs, rerec_res):
+                if not r_item or len(r_item) < 2:
+                    continue
+                nt, nc = r_item[0], float(r_item[1])
+                if nt and str(nt).strip() and nc >= float(text_score):
+                    nt_s = str(nt).strip()
+                    final_items[idx][1] = nt_s
+                    final_items[idx][2] = nc
+                    if len(nt_s) > len(old_t):
+                        final_items[idx][0] = cb.tolist()
+        except Exception:
+            pass
+
+    return final_items
+
+
+def _run_rapidocr_full_with_split(ocr_model, full_img, ocr_img, ocr_kwargs, scale, src_lang='ja'):
+    """在缩放图上运行 DBNet 检测，再从全分辨率原图裁剪并拆分密集横向排列文本"""
+    required_attrs = (
+        'auto_text_det', 'get_crop_img_list', 'text_rec', '_get_origin_points',
+        'load_img', 'preprocess', 'maybe_add_letterbox', 'cal_rec_boxes',
+    )
+    if any(not callable(getattr(ocr_model, attr, None)) for attr in required_attrs):
+        return None
+    if not hasattr(ocr_model, 'text_det') or not hasattr(ocr_model.text_det, 'postprocess_op'):
+        return None
+    try:
+        ocr_model.text_det.postprocess_op.box_thresh = ocr_kwargs.get('box_thresh', 0.55)
+        ocr_model.text_det.postprocess_op.unclip_ratio = ocr_kwargs.get('unclip_ratio', 1.5)
+        ocr_model.text_score = ocr_kwargs.get('text_score', 0.45)
+
+        loaded = ocr_model.load_img(ocr_img)
+        raw_h, raw_w = loaded.shape[:2]
+        op_record = {}
+        proc_img, ratio_h, ratio_w = ocr_model.preprocess(loaded)
+        op_record['preprocess'] = {'ratio_h': ratio_h, 'ratio_w': ratio_w}
+        proc_img, op_record = ocr_model.maybe_add_letterbox(proc_img, op_record)
+        dt_boxes, _det_elapse = ocr_model.auto_text_det(proc_img)
+        if dt_boxes is None or len(dt_boxes) == 0:
+            return [], 1.0
+
+        orig_dt_boxes = ocr_model._get_origin_points(dt_boxes, op_record, raw_h, raw_w)
+        inv_scale = 1.0 / float(scale or 1.0)
+        if scale != 1.0:
+            full_dt_boxes = [
+                np.array([[p[0] * inv_scale, p[1] * inv_scale] for p in b], dtype=np.float32)
+                for b in orig_dt_boxes
+            ]
+        else:
+            full_dt_boxes = [np.array(b, dtype=np.float32) for b in orig_dt_boxes]
+
+        full_loaded = ocr_model.load_img(full_img)
+        crops = ocr_model.get_crop_img_list(full_loaded, full_dt_boxes)
+        rec_res, _rec_elapse = ocr_model.text_rec(crops, True)
+        expanded = _expand_rapidocr_boxes_with_split(
+            ocr_model, full_loaded, full_dt_boxes, rec_res,
+            float(ocr_model.text_score), src_lang=src_lang,
+        )
+        return expanded, 1.0
+    except Exception:
+        return None
+
+
+def _run_rapidocr_dml_box_reuse(
+    ocr_model, ocr_img, ocr_kwargs, scale, dirty_rects, prev_ocr_results,
+    full_img=None, src_lang='ja',
+):
     """DirectML 下全帧固定形状跑 det 后，对未落入脏矩形的旧框直接复用上帧 rec 结果"""
     required_attrs = (
         'auto_text_det', 'get_crop_img_list', 'text_rec', '_get_origin_points',
@@ -1785,9 +2111,41 @@ def _run_rapidocr_dml_box_reuse(ocr_model, ocr_img, ocr_kwargs, scale, dirty_rec
             if item[1] and p_conf >= float(ocr_model.text_score):
                 prev_entries.append((item[0], item[1], p_conf))
 
-        rec_res = [None] * len(dt_boxes)
-        rec_indices = []
         inv_scale = 1.0 / float(scale or 1.0)
+        if full_img is None:
+            rec_res = [None] * len(dt_boxes)
+            rec_indices = []
+            for idx in range(len(dt_boxes)):
+                box_ocr = orig_dt_boxes[idx].tolist()
+                full_box = [[p[0] * inv_scale, p[1] * inv_scale] for p in box_ocr]
+                if not any(_box_intersects_rect(full_box, dr) for dr in padded_dirty):
+                    tight_full = _tighten_rapidocr_box(full_box)
+                    best_hit = None
+                    best_iou = 0.78
+                    for p_box, p_text, p_conf in prev_entries:
+                        iou = _box_iou(tight_full, p_box)
+                        if iou >= best_iou:
+                            best_iou = iou
+                            best_hit = (p_text, p_conf)
+                    if best_hit is not None:
+                        rec_res[idx] = best_hit
+                        continue
+                rec_indices.append(idx)
+
+            if rec_indices:
+                sub_dt = [dt_boxes[i] for i in rec_indices]
+                crop_list = ocr_model.get_crop_img_list(proc_img, sub_dt)
+                sub_rec_res, _rec_elapse = ocr_model.text_rec(crop_list, False)
+                for pos, orig_idx in enumerate(rec_indices):
+                    rec_res[orig_idx] = sub_rec_res[pos] if pos < len(sub_rec_res) else ('', 0.0)
+
+            filtered_boxes, filtered_rec = ocr_model.filter_result(orig_dt_boxes, rec_res)
+            if not filtered_boxes or not filtered_rec:
+                return []
+            return [[box.tolist(), *res] for box, res in zip(filtered_boxes, filtered_rec)]
+
+        reused_results = []
+        rec_indices = []
         for idx in range(len(dt_boxes)):
             box_ocr = orig_dt_boxes[idx].tolist()
             full_box = [[p[0] * inv_scale, p[1] * inv_scale] for p in box_ocr]
@@ -1801,21 +2159,68 @@ def _run_rapidocr_dml_box_reuse(ocr_model, ocr_img, ocr_kwargs, scale, dirty_rec
                         best_iou = iou
                         best_hit = (p_text, p_conf)
                 if best_hit is not None:
-                    rec_res[idx] = best_hit
+                    reused_results.append([box_ocr, best_hit[0], best_hit[1]])
+                    continue
+
+                # 1 对多拆分框复用：大检测框内部已落有多个互不重叠的上一帧子词框时直接按原框拆分复用
+                fx1, fy1, fx2, fy2, fw, fh = _box_rect(full_box)
+                sub_cands = []
+                for p_box, p_text, p_conf in prev_entries:
+                    px1, py1, px2, py2, pw, ph = _box_rect(p_box)
+                    pcx = (px1 + px2) / 2.0
+                    ov_y = max(0.0, min(fy2, py2) - max(fy1, py1))
+                    if (fx1 - 4.0) <= pcx <= (fx2 + 4.0) and ov_y >= 0.50 * ph:
+                        sub_cands.append((px1, px2, pw, p_text, p_conf))
+                sub_cands.sort(key=lambda it: it[0])
+                non_ov = []
+                prev_end = -1e9
+                covered_w = 0.0
+                for px1, px2, pw, p_text, p_conf in sub_cands:
+                    if not non_ov or px1 >= prev_end - 4.0:
+                        non_ov.append((px1, px2, pw, p_text, p_conf))
+                        prev_end = max(prev_end, px2)
+                        covered_w += pw
+                if len(non_ov) >= 2 and covered_w >= fw * 0.55:
+                    trim_x = min(fh * 0.08, 4.0) if fh >= 16.0 else 0.0
+                    for px1, px2, pw, p_text, p_conf in non_ov:
+                        pad_x = trim_x if (fh >= 16.0 and pw > fh * 1.1) else 0.0
+                        sx1 = (px1 - pad_x) * scale
+                        sx2 = (px2 + pad_x) * scale
+                        sy1 = fy1 * scale
+                        sy2 = fy2 * scale
+                        reused_results.append([
+                            [[sx1, sy1], [sx2, sy1], [sx2, sy2], [sx1, sy2]],
+                            p_text,
+                            p_conf,
+                        ])
                     continue
             rec_indices.append(idx)
 
         if rec_indices:
-            sub_dt = [dt_boxes[i] for i in rec_indices]
-            crop_list = ocr_model.get_crop_img_list(proc_img, sub_dt)
-            sub_rec_res, _rec_elapse = ocr_model.text_rec(crop_list, False)
-            for pos, orig_idx in enumerate(rec_indices):
-                rec_res[orig_idx] = sub_rec_res[pos] if pos < len(sub_rec_res) else ('', 0.0)
-
-        filtered_boxes, filtered_rec = ocr_model.filter_result(orig_dt_boxes, rec_res)
-        if not filtered_boxes or not filtered_rec:
-            return []
-        return [[box.tolist(), *res] for box, res in zip(filtered_boxes, filtered_rec)]
+            can_split = callable(getattr(ocr_model, 'cal_rec_boxes', None))
+            sub_full_dt = [
+                np.array([[p[0] * inv_scale, p[1] * inv_scale] for p in orig_dt_boxes[i]], dtype=np.float32)
+                for i in rec_indices
+            ]
+            full_loaded = ocr_model.load_img(full_img)
+            crop_list = ocr_model.get_crop_img_list(full_loaded, sub_full_dt)
+            sub_rec_res, _rec_elapse = ocr_model.text_rec(crop_list, can_split)
+            if can_split:
+                expanded = _expand_rapidocr_boxes_with_split(
+                    ocr_model, full_loaded, sub_full_dt, sub_rec_res,
+                    float(ocr_model.text_score), src_lang=src_lang,
+                )
+                for fbox, ftext, fconf in expanded:
+                    sbox = [[p[0] * scale, p[1] * scale] for p in fbox] if scale != 1.0 else fbox
+                    reused_results.append([sbox, ftext, fconf])
+            else:
+                sub_ocr_dt = [orig_dt_boxes[i] for i in rec_indices]
+                filtered_boxes, filtered_rec = ocr_model.filter_result(sub_ocr_dt, sub_rec_res)
+                if filtered_boxes and filtered_rec:
+                    reused_results.extend(
+                        [[box.tolist(), *res] for box, res in zip(filtered_boxes, filtered_rec)]
+                    )
+        return reused_results
     except Exception:
         return None
 
@@ -1862,10 +2267,16 @@ def _run_ocr_on_image(img, src_lang, mode, use_multi_scale=False, dirty_rects=No
             dirty_area = sum(r[2] * r[3] for r in dirty_rects)
             if dirty_area < total_area * 0.85:
                 reused = _run_rapidocr_dml_box_reuse(
-                    ocr_model, ocr_img, ocr_kwargs, scale, dirty_rects, prev_ocr_results
+                    ocr_model, ocr_img, ocr_kwargs, scale, dirty_rects, prev_ocr_results,
+                    full_img=img, src_lang=src_lang,
                 )
                 if reused is not None:
                     return reused, scale
+        split_res = _run_rapidocr_full_with_split(
+            ocr_model, img, ocr_img, ocr_kwargs, scale, src_lang=src_lang
+        )
+        if split_res is not None:
+            return split_res
         result, _ = ocr_model(ocr_img, use_cls=False, **ocr_kwargs)
     return (result or []), scale
 
@@ -2562,6 +2973,7 @@ class TranslationWorker(QThread):
             resolved = [None] * len(texts_only)
 
             if anchored_matched_map:
+                cur_rects_lock = [_box_rect(b)[:4] for b, _ in to_translate]
                 for i, prev_item in anchored_matched_map.items():
                     prev_trans = prev_item.get('translated')
                     if prev_trans is not None:
@@ -2591,7 +3003,16 @@ class TranslationWorker(QThread):
                             (in_place_anchor and prev_w >= cur_w * 0.90 and prev_h >= cur_h * 0.85)
                             or prev_w > cur_w * 1.15
                         ):
-                            to_translate[i] = (prev_box, to_translate[i][1])
+                            px1_b, py1_b, px2_b, py2_b, _pw_b, _ph_b = _box_rect(prev_box)
+                            overlaps_sibling = any(
+                                j != i
+                                and (min(px2_b, ox2) - max(px1_b, ox1)) > 2.0
+                                and (min(py2_b, oy2) - max(py1_b, oy1)) > 2.0
+                                for j, (ox1, oy1, ox2, oy2) in enumerate(cur_rects_lock)
+                            )
+                            if not overlaps_sibling:
+                                to_translate[i] = (prev_box, to_translate[i][1])
+                                cur_rects_lock[i] = (px1_b, py1_b, px2_b, py2_b)
 
             carried_miss_counts = {
                 idx: int(anchored_matched_map[idx].get('miss_count', 0)) + 1

@@ -332,6 +332,26 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    internal fun reloadGamePacks() {
+        runOnMain {
+            val p = pipeline
+            if (p != null) {
+                p.reloadGamePacksAsync()
+            } else {
+                Thread {
+                    try {
+                        gamePackManager.reload()
+                    } catch (_: Exception) {
+                    }
+                }.apply {
+                    isDaemon = true
+                    name = "foxo-pack-reload"
+                    start()
+                }
+            }
+        }
+    }
+
     internal fun triggerSinglePageTranslate() {
         runOnMain {
             if (overlayHidden) {

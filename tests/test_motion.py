@@ -37,6 +37,7 @@ from foxo.ui.motion import (
     animate_widget_fade_in,
     animate_stack_page_transition,
     _PageTransitionOverlay,
+    _resolve_stack_bottom_radius,
 )
 from foxo.ui.widgets import (
     AnimatedSettingCard,
@@ -617,6 +618,76 @@ class TestWidgetsAndCascadeSafety(unittest.TestCase):
             self.app.processEvents()
         finally:
             stack.close()
+
+    def test_page_transition_overlay_clips_bottom_corners_and_resolves_frame_radius(self):
+        from foxo.ui.settings_window import SettingsWindow
+
+        stack = QStackedWidget()
+        stack.setAttribute(Qt.WA_DontShowOnScreen, True)
+        stack.resize(320, 200)
+        p0 = QLabel('Page 0')
+        p1 = QLabel('Page 1')
+        stack.addWidget(p0)
+        stack.addWidget(p1)
+        stack.show()
+        self.app.processEvents()
+        try:
+            ov = _PageTransitionOverlay(
+                stack,
+                old_pix=p0.grab(),
+                new_pix=p1.grab(),
+                direction=1,
+                slide_px=24.0,
+                bottom_radius=22.0,
+            )
+            ov.setGeometry(stack.rect())
+            ov.show()
+            ov._progress = 0.5
+            img = ov.grab().toImage()
+            w, h = img.width(), img.height()
+            self.assertEqual(img.pixelColor(0, h - 1).alpha(), 0)
+            self.assertEqual(img.pixelColor(w - 1, h - 1).alpha(), 0)
+            self.assertEqual(img.pixelColor(2, 2).alpha(), 255)
+            self.assertEqual(img.pixelColor(w // 2, h // 2).alpha(), 255)
+            ov.stop_and_cleanup()
+            self.app.processEvents()
+        finally:
+            stack.close()
+
+        # 贴合主窗圆角外框时自动解析 BORDER_RADIUS；存在底部间隔时不裁剪圆角
+        with patch('foxo.ui.settings_window.GlobalHotkeyManager') as mock_hk:
+            mock_hk.return_value.register_defaults.return_value = {}
+            win = SettingsWindow()
+            win.setAttribute(Qt.WA_DontShowOnScreen, True)
+            win.show()
+            self.app.processEvents()
+            try:
+                self.assertEqual(
+                    _resolve_stack_bottom_radius(win._page_stack),
+                    float(win._container.BORDER_RADIUS),
+                )
+            finally:
+                win.close()
+                self.app.processEvents()
+
+        outer = FoxoRoundedWindowFrame(shadow_margin=18, border_radius=18)
+        outer.setAttribute(Qt.WA_DontShowOnScreen, True)
+        outer.resize(360, 260)
+        outer_lay = QVBoxLayout(outer)
+        outer_lay.setContentsMargins(*outer.get_content_margins())
+        inner_stack = QStackedWidget()
+        inner_stack.addWidget(QLabel('A'))
+        footer = QLabel('footer')
+        footer.setFixedHeight(28)
+        outer_lay.addWidget(inner_stack, 1)
+        outer_lay.addWidget(footer)
+        outer.show()
+        self.app.processEvents()
+        try:
+            self.assertEqual(_resolve_stack_bottom_radius(inner_stack), 0.0)
+        finally:
+            outer.close()
+            self.app.processEvents()
 
 
 class TestMotionI18nAndCompliance(unittest.TestCase):

@@ -102,7 +102,12 @@ class MainActivityLaunchSmokeTest {
         // Navigate to Packs tab
         findFirstMatchingNode("词库", "Packs").performClick()
         composeRule.waitForIdle()
+        findFirstMatchingNode("AI 制作专属词库包", "AI Game Pack Builder").performScrollTo().assertIsDisplayed()
         findFirstMatchingNode("已加载词库包", "Loaded Game Packs").performScrollTo().assertIsDisplayed()
+        assertTrue(
+            "Android Packs screen must not contain external AI coding tool prompts",
+            composeRule.onAllNodesWithText("AI 编程工具", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
 
         // Navigate back to Home tab
         findFirstMatchingNode("主页", "Home").performClick()

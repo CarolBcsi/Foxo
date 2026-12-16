@@ -54,6 +54,12 @@ _re_ja_counter_start = re.compile(
     r'撃|重|属|色|弾|発|割|歩|周|度|組|対|品|曲|通|目)'
 )
 _re_ja_lead = re.compile(r'^[\u3040-\u30FF\u4E00-\u9FFF]')
+_re_kana_only = re.compile(r'^[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF65-\uFF9Fー]+$')
+_re_kata = re.compile(r'[\u30A0-\u30FF\u31F0-\u31FF\uFF65-\uFF9F]')
+_re_kanji = re.compile(r'[\u4E00-\u9FFF\u3400-\u4DBF]')
+_TRAILING_SPLIT_PUNCT = frozenset('、。，．！？!?,.;:：；」』）】〉》〕｝"\'’')
+_LEADING_SPLIT_PUNCT = frozenset('「『（【〈《〔｛"\'‘')
+_MID_JOIN_PUNCT = frozenset('・•·ー―─〜～…+-＋－/／×xX=')
 
 
 def is_available():
@@ -204,6 +210,139 @@ def _trim_leading_icon_words(words):
     return cur
 
 
+def _split_ocr_line_words(words):
+    """按词元水平间距拆分手持工具栏等被 WinRT 合并成整行的密集横向 UI 标签"""
+    valid_words = [
+        w for w in (words or [])
+        if (getattr(w, 'text', '') or '').strip()
+        and getattr(w, 'bounding_rect', None) is not None
+    ]
+    if len(valid_words) <= 1:
+        return [valid_words] if valid_words else []
+
+    valid_words.sort(key=lambda w: float(w.bounding_rect.x))
+    hs = [
+        float(w.bounding_rect.height or 0.0)
+        for w in valid_words
+        if float(w.bounding_rect.height or 0.0) > 0.0
+    ]
+    line_h = float(np.median(hs)) if hs else 16.0
+    cjk_ws = [
+        float(w.bounding_rect.width or 0.0)
+        for w in valid_words
+        if len((w.text or '').strip()) == 1
+        and _re_real_ja.match((w.text or '').strip())
+        and float(w.bounding_rect.width or 0.0) >= 4.0
+    ]
+    char_w = float(np.median(cjk_ws)) if cjk_ws else max(8.0, line_h * 0.85)
+
+    gaps = [
+        float(valid_words[k].bounding_rect.x)
+        - float(valid_words[k - 1].bounding_rect.x + valid_words[k - 1].bounding_rect.width)
+        for k in range(1, len(valid_words))
+    ]
+
+    split_indices = set()
+    for k in range(1, len(valid_words)):
+        t_left = (valid_words[k - 1].text or '').strip()
+        t_right = (valid_words[k].text or '').strip()
+        c_left, c_right = t_left[-1], t_right[0]
+        gap = gaps[k - 1]
+        both_cjk = bool(_re_cjk.search(c_left) and _re_cjk.search(c_right))
+        if (c_left in _TRAILING_SPLIT_PUNCT or c_right in _LEADING_SPLIT_PUNCT
+                or c_left in _MID_JOIN_PUNCT or c_right in _MID_JOIN_PUNCT):
+            req_gap = max(16.0, line_h * 1.45, char_w * 1.55)
+        elif both_cjk:
+            req_gap = max(8.0, line_h * 0.72, char_w * 0.72)
+        else:
+            req_gap = max(16.0, line_h * 1.45, char_w * 1.55)
+        if gap >= req_gap:
+            split_indices.add(k)
+
+    # 若已检测出多段工具栏行（>= 3 段），对紧邻段在词库命中或片假名/汉字切换处二次切分
+    if len(split_indices) >= 2:
+        try:
+            from foxo.translation import lookup_glossary_fast
+        except Exception:
+            lookup_glossary_fast = None
+        intra_gaps = [
+            gaps[k - 1]
+            for k in range(1, len(valid_words))
+            if k not in split_indices and gaps[k - 1] >= 0.0
+        ]
+        med_intra = float(np.median(intra_gaps)) if intra_gaps else 1.0
+        bounds = [0] + sorted(split_indices) + [len(valid_words)]
+        extra_splits = set()
+        for bi in range(len(bounds) - 1):
+            s0, s1 = bounds[bi], bounds[bi + 1]
+            if s1 - s0 < 4:
+                continue
+            for k in range(s0 + 1, s1):
+                t_left = (valid_words[k - 1].text or '').strip()
+                t_right = (valid_words[k].text or '').strip()
+                c_left, c_right = t_left[-1], t_right[0]
+                if not (_re_cjk.search(c_left) and _re_cjk.search(c_right)):
+                    continue
+                if (c_left in _TRAILING_SPLIT_PUNCT or c_right in _LEADING_SPLIT_PUNCT
+                        or c_left in _MID_JOIN_PUNCT or c_right in _MID_JOIN_PUNCT):
+                    continue
+                if gaps[k - 1] < max(5.5, char_w * 0.32, med_intra * 2.0 + 2.5):
+                    continue
+                left_t = _join_ocr_words(valid_words[s0:k])
+                right_t = _join_ocr_words(valid_words[k:s1])
+                if len(left_t) < 2 or len(right_t) < 2:
+                    continue
+                has_gloss = bool(
+                    lookup_glossary_fast is not None
+                    and (
+                        lookup_glossary_fast(left_t, allow_leading_strip=False) is not None
+                        or lookup_glossary_fast(right_t, allow_leading_strip=False) is not None
+                    )
+                )
+                script_jump = (
+                    (bool(_re_kata.match(c_left)) and bool(_re_kanji.match(c_right)))
+                    or (bool(_re_kanji.match(c_left)) and bool(_re_kata.match(c_right)))
+                )
+                if has_gloss or script_jump:
+                    extra_splits.add(k)
+        split_indices |= extra_splits
+
+    if not split_indices:
+        return [valid_words]
+
+    changed = True
+    while changed and split_indices:
+        changed = False
+        bounds = [0] + sorted(split_indices) + [len(valid_words)]
+        for bi in range(len(bounds) - 1):
+            s0, s1 = bounds[bi], bounds[bi + 1]
+            seg_text = _join_ocr_words(valid_words[s0:s1])
+            if len(seg_text) == 1:
+                left_k = s0 if s0 in split_indices else None
+                right_k = s1 if s1 in split_indices else None
+                left_g = gaps[left_k - 1] if left_k is not None else 9999.0
+                right_g = gaps[right_k - 1] if right_k is not None else 9999.0
+                keep_single = (
+                    min(left_g, right_g) >= max(16.0, line_h * 1.45)
+                    and not _re_kana_only.match(seg_text)
+                )
+                if not keep_single:
+                    drop_k = (
+                        left_k
+                        if (left_k is not None and (right_k is None or left_g <= right_g))
+                        else right_k
+                    )
+                    if drop_k is not None:
+                        split_indices.discard(drop_k)
+                        changed = True
+                        break
+
+    if not split_indices:
+        return [valid_words]
+    bounds = [0] + sorted(split_indices) + [len(valid_words)]
+    return [valid_words[bounds[i]:bounds[i + 1]] for i in range(len(bounds) - 1)]
+
+
 async def _recognize_async(engine, rgba_buf, width, height):
     writer = _DataWriter()
     try:
@@ -228,18 +367,19 @@ async def _recognize_async(engine, rgba_buf, width, height):
                 results.append(([[0, 0], [width, 0], [width, height], [0, height]], text, 0.95))
             continue
 
-        words = _trim_leading_icon_words(words)
-        text = _join_ocr_words(words)
-        if not text:
-            continue
+        for sub_words in _split_ocr_line_words(words):
+            trimmed_words = _trim_leading_icon_words(sub_words)
+            text = _join_ocr_words(trimmed_words)
+            if not text:
+                continue
 
-        x1 = min(w.bounding_rect.x for w in words)
-        y1 = min(w.bounding_rect.y for w in words)
-        x2 = max(w.bounding_rect.x + w.bounding_rect.width for w in words)
-        y2 = max(w.bounding_rect.y + w.bounding_rect.height for w in words)
-        box = [[float(x1), float(y1)], [float(x2), float(y1)],
-               [float(x2), float(y2)], [float(x1), float(y2)]]
-        results.append((box, text, 0.95))
+            x1 = min(w.bounding_rect.x for w in trimmed_words)
+            y1 = min(w.bounding_rect.y for w in trimmed_words)
+            x2 = max(w.bounding_rect.x + w.bounding_rect.width for w in trimmed_words)
+            y2 = max(w.bounding_rect.y + w.bounding_rect.height for w in trimmed_words)
+            box = [[float(x1), float(y1)], [float(x2), float(y1)],
+                   [float(x2), float(y2)], [float(x1), float(y2)]]
+            results.append((box, text, 0.95))
     return results
 
 

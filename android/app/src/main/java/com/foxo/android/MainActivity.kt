@@ -50,10 +50,16 @@ import com.foxo.android.config.CaptureMode
 import com.foxo.android.config.FoxoConfigStore
 import com.foxo.android.config.FoxoSettings
 import com.foxo.android.config.TranslationMode
+import com.foxo.android.pack.GamePack
 import com.foxo.android.pack.GamePackManager
 import com.foxo.android.pack.GamePackSummary
+import com.foxo.android.pack.PackBuildStage
+import com.foxo.android.pack.PackBuildUsage
+import com.foxo.android.pack.PackBuilder
 import com.foxo.android.pipeline.FoxoServiceBridge
 import com.foxo.android.translation.AiTranslator
+import com.foxo.android.translation.CancelToken
+import com.foxo.android.ui.FoxoStrings
 import com.foxo.android.ui.design.FoxoColors
 import com.foxo.android.ui.design.FoxoDialog
 import com.foxo.android.ui.design.FoxoHorizontalDivider
@@ -67,6 +73,9 @@ import com.foxo.android.ui.design.FoxoTopTabBar
 import com.foxo.android.ui.foxoStrings
 import com.foxo.android.ui.screens.HomeScreen
 import com.foxo.android.ui.screens.OnboardingWizard
+import com.foxo.android.ui.screens.PackBuildStatusTone
+import com.foxo.android.ui.screens.PackBuilderDialogState
+import com.foxo.android.ui.screens.PackBuilderUiState
 import com.foxo.android.ui.screens.PacksScreen
 import com.foxo.android.ui.screens.PermissionSnapshot
 import com.foxo.android.ui.screens.SettingsScreen
@@ -96,8 +105,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var cacheStore: TranslateCacheStore
     private lateinit var aiTranslator: AiTranslator
     private val updater = FoxoUpdater()
+    private val packBuilder = PackBuilder()
     private val updateCancelFlag = AtomicBoolean(false)
     private var updateJob: Job? = null
+    private var packBuildJob: Job? = null
+    private var packBuildCancelToken: CancelToken? = null
     private var pendingInstallApk: File? = null
 
     private var settingsState by mutableStateOf(FoxoSettings())
@@ -110,10 +122,13 @@ class MainActivity : ComponentActivity() {
         )
     )
     private var activeTab by mutableStateOf(MainTab.HOME)
+    private var settingsSubTabRequest by mutableStateOf<Pair<String, Long>?>(null)
     private var showOnboarding by mutableStateOf(false)
     private var toastMessage by mutableStateOf<FoxoToastMessage?>(null)
     private var lastCrashLog by mutableStateOf<String?>(null)
     private var updateUiState by mutableStateOf(UpdateUiState())
+    private var packBuilderUiState by mutableStateOf(PackBuilderUiState())
+    private var packDialogState by mutableStateOf<PackBuilderDialogState?>(null)
 
     private lateinit var projectionLauncher: ActivityResultLauncher<Intent>
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
@@ -251,12 +266,17 @@ class MainActivity : ComponentActivity() {
                                         onCancelUpdateDownload = { cancelUpdateDownload() },
                                         onOpenReleasePage = { url -> openExternalUrl(url) },
                                         onShowToast = { msg, tone -> showToast(msg, tone) },
+                                        targetSubTabRequest = settingsSubTabRequest,
                                     )
                                     MainTab.PACKS -> PacksScreen(
                                         packs = packsState,
                                         activePackId = settings.activeGamePack,
+                                        settings = settings,
+                                        buildState = packBuilderUiState,
+                                        dialogState = packDialogState,
                                         strings = strings,
                                         onSelectPack = { packId ->
+                                            packDialogState = null
                                             persistAndSyncSettings(settings.copy(activeGamePack = packId))
                                             if (packId == "none") {
                                                 showToast(strings.packDisabledToast, FoxoToastTone.INFO)
@@ -277,6 +297,42 @@ class MainActivity : ComponentActivity() {
                                                 )
                                             }
                                         },
+                                        onGameNameChange = { v ->
+                                            packBuilderUiState = packBuilderUiState.copy(gameName = v)
+                                        },
+                                        onReferenceTextChange = { v ->
+                                            packBuilderUiState = packBuilderUiState.copy(referenceText = v)
+                                        },
+                                        onEnableSearchChange = { v ->
+                                            packBuilderUiState = packBuilderUiState.copy(enableSearch = v)
+                                        },
+                                        onGoConfigureProvider = {
+                                            settingsSubTabRequest = "translation" to System.nanoTime()
+                                            activeTab = MainTab.SETTINGS
+                                        },
+                                        onRequestStartBuild = { requestStartPackBuild() },
+                                        onConfirmStartBuild = { gameName, enableSearch ->
+                                            packDialogState = null
+                                            startPackBuild(gameName, enableSearch)
+                                        },
+                                        onCancelBuild = { cancelPackBuild() },
+                                        onRequestUpdatePack = { pack -> requestUpdatePack(pack) },
+                                        onConfirmStartUpdate = { packId, packName, enableSearch ->
+                                            packDialogState = null
+                                            startPackUpdate(packId, packName, enableSearch)
+                                        },
+                                        onRequestDeletePack = { pack ->
+                                            packDialogState = PackBuilderDialogState.ConfirmDelete(pack.id, pack.name)
+                                        },
+                                        onConfirmDeletePack = { packId ->
+                                            packDialogState = null
+                                            deleteCustomPack(packId)
+                                        },
+                                        onConfirmSavePartial = { partial ->
+                                            packDialogState = null
+                                            savePartialPack(partial)
+                                        },
+                                        onDismissDialog = { packDialogState = null },
                                     )
                                 }
                             }
@@ -348,6 +404,320 @@ class MainActivity : ComponentActivity() {
                 pendingInstallApk = null
                 launchApkInstaller(deferredApk)
             }
+        }
+    }
+
+    override fun onDestroy() {
+        packBuildCancelToken?.cancel()
+        packBuildJob?.cancel()
+        super.onDestroy()
+    }
+
+    private fun requestStartPackBuild() {
+        val pb = foxoStrings(settingsState.language).packBuilder
+        if (packBuilderUiState.isRunning) {
+            showToast(pb.packTaskBusyToast, FoxoToastTone.INFO)
+            return
+        }
+        val gname = packBuilderUiState.gameName.trim()
+        if (gname.isEmpty()) {
+            showToast(pb.packNeedGameNameToast, FoxoToastTone.ERROR)
+            return
+        }
+        val prov = PackBuilder.resolveProvider(settingsState)
+        if (!prov.supported) {
+            packDialogState = PackBuilderDialogState.ProviderUnsupported(prov.reason)
+            return
+        }
+        packDialogState = PackBuilderDialogState.ConfirmBuild(
+            gameName = gname,
+            provider = prov,
+            enableSearch = packBuilderUiState.enableSearch,
+        )
+    }
+
+    private fun requestUpdatePack(pack: GamePackSummary) {
+        val pb = foxoStrings(settingsState.language).packBuilder
+        if (packBuilderUiState.isRunning) {
+            showToast(pb.packTaskBusyToast, FoxoToastTone.INFO)
+            return
+        }
+        packBuilderUiState = packBuilderUiState.copy(gameName = pack.name)
+        val prov = PackBuilder.resolveProvider(settingsState)
+        if (!prov.supported) {
+            packDialogState = PackBuilderDialogState.ProviderUnsupported(prov.reason)
+            return
+        }
+        packDialogState = PackBuilderDialogState.ConfirmUpdate(
+            packId = pack.id,
+            packName = pack.name,
+            updatedAt = pack.updatedAt,
+            provider = prov,
+            enableSearch = packBuilderUiState.enableSearch,
+        )
+    }
+
+    private fun startPackBuild(gameName: String, enableSearch: Boolean) {
+        if (packBuilderUiState.isRunning) return
+        val snapshotSettings = settingsState
+        val strings = foxoStrings(snapshotSettings.language)
+        val pb = strings.packBuilder
+        val refText = packBuilderUiState.referenceText
+        val token = CancelToken()
+        packBuildCancelToken = token
+        packBuildJob?.cancel()
+        packBuilderUiState = packBuilderUiState.copy(
+            isRunning = true,
+            isUpdate = false,
+            progressPercent = 8,
+            statusText = String.format(Locale.US, pb.packPreparingBuildFmt, gameName),
+            statusTone = PackBuildStatusTone.NEUTRAL,
+            usage = PackBuildUsage(),
+        )
+        packBuildJob = lifecycleScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
+                        gamePackManager = it
+                    }
+                    packBuilder.buildGamePackWithAi(
+                        gameName = gameName,
+                        settings = snapshotSettings,
+                        gamePackManager = mgr,
+                        tier = "standard",
+                        enableSearch = enableSearch,
+                        referenceText = refText,
+                        mergeExisting = true,
+                        cancelToken = token,
+                        onProgress = { step, total, stage, stageGame, usage ->
+                            val stageText = formatStageText(strings, stage, stageGame)
+                            val pct = (((step - 0.35f) / total.coerceAtLeast(1)) * 100f)
+                                .toInt()
+                                .coerceIn(10, 95)
+                            runOnUiThread {
+                                if (packBuildCancelToken === token) {
+                                    packBuilderUiState = packBuilderUiState.copy(
+                                        progressPercent = pct,
+                                        statusText = "[$step/$total] $stageText",
+                                        statusTone = PackBuildStatusTone.NEUTRAL,
+                                        usage = usage,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                handlePackBuildFinished(res, strings)
+            } catch (e: Exception) {
+                val msg = e.message?.trim().orEmpty().ifBlank { e.javaClass.simpleName }
+                handlePackBuildFailed(msg, strings)
+            }
+        }
+    }
+
+    private fun startPackUpdate(packId: String, packName: String, enableSearch: Boolean) {
+        if (packBuilderUiState.isRunning) return
+        val snapshotSettings = settingsState
+        val strings = foxoStrings(snapshotSettings.language)
+        val pb = strings.packBuilder
+        val refText = packBuilderUiState.referenceText
+        val token = CancelToken()
+        packBuildCancelToken = token
+        packBuildJob?.cancel()
+        packBuilderUiState = packBuilderUiState.copy(
+            isRunning = true,
+            isUpdate = true,
+            progressPercent = 8,
+            statusText = String.format(Locale.US, pb.packPreparingUpdateFmt, packName),
+            statusTone = PackBuildStatusTone.NEUTRAL,
+            usage = PackBuildUsage(),
+        )
+        packBuildJob = lifecycleScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
+                        gamePackManager = it
+                    }
+                    packBuilder.updateGamePackWithAi(
+                        packId = packId,
+                        settings = snapshotSettings,
+                        gamePackManager = mgr,
+                        enableSearch = enableSearch,
+                        referenceText = refText,
+                        cancelToken = token,
+                        onProgress = { step, total, stage, stageGame, usage ->
+                            val stageText = formatStageText(strings, stage, stageGame)
+                            val pct = (((step - 0.35f) / total.coerceAtLeast(1)) * 100f)
+                                .toInt()
+                                .coerceIn(10, 95)
+                            runOnUiThread {
+                                if (packBuildCancelToken === token) {
+                                    packBuilderUiState = packBuilderUiState.copy(
+                                        progressPercent = pct,
+                                        statusText = "[$step/$total] $stageText",
+                                        statusTone = PackBuildStatusTone.NEUTRAL,
+                                        usage = usage,
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                handlePackBuildFinished(res, strings)
+            } catch (e: Exception) {
+                val msg = e.message?.trim().orEmpty().ifBlank { e.javaClass.simpleName }
+                handlePackBuildFailed(msg, strings)
+            }
+        }
+    }
+
+    private fun cancelPackBuild() {
+        val pb = foxoStrings(settingsState.language).packBuilder
+        packBuildCancelToken?.cancel()
+        packBuilderUiState = packBuilderUiState.copy(statusText = pb.packStoppingStatus)
+    }
+
+    private suspend fun handlePackBuildFinished(res: com.foxo.android.pack.PackBuildResult, strings: FoxoStrings) {
+        val pb = strings.packBuilder
+        packBuildCancelToken = null
+        packBuildJob = null
+        if (res.cancelled) {
+            packBuilderUiState = packBuilderUiState.copy(
+                isRunning = false,
+                progressPercent = 0,
+                statusText = pb.packBuildStoppedStatus,
+                statusTone = PackBuildStatusTone.NEUTRAL,
+                usage = res.usage,
+            )
+            val partial = res.partialPack
+            if (partial != null) {
+                packDialogState = PackBuilderDialogState.SavePartial(partial, res.usage.totalTokens)
+            }
+            return
+        }
+
+        val summaries = withContext(Dispatchers.IO) {
+            val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
+                gamePackManager = it
+            }
+            mgr.listPackSummaries()
+        }
+        packsState = summaries
+        FoxoServiceBridge.requestReloadGamePacks()
+
+        when {
+            res.isUpdate && res.upToDate -> {
+                packBuilderUiState = packBuilderUiState.copy(
+                    isRunning = false,
+                    progressPercent = 100,
+                    statusText = String.format(Locale.US, pb.packUpdateUpToDateStatusFmt, res.name),
+                    statusTone = PackBuildStatusTone.SUCCESS,
+                    usage = res.usage,
+                )
+                packDialogState = PackBuilderDialogState.UpdateUpToDate(res)
+            }
+            res.isUpdate -> {
+                packBuilderUiState = packBuilderUiState.copy(
+                    isRunning = false,
+                    progressPercent = 100,
+                    statusText = String.format(
+                        Locale.US,
+                        pb.packUpdateDoneStatusFmt,
+                        res.name,
+                        res.addedTerms,
+                        res.addedEntries,
+                    ),
+                    statusTone = PackBuildStatusTone.SUCCESS,
+                    usage = res.usage,
+                )
+                packDialogState = PackBuilderDialogState.UpdateCompleted(res)
+            }
+            else -> {
+                packBuilderUiState = packBuilderUiState.copy(
+                    isRunning = false,
+                    progressPercent = 100,
+                    statusText = String.format(
+                        Locale.US,
+                        pb.packBuildDoneStatusFmt,
+                        res.name,
+                        res.termsCount,
+                        res.entriesCount,
+                    ),
+                    statusTone = PackBuildStatusTone.SUCCESS,
+                    usage = res.usage,
+                )
+                packDialogState = PackBuilderDialogState.BuildCompleted(res)
+            }
+        }
+    }
+
+    private fun handlePackBuildFailed(errMsg: String, strings: FoxoStrings) {
+        val pb = strings.packBuilder
+        packBuildCancelToken = null
+        packBuildJob = null
+        packBuilderUiState = packBuilderUiState.copy(
+            isRunning = false,
+            progressPercent = 0,
+            statusText = String.format(Locale.US, pb.packBuildFailedStatusFmt, errMsg),
+            statusTone = PackBuildStatusTone.ERROR,
+        )
+        packDialogState = PackBuilderDialogState.BuildFailed(errMsg)
+    }
+
+    private fun savePartialPack(partial: GamePack) {
+        val pb = foxoStrings(settingsState.language).packBuilder
+        lifecycleScope.launch {
+            val summaries = withContext(Dispatchers.IO) {
+                val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
+                    gamePackManager = it
+                }
+                mgr.savePackData(partial, mergeExisting = true)
+                mgr.listPackSummaries()
+            }
+            packsState = summaries
+            FoxoServiceBridge.requestReloadGamePacks()
+            showToast(pb.packPartialSavedToast, FoxoToastTone.SUCCESS)
+        }
+    }
+
+    private fun deleteCustomPack(packId: String) {
+        val pb = foxoStrings(settingsState.language).packBuilder
+        lifecycleScope.launch {
+            val (deleted, summaries) = withContext(Dispatchers.IO) {
+                val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
+                    gamePackManager = it
+                }
+                val ok = mgr.deleteCustomPack(packId)
+                if (ok) {
+                    runCatching { cacheStore.clear(gamePack = packId) }
+                }
+                ok to mgr.listPackSummaries()
+            }
+            if (deleted) {
+                packsState = summaries
+                if (settingsState.activeGamePack == packId) {
+                    val fallback = if (summaries.any { it.id == "azur_promilia" }) "azur_promilia" else "none"
+                    persistAndSyncSettings(settingsState.copy(activeGamePack = fallback))
+                }
+                FoxoServiceBridge.requestReloadGamePacks()
+                showToast(pb.packDeletedToast, FoxoToastTone.INFO)
+            }
+        }
+    }
+
+    private fun formatStageText(strings: FoxoStrings, stage: PackBuildStage, gameName: String): String {
+        val pb = strings.packBuilder
+        return when (stage) {
+            PackBuildStage.S1_IDENTIFY -> pb.packStageIdentify
+            PackBuildStage.S2_TERMS -> pb.packStageTerms
+            PackBuildStage.S3_UI_ENTRIES -> pb.packStageUiEntries
+            PackBuildStage.S4_VN_ENTRIES -> pb.packStageVnEntries
+            PackBuildStage.S4_SLG_ENTRIES -> pb.packStageSlgEntries
+            PackBuildStage.S4_OTHER_ENTRIES -> pb.packStageOtherEntries
+            PackBuildStage.S4_RPG_ENTRIES -> pb.packStageRpgEntries
+            PackBuildStage.UPD_S1_SEARCH -> String.format(Locale.US, pb.packStageUpdSearchFmt, gameName)
+            PackBuildStage.UPD_S2_TERMS -> pb.packStageUpdTerms
+            PackBuildStage.UPD_S3_ENTRIES -> pb.packStageUpdEntries
         }
     }
 
@@ -683,6 +1053,7 @@ class MainActivity : ComponentActivity() {
                 val (pack, count) = imported
                 packsState = summaries
                 persistAndSyncSettings(settingsState.copy(activeGamePack = pack.packId))
+                FoxoServiceBridge.requestReloadGamePacks()
                 showToast("${strings.packImportedToast}: ${pack.name} ($count)", FoxoToastTone.SUCCESS)
             }.onFailure {
                 showToast(strings.packImportFailedToast, FoxoToastTone.ERROR)
@@ -712,6 +1083,7 @@ class MainActivity : ComponentActivity() {
             result.onSuccess { (added, summaries) ->
                 if (added > 0) {
                     packsState = summaries
+                    FoxoServiceBridge.requestReloadGamePacks()
                     FoxoServiceBridge.updateSettings(settingsState)
                     showToast("${strings.packCsvImportedToast}: $added", FoxoToastTone.SUCCESS)
                 } else {

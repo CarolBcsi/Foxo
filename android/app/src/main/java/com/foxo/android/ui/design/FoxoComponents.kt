@@ -1215,6 +1215,8 @@ fun FoxoTextField(
     isPassword: Boolean = false,
     enabled: Boolean = true,
     singleLine: Boolean = true,
+    minHeight: Dp = 44.dp,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
@@ -1254,21 +1256,24 @@ fun FoxoTextField(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = minHeight)
                 .clip(shape)
                 .background(bgCol)
                 .border(borderW, borderCol, shape)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = if (singleLine) Alignment.CenterVertically else Alignment.Top,
         ) {
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
+            ) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) {
                     Text(
                         text = placeholder,
                         color = FoxoColors.TextMuted,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        maxLines = 1,
+                        maxLines = if (singleLine) 1 else 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -1278,6 +1283,7 @@ fun FoxoTextField(
                     modifier = Modifier.fillMaxWidth(),
                     enabled = enabled,
                     singleLine = singleLine,
+                    maxLines = maxLines,
                     interactionSource = interaction,
                     keyboardOptions = keyboardOptions,
                     cursorBrush = SolidColor(FoxoColors.Accent),

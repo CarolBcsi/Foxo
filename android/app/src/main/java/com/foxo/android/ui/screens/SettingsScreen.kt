@@ -92,8 +92,14 @@ fun SettingsScreen(
     onOpenReleasePage: (String) -> Unit,
     onShowToast: (String, FoxoToastTone) -> Unit,
     modifier: Modifier = Modifier,
+    targetSubTabRequest: Pair<String, Long>? = null,
 ) {
     var activeSubTab by remember { mutableStateOf(SettingsSubTab.TRANSLATION) }
+
+    LaunchedEffect(targetSubTabRequest?.second) {
+        val key = targetSubTabRequest?.first ?: return@LaunchedEffect
+        SettingsSubTab.entries.firstOrNull { it.key == key }?.let { activeSubTab = it }
+    }
 
     val subTabs = listOf(
         SettingsSubTab.TRANSLATION.key to strings.settingsTabTranslation,

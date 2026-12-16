@@ -7399,7 +7399,13 @@ class SettingsWindow(QWidget):
                 if self._top_tabs.current_key() != 'settings':
                     self._top_tabs.set_current('settings', animate=True)
             if hasattr(self, '_page_stack') and self._page_stack is not None:
-                animate_stack_page_transition(self._page_stack, self.settings_panel, direction=1, slide_px=28)
+                animate_stack_page_transition(
+                    self._page_stack,
+                    self.settings_panel,
+                    direction=1,
+                    slide_px=28,
+                    bottom_radius=self._container.BORDER_RADIUS,
+                )
         finally:
             self._syncing_page_stack = False
         if self.settings_panel._nav_indicator is not None:
@@ -7418,7 +7424,13 @@ class SettingsWindow(QWidget):
                 if self._top_tabs.current_key() != 'home':
                     self._top_tabs.set_current('home', animate=True)
             if hasattr(self, '_page_stack') and self._page_stack is not None:
-                animate_stack_page_transition(self._page_stack, self._home_page, direction=-1, slide_px=28)
+                animate_stack_page_transition(
+                    self._page_stack,
+                    self._home_page,
+                    direction=-1,
+                    slide_px=28,
+                    bottom_radius=self._container.BORDER_RADIUS,
+                )
         finally:
             self._syncing_page_stack = False
 
