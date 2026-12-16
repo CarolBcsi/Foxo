@@ -437,27 +437,32 @@ class TestWidgetsAndCascadeSafety(unittest.TestCase):
                 self.assertGreater(right_outer.red(), 245)
                 self.assertGreater(right_outer.blue(), 245)
 
-                left_bdr = img.pixelColor(4, cy)
-                right_bdr = img.pixelColor(img.width() - 5, cy)
-                self.assertGreater(left_bdr.red(), left_bdr.blue() + 60)
-                self.assertGreater(right_bdr.red(), right_bdr.blue() + 60)
+                # 边框中心距侧边 3 个逻辑像素，抗锯齿会把线宽分散到相邻像素。
+                dpr = img.devicePixelRatio()
+                band = range(max(1, round(2 * dpr)), round(4 * dpr) + 1)
+                for edge in (0, img.width() - 1):
+                    colors = [img.pixelColor(abs(edge - x), cy) for x in band]
+                    self.assertGreater(max(c.red() - c.blue() for c in colors), 60)
 
+                top_band = range(max(1, round(2 * dpr)), round(5 * dpr) + 1)
+                bot_band = range(max(2, round(3 * dpr)), round(7 * dpr) + 1)
                 has_top_bdr = any(
                     img.pixelColor(cx, y).red() > img.pixelColor(cx, y).blue() + 50
-                    for y in range(2, 6)
+                    for y in top_band
                 )
                 has_bot_bdr = any(
                     img.pixelColor(cx, img.height() - d).red() > img.pixelColor(cx, img.height() - d).blue() + 40
-                    for d in range(4, 9)
+                    for d in bot_band
                 )
                 self.assertTrue(has_top_bdr)
                 self.assertTrue(has_bot_bdr)
 
             p_img = host.grab(pri.geometry()).toImage()
             p_cy = p_img.height() // 2
+            p_x = max(3, round(4 * p_img.devicePixelRatio()))
             self.assertGreater(p_img.pixelColor(0, p_cy).blue(), 245)
             self.assertGreater(p_img.pixelColor(p_img.width() - 1, p_cy).blue(), 245)
-            self.assertGreater(p_img.pixelColor(4, p_cy).red(), p_img.pixelColor(4, p_cy).blue() + 60)
+            self.assertGreater(p_img.pixelColor(p_x, p_cy).red(), p_img.pixelColor(p_x, p_cy).blue() + 60)
         finally:
             host.close()
 

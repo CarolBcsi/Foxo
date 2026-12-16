@@ -162,6 +162,16 @@ class TranslateCacheTests(_IsolatedCacheMixin, unittest.TestCase):
         finally:
             tc._MAX_ENTRIES = orig_max
 
+    def test_lru_orders_reads_and_writes_within_one_clock_tick(self):
+        with patch.object(tc, '_MAX_ENTRIES', 3), patch.object(tc, 'time') as clock:
+            clock.time.return_value = 1000.0
+            tc.put_batch(['a', 'b'], ['甲', '乙'], 'ja', 'zh-CN')
+            tc.put('c', '丙', 'ja', 'zh-CN')
+            self.assertEqual(tc.get_batch(['a', 'b'], 'ja', 'zh-CN'), (['甲', '乙'], []))
+            tc.put('d', '丁', 'ja', 'zh-CN')
+            self.assertIsNone(tc.get('c', 'ja', 'zh-CN'))
+            self.assertEqual(tc.get_batch(['a', 'b', 'd'], 'ja', 'zh-CN'), (['甲', '乙', '丁'], []))
+
     def test_l1_hit_skips_sqlite_read_and_eviction_clears_l1(self):
         import sqlite3 as _sqlite3
         import time as _t

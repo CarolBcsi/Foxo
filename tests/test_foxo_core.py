@@ -2908,6 +2908,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
                  patch.object(worker_mod, '_HAS_CACHE', False), \
                  patch.object(worker_mod, '_should_use_winrt', return_value=True), \
                  patch.object(worker_mod, '_run_ocr_on_image', return_value=(ocr_res, 1.0)), \
+                 patch.object(w, '_grab_check_frame', return_value=('unchanged', None)), \
                  patch('foxo.translation.translate_ai_chunk', side_effect=_fake_chunk):
                 w.run()
 
@@ -3141,6 +3142,39 @@ class TestOverlayTypographyCalibrationAndLayout(unittest.TestCase):
             self.assertEqual(len(ov.labels), 2)
             self.assertLess(abs(ov.labels[0].y() - 100), 6)
             self.assertLess(abs(ov.labels[1].y() - 124), 6)
+        finally:
+            ov.hide_overlay()
+            ov.close()
+
+    def test_overlay_forced_wrap_sets_and_updates_multiline_flag(self):
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.overlay import TranslationOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        try:
+            ov._phys_rect = (0, 0, 1920, 1080)
+            ov._dpr = 1.0
+            ov.resize(1920, 1080)
+
+            wrap_text = '在战斗中释放共鸣技能时额外提升全队暴击率与技能伤害加成'
+            style = {'bg': (30, 34, 44), 'fg': '#f8fafc', 'align': 'left', 'line_count': 1, 'line_h': 24}
+
+            # 窄框触发强制折行时，_is_multiline 必须为 True
+            ov.begin_batch(1)
+            ov.add_result([[200, 260], [360, 260], [360, 284], [200, 284]], wrap_text, style_info=style)
+            ov.finish_batch()
+            self.assertEqual(len(ov.labels), 1)
+            lbl = ov.labels[0]
+            self.assertTrue(lbl._is_multiline)
+
+            # 同文本/同底色复用到足够宽的单行框时，应同步更新 _is_multiline 为 False
+            ov.begin_batch(1)
+            ov.add_result([[200, 260], [920, 260], [920, 284], [200, 284]], wrap_text, style_info=style)
+            ov.finish_batch()
+            self.assertEqual(len(ov.labels), 1)
+            self.assertIs(ov.labels[0], lbl)
+            self.assertFalse(lbl._is_multiline)
         finally:
             ov.hide_overlay()
             ov.close()

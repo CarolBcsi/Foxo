@@ -681,6 +681,9 @@ class TranslationOverlay(QWidget):
 
             final_w = min(LABEL_MAX_W, target_w)
             final_h = max(cover_h, req_h)
+            # 强制折行后即使字体较矮，也应满足 add_result 的多行绘制阈值。
+            if wrap_forced_w is not None:
+                final_h = max(final_h, bbox_h + 10, int(round(font_size * 1.9)))
 
         # 按推理对齐方式计算横向坐标：居中按中心线（支持共享锚点），右对齐按右边线，左对齐按左边线
         if align == 'center':
@@ -785,7 +788,7 @@ class TranslationOverlay(QWidget):
                 and old_fg == new_fg
                 and max(abs(a - b) for a, b in zip(old_bg, new_bg)) <= 36
             )
-            if not bg_close or is_text_changed:
+            if not bg_close or is_text_changed or getattr(lbl, '_is_multiline', False) != is_multiline:
                 if hasattr(lbl, 'apply_overlay_style'):
                     lbl.apply_overlay_style(style_info=style_info, qss=qss, is_multiline=is_multiline)
                 elif lbl.styleSheet() != qss:

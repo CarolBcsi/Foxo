@@ -9,6 +9,7 @@
   6. 自动清理：超过 10000 条时自动淘汰旧数据
 """
 
+import math
 import sqlite3
 import hashlib
 import threading
@@ -30,6 +31,17 @@ _L1_MAX_SIZE = 2048
 _l1_cache = OrderedDict()   # (text_hash, src_lang, dest_lang, game_pack) -> (translated, tier)
 _l1_db_path = None
 _pending_touches = {}       # (text_hash, src_lang, dest_lang, game_pack) -> last_used_at
+
+
+_last_access = 0.0
+
+
+def _access_time():
+    """在缓存锁内分配严格递增的时间戳，避免 Windows 粗粒度时钟造成 LRU 并列。"""
+    global _last_access
+    now = time.time()
+    _last_access = now if now > _last_access else math.nextafter(_last_access, math.inf)
+    return _last_access
 
 
 def _resolve_game_pack(game_pack=None) -> str:
@@ -172,8 +184,8 @@ def get(text, src_lang, dest_lang, prefer_tier='', game_pack=None):
     h = _hash_text(text)
     pack_key = _resolve_game_pack(game_pack)
     key = (h, src_lang, dest_lang, pack_key)
-    now = time.time()
     with _lock:
+        now = _access_time()
         _sync_l1_db()
         cached_item = _l1_cache.get(key)
         if cached_item is not None:
@@ -226,8 +238,8 @@ def get_batch(texts, src_lang, dest_lang, prefer_tier='', game_pack=None):
         return cached, missed
 
     pack_key = _resolve_game_pack(game_pack)
-    now = time.time()
     with _lock:
+        now = _access_time()
         _sync_l1_db()
         db_lookup_hashes = []
         for h in unique_hashes:
@@ -277,11 +289,11 @@ def put(text, translated, src_lang, dest_lang, tier='', game_pack=None):
     if not translated or translated == text:
         return
     h = _hash_text(text)
-    now = time.time()
     tier_val = str(tier or '')
     pack_key = _resolve_game_pack(game_pack)
     key = (h, src_lang, dest_lang, pack_key)
     with _lock:
+        now = _access_time()
         _sync_l1_db()
         conn = _get_conn()
         conn.execute(
@@ -303,7 +315,6 @@ def put_batch(texts, translations, src_lang, dest_lang, tier='', game_pack=None)
     global _writes_since_cleanup
     if not texts:
         return
-    now = time.time()
     tier_val = str(tier or '')
     pack_key = _resolve_game_pack(game_pack)
     rows = []
@@ -311,13 +322,15 @@ def put_batch(texts, translations, src_lang, dest_lang, tier='', game_pack=None)
     for text, translated in zip(texts, translations):
         if translated and translated != text:
             h = _hash_text(text)
-            rows.append((h, src_lang, dest_lang, pack_key, text, translated, now, now, tier_val))
+            rows.append((h, src_lang, dest_lang, pack_key, text, translated))
             written.append((h, translated))
 
     if not rows:
         return
 
     with _lock:
+        now = _access_time()
+        rows = [row + (now, now, tier_val) for row in rows]
         _sync_l1_db()
         conn = _get_conn()
         conn.executemany(
