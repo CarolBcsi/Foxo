@@ -1,11 +1,11 @@
 package com.foxo.android.pack
 
+import com.foxo.android.FoxoHttpClient
 import com.foxo.android.config.AiConfig
 import com.foxo.android.config.FoxoSettings
 import com.foxo.android.config.TranslationMode
 import com.foxo.android.translation.AiPromptBuilder
 import com.foxo.android.translation.CancelToken
-import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -123,6 +123,8 @@ data class PackBuildResult(
     val provider: String = "",
     val model: String = "",
     val partialPack: GamePack? = null,
+    val forked: Boolean = false,
+    val sourcePackId: String = "",
 )
 
 class PackBuildCancelledException : Exception("cancelled")
@@ -458,6 +460,7 @@ class PackBuilder(
                         put("archetype", archetype)
                         put("source", sourcesStr)
                         put("description", description)
+                        put("origin", PACK_ORIGIN_PERSONAL)
                     },
                 )
                 put("terms", JSONObject(accumulatedTerms as Map<*, *>))
@@ -716,6 +719,7 @@ class PackBuilder(
                     put("source", sourcesStr)
                     put("description", description)
                     put("updated_at", todayIso())
+                    put("origin", PACK_ORIGIN_PERSONAL)
                 },
             )
             put("terms", JSONObject(accumulatedTerms as Map<*, *>))
@@ -779,6 +783,7 @@ class PackBuilder(
         }
 
         val oldMeta = existing.meta
+        val isFork = isOfficialPack(pid, oldMeta.origin)
         val oldTerms = existing.terms
         val oldEntries = existing.entries
         val oldNt = oldTerms.size
@@ -854,6 +859,70 @@ class PackBuilder(
         val newTerms = LinkedHashMap<String, String>()
         val newEntries = ArrayList<JSONObject>()
 
+        fun buildStandaloneForkPack(incremental: GamePack): Triple<GamePack, Int, Int> {
+            val (targetPid, targetName) = resolveForkPackIdentity(
+                sourcePackId = pid,
+                sourceName = displayName,
+                existingIds = gamePackManager.getPackIds(),
+            )
+            val mergedTerms = LinkedHashMap<String, String>(oldTerms)
+            for ((k, v) in incremental.terms) {
+                if (!mergedTerms.containsKey(k) || mergedTerms[k].isNullOrBlank()) {
+                    mergedTerms[k] = v
+                }
+            }
+            val mergedEntries = ArrayList<GamePackEntry>(oldEntries)
+            val existingKeys = HashSet<String>(oldEntries.size)
+            for (e in oldEntries) {
+                val srcTrim = e.src.trim()
+                if (srcTrim.isNotEmpty()) {
+                    existingKeys.add(normalizeForMatch(srcTrim).ifEmpty { srcTrim })
+                }
+            }
+            for (e in incremental.entries) {
+                val srcTrim = e.src.trim()
+                if (srcTrim.isEmpty()) continue
+                val k = normalizeForMatch(srcTrim).ifEmpty { srcTrim }
+                if (existingKeys.add(k)) {
+                    mergedEntries.add(e)
+                }
+            }
+            val forkedPack = GamePack(
+                packId = targetPid,
+                meta = GamePackMeta(
+                    id = targetPid,
+                    name = targetName,
+                    srcLang = srcLang,
+                    destLang = destLang,
+                    version = newVersion,
+                    description = oldDesc,
+                    archetype = archetype,
+                    source = mergedSource,
+                    updatedAt = todayIso(),
+                    origin = PACK_ORIGIN_PERSONAL,
+                    forkedFrom = pid,
+                ),
+                termsMap = mergedTerms,
+                entriesList = mergedEntries,
+            )
+            val addedT = max(0, mergedTerms.size - oldNt)
+            val addedE = max(0, mergedEntries.size - oldNe)
+            return Triple(forkedPack, addedT, addedE)
+        }
+
+        fun preserveExistingPackId(pack: GamePack): GamePack {
+            return if (pack.packId == pid && pack.meta.id == pid) {
+                pack
+            } else {
+                GamePack(
+                    packId = pid,
+                    meta = pack.meta.copy(id = pid),
+                    termsMap = pack.terms,
+                    entriesList = pack.entries,
+                )
+            }
+        }
+
         fun buildPartialUpdate(): GamePack? {
             if (newTerms.isEmpty() && newEntries.isEmpty()) return null
             val rawPartial = JSONObject().apply {
@@ -873,7 +942,7 @@ class PackBuilder(
                 put("terms", JSONObject(newTerms as Map<*, *>))
                 put("entries", JSONArray(newEntries))
             }
-            return try {
+            val normalizedPartial = try {
                 validateAndNormalizePackData(
                     rawPartial,
                     fallbackName = displayName,
@@ -883,8 +952,11 @@ class PackBuilder(
                     isZh = isZh,
                 ).first
             } catch (_: IllegalArgumentException) {
-                null
+                return null
             }
+            if (!isFork) return preserveExistingPackId(normalizedPartial)
+            val (forkedPartial, addedT, addedE) = buildStandaloneForkPack(normalizedPartial)
+            return if (addedT > 0 || addedE > 0) forkedPartial else null
         }
 
         // Stage 2: Missing new-version proper nouns (terms)
@@ -918,8 +990,9 @@ class PackBuilder(
         s2Data.optJSONObject("terms")?.let { tObj ->
             val keys = tObj.keys()
             while (keys.hasNext()) {
-                val k = keys.next().trim()
-                val v = tObj.optString(k, "").trim()
+                val rawKey = keys.next()
+                val k = rawKey.trim()
+                val v = tObj.optString(rawKey, "").trim()
                 if (k.isNotEmpty() && v.isNotEmpty() && !oldTerms.containsKey(k)) {
                     newTerms[k] = v
                 }
@@ -1003,6 +1076,8 @@ class PackBuilder(
             updateSummary = updateSummary,
             provider = prov.provider,
             model = prov.model,
+            forked = false,
+            sourcePackId = pid,
         )
 
         if (newTerms.isEmpty() && newEntries.isEmpty()) {
@@ -1041,7 +1116,36 @@ class PackBuilder(
             return upToDateResult()
         }
 
-        val saved = gamePackManager.savePackData(normalized, mergeExisting = true)
+        if (isFork) {
+            val (forkedPack, addedT, addedE) = buildStandaloneForkPack(normalized)
+            if (addedT == 0 && addedE == 0) {
+                return upToDateResult()
+            }
+            val savedFile = gamePackManager.saveUserPack(forkedPack)
+            return PackBuildResult(
+                cancelled = false,
+                isUpdate = true,
+                upToDate = false,
+                packId = forkedPack.packId,
+                name = forkedPack.meta.name,
+                version = newVersion,
+                archetype = archetype,
+                filePath = savedFile?.absolutePath.orEmpty(),
+                termsCount = forkedPack.terms.size,
+                entriesCount = forkedPack.entries.size,
+                addedTerms = addedT,
+                addedEntries = addedE,
+                usage = usage,
+                warnings = warnings,
+                updateSummary = updateSummary,
+                provider = prov.provider,
+                model = prov.model,
+                forked = true,
+                sourcePackId = pid,
+            )
+        }
+
+        val saved = gamePackManager.savePackData(preserveExistingPackId(normalized), mergeExisting = true)
         val addedT = max(0, saved.termsCount - oldNt)
         val addedE = max(0, saved.entriesCount - oldNe)
         return PackBuildResult(
@@ -1062,17 +1166,42 @@ class PackBuilder(
             updateSummary = updateSummary,
             provider = prov.provider,
             model = prov.model,
+            forked = false,
+            sourcePackId = pid,
         )
     }
 
     companion object {
+        fun isOfficialPack(packId: String, origin: String = ""): Boolean {
+            val pid = packId.trim()
+            return pid in BUILTIN_PROTECTED_PACK_IDS ||
+                origin.trim().equals(PACK_ORIGIN_OFFICIAL, ignoreCase = true)
+        }
+
+        fun resolveForkPackIdentity(
+            sourcePackId: String,
+            sourceName: String,
+            existingIds: Set<String>,
+        ): Pair<String, String> {
+            val pid = sourcePackId.trim()
+            val name = sourceName.trim().ifEmpty { pid }
+            val baseId = "${pid}_personal"
+            if (baseId !in existingIds) {
+                return baseId to "${name}（个人版）"
+            }
+            var n = 2
+            while ("${pid}_personal_$n" in existingIds) {
+                n++
+            }
+            return "${pid}_personal_$n" to "${name}（个人版 $n）"
+        }
+
         fun defaultHttpClient(): OkHttpClient {
-            return OkHttpClient.Builder()
+            return FoxoHttpClient.baseClient.newBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(90, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
-                .connectionPool(ConnectionPool(4, 90, TimeUnit.SECONDS))
                 .build()
         }
 
@@ -1275,6 +1404,9 @@ class PackBuilder(
             }
 
             val rawArch = rawMeta?.optString("archetype", "")?.trim()?.lowercase().orEmpty()
+            val rawOrigin = rawMeta?.optString("origin", "")?.trim()?.lowercase().orEmpty()
+            val origin = if (rawOrigin == PACK_ORIGIN_OFFICIAL || rawOrigin == PACK_ORIGIN_PERSONAL) rawOrigin else ""
+            val forkedFrom = rawMeta?.optString("forked_from", "")?.trim().orEmpty()
             val meta = GamePackMeta(
                 id = packId,
                 name = displayName,
@@ -1285,6 +1417,8 @@ class PackBuilder(
                 archetype = if (rawArch in GAME_ARCHETYPES) rawArch else "",
                 source = rawMeta?.optString("source", "")?.trim().orEmpty(),
                 updatedAt = rawMeta?.optString("updated_at", "")?.trim()?.ifEmpty { todayIso() } ?: todayIso(),
+                origin = origin,
+                forkedFrom = forkedFrom,
             )
 
             val termsMap = LinkedHashMap<String, String>()

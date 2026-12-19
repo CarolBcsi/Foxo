@@ -234,8 +234,10 @@ class FrameDiffAndPipelineTest {
 
     @Test
     fun antiSelfCaptureHideRulesMatchAndroidVersionAndModes() {
-        // Android 14+ Single App -> zero-flicker, no hide
-        assertFalse(TranslationPipeline.needsAntiSelfCaptureHide(CaptureMode.SINGLE_APP, false, sdkInt = 34))
+        // Android 14+ Single App with genuine single-app projection -> zero-flicker, no hide
+        assertFalse(TranslationPipeline.needsAntiSelfCaptureHide(CaptureMode.SINGLE_APP, false, sdkInt = 34, projectionIsSingleApp = true))
+        // Android 14+ switched to Single App while projection is still full display -> MUST keep hide
+        assertTrue(TranslationPipeline.needsAntiSelfCaptureHide(CaptureMode.SINGLE_APP, false, sdkInt = 34, projectionIsSingleApp = false))
         // Android 13 Single App -> fallback needs hide
         assertTrue(TranslationPipeline.needsAntiSelfCaptureHide(CaptureMode.SINGLE_APP, false, sdkInt = 33))
         // Region with overlay above -> zero-flicker, no hide

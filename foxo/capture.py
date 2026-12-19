@@ -14,6 +14,47 @@ import numpy as np
 import mss as _mss_mod
 
 user32 = ctypes.windll.user32
+try:
+    _kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    _kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+except Exception:
+    _kernel32 = None
+
+try:
+    _advapi32 = ctypes.WinDLL('advapi32', use_last_error=True)
+    _advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    _advapi32.OpenProcessToken.restype = wintypes.BOOL
+    _advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    _advapi32.GetTokenInformation.restype = wintypes.BOOL
+except Exception:
+    _advapi32 = None
+
+try:
+    _shell32 = ctypes.WinDLL('shell32', use_last_error=True)
+    _shell32.ShellExecuteW.argtypes = [
+        wintypes.HWND,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        ctypes.c_int,
+    ]
+    _shell32.ShellExecuteW.restype = wintypes.HINSTANCE
+except Exception:
+    _shell32 = None
 
 # Win32 窗口扩展样式与防截屏常量
 GWL_EXSTYLE = -20
@@ -151,10 +192,25 @@ _tls = threading.local()
 
 
 def _get_mss():
-    if not hasattr(_tls, 'mss'):
+    sct = getattr(_tls, 'mss', None)
+    if sct is None:
         mss_cls = getattr(_mss_mod, 'MSS', _mss_mod.mss)
-        _tls.mss = mss_cls()
-    return _tls.mss
+        sct = mss_cls()
+        _tls.mss = sct
+    return sct
+
+
+def close_thread_mss():
+    """关闭并清理当前线程持有的 mss 实例，避免短命工作线程永久泄漏 Win32 GDI/DIB 句柄"""
+    sct = getattr(_tls, 'mss', None)
+    if sct is not None:
+        _tls.mss = None
+        try:
+            close_fn = getattr(sct, 'close', None)
+            if callable(close_fn):
+                close_fn()
+        except Exception:
+            pass
 
 
 _IGNORED_WINDOW_TITLES = {
@@ -473,10 +529,9 @@ def is_window_foreground(hwnd):
 def is_process_elevated() -> bool:
     """检查当前 Foxo 进程是否以管理员权限运行"""
     try:
-        shell32 = getattr(ctypes.windll, 'shell32', None)
-        if shell32 is None:
+        if _shell32 is None:
             return False
-        return bool(shell32.IsUserAnAdmin())
+        return bool(_shell32.IsUserAnAdmin())
     except Exception:
         return False
 
@@ -489,45 +544,28 @@ def is_window_process_elevated(hwnd) -> bool:
         return False
     if pid == os.getpid():
         return is_process_elevated()
-    kernel32 = getattr(ctypes.windll, 'kernel32', None)
-    advapi32 = getattr(ctypes.windll, 'advapi32', None)
-    if kernel32 is None or advapi32 is None:
+    if _kernel32 is None or _advapi32 is None:
         return False
 
     hproc = None
     htok = None
     try:
-        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-        kernel32.OpenProcess.restype = wintypes.HANDLE
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        kernel32.CloseHandle.restype = wintypes.BOOL
-        kernel32.SetLastError(0)
-        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, wintypes.DWORD(pid))
+        ctypes.set_last_error(0)
+        hproc = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, wintypes.DWORD(pid))
         if not hproc:
-            err = int(kernel32.GetLastError() or 0)
+            err = int(ctypes.get_last_error() or 0)
             return err == ERROR_ACCESS_DENIED
 
-        advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
-        advapi32.OpenProcessToken.restype = wintypes.BOOL
-        advapi32.GetTokenInformation.argtypes = [
-            wintypes.HANDLE,
-            ctypes.c_int,
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            ctypes.POINTER(wintypes.DWORD),
-        ]
-        advapi32.GetTokenInformation.restype = wintypes.BOOL
-
         tok = wintypes.HANDLE()
-        kernel32.SetLastError(0)
-        if not advapi32.OpenProcessToken(hproc, TOKEN_QUERY, ctypes.byref(tok)):
-            err = int(kernel32.GetLastError() or 0)
+        ctypes.set_last_error(0)
+        if not _advapi32.OpenProcessToken(hproc, TOKEN_QUERY, ctypes.byref(tok)):
+            err = int(ctypes.get_last_error() or 0)
             return err == ERROR_ACCESS_DENIED
         htok = tok
 
         elev = wintypes.DWORD(0)
         ret_len = wintypes.DWORD(0)
-        ok = advapi32.GetTokenInformation(
+        ok = _advapi32.GetTokenInformation(
             htok,
             TOKEN_ELEVATION_CLASS,
             ctypes.byref(elev),
@@ -540,12 +578,12 @@ def is_window_process_elevated(hwnd) -> bool:
     finally:
         try:
             if htok:
-                kernel32.CloseHandle(htok)
+                _kernel32.CloseHandle(htok)
         except Exception:
             pass
         try:
             if hproc:
-                kernel32.CloseHandle(hproc)
+                _kernel32.CloseHandle(hproc)
         except Exception:
             pass
 
@@ -553,8 +591,7 @@ def is_window_process_elevated(hwnd) -> bool:
 def relaunch_as_admin(extra_args=None) -> bool:
     """请求 UAC 提权以管理员身份重启 Foxo"""
     try:
-        shell32 = getattr(ctypes.windll, 'shell32', None)
-        if shell32 is None:
+        if _shell32 is None:
             return False
         exe = sys.executable
         tail_args = list(sys.argv[1:])
@@ -568,16 +605,7 @@ def relaunch_as_admin(extra_args=None) -> bool:
         else:
             params = subprocess.list2cmdline(['-m', 'foxo'] + tail_args)
         cwd = os.getcwd()
-        shell32.ShellExecuteW.argtypes = [
-            wintypes.HWND,
-            wintypes.LPCWSTR,
-            wintypes.LPCWSTR,
-            wintypes.LPCWSTR,
-            wintypes.LPCWSTR,
-            ctypes.c_int,
-        ]
-        shell32.ShellExecuteW.restype = wintypes.HINSTANCE
-        ret = shell32.ShellExecuteW(None, 'runas', exe, params, cwd, 1)
+        ret = _shell32.ShellExecuteW(None, 'runas', exe, params, cwd, 1)
         return int(ret or 0) > 32
     except Exception:
         return False

@@ -46,6 +46,9 @@ class OverlayManager(
     private var currentSettings: FoxoSettings = FoxoSettings()
     private var overlayVisible: Boolean = true
 
+    @Volatile
+    private var captureSuppressed: Boolean = false
+
     private var translationView: TranslationOverlayView? = null
     private var translationParams: WindowManager.LayoutParams? = null
 
@@ -98,7 +101,7 @@ class OverlayManager(
                 safeUpdateLayout(view, params)
             }
             view.setItems(items, currentSettings)
-            view.visibility = if (overlayVisible && items.isNotEmpty()) View.VISIBLE else View.GONE
+            view.visibility = if (!captureSuppressed && overlayVisible && items.isNotEmpty()) View.VISIBLE else View.GONE
         }
     }
 
@@ -116,7 +119,15 @@ class OverlayManager(
             overlayVisible = visible
             floatingLogoController.setOverlayHidden(!visible)
             val view = translationView ?: return@runOnMain
-            view.visibility = if (visible && view.hasItems()) View.VISIBLE else View.GONE
+            view.visibility = if (!captureSuppressed && visible && view.hasItems()) View.VISIBLE else View.GONE
+        }
+    }
+
+    fun setTemporarilySuppressedForCapture(suppressed: Boolean) {
+        runOnMain {
+            captureSuppressed = suppressed
+            val view = translationView ?: return@runOnMain
+            view.visibility = if (!suppressed && overlayVisible && view.hasItems()) View.VISIBLE else View.GONE
         }
     }
 

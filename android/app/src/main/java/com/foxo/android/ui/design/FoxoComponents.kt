@@ -27,7 +27,6 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -44,6 +43,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -62,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -613,7 +615,7 @@ fun FoxoSegmentedControl(
     val radius = 12.dp
     val pad = if (height <= 36.dp) 3.dp else 4.dp
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
@@ -1593,7 +1595,9 @@ fun FoxoDropdownModal(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(FoxoColors.TextPrimary.copy(alpha = 0.28f * alphaAnim.value.coerceIn(0f, 1f)))
+                .drawBehind {
+                    drawRect(FoxoColors.TextPrimary.copy(alpha = 0.28f * alphaAnim.value.coerceIn(0f, 1f)))
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(onTap = { dismissWithAnimation() })
                 }
@@ -1636,13 +1640,14 @@ fun FoxoDropdownModal(
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    options.forEach { (key, label) ->
+                    items(
+                        items = options,
+                        key = { it.first },
+                    ) { (key, label) ->
                         val isActive = key == selectedKey
                         val rowInteraction = remember { MutableInteractionSource() }
                         val rowPressed by rowInteraction.collectIsPressedAsState()
@@ -2013,7 +2018,9 @@ fun FoxoDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(FoxoColors.TextPrimary.copy(alpha = 0.30f * alphaAnim.value.coerceIn(0f, 1f)))
+                .drawBehind {
+                    drawRect(FoxoColors.TextPrimary.copy(alpha = 0.30f * alphaAnim.value.coerceIn(0f, 1f)))
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(onTap = { dismissWithAnimation() })
                 }

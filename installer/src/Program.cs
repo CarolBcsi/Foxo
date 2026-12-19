@@ -40,7 +40,7 @@ namespace FoxoSetup
                 if (isUninstall)
                 {
                     string targetDir = !string.IsNullOrWhiteSpace(args.DirOverride)
-                        ? args.DirOverride.Trim().TrimEnd('\\')
+                        ? PackageExtractor.NormalizeDirPath(args.DirOverride)
                         : ResolveUninstallDir(selfExe);
                     PackageExtractor.Uninstall(targetDir, false, null, null);
                     PackageExtractor.ScheduleSelfDelete(targetDir);
@@ -48,7 +48,7 @@ namespace FoxoSetup
                 }
 
                 string installDir = !string.IsNullOrWhiteSpace(args.DirOverride)
-                    ? args.DirOverride.Trim().TrimEnd('\\')
+                    ? PackageExtractor.NormalizeDirPath(args.DirOverride)
                     : PackageExtractor.ReadPreviousInstallDir();
 
                 bool isLegacy = PackageExtractor.DetectLegacySingleFileMigration(selfExe);

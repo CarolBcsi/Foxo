@@ -82,19 +82,21 @@ def sample_box_style(img_rgb, box):
     if pixels.size == 0:
         return default_style
 
-    # 若外环方差过大（如紧窄胶囊按钮溢出到反差背景），补采四角内边距像素并取更一致簇的中位数
-    if pixels.shape[0] >= 4 and float(np.std(pixels)) > 48.0:
-        cw = max(1, min(6, (x2 - x1) // 6))
-        ch = max(1, min(4, (y2 - y1) // 4))
-        corners = [
-            img_rgb[y1:y1 + ch, x1:x1 + cw, :3].reshape(-1, 3),
-            img_rgb[y1:y1 + ch, max(x1, x2 - cw):x2, :3].reshape(-1, 3),
-            img_rgb[max(y1, y2 - ch):y2, x1:x1 + cw, :3].reshape(-1, 3),
-            img_rgb[max(y1, y2 - ch):y2, max(x1, x2 - cw):x2, :3].reshape(-1, 3),
-        ]
-        inner_px = np.concatenate([c for c in corners if c.size > 0], axis=0)
-        if inner_px.size > 0 and float(np.std(inner_px)) < float(np.std(pixels)):
-            pixels = inner_px
+    # 若外环通道内方差过大（如紧窄胶囊按钮溢出到反差背景），补采四角内边距像素并取更一致簇的中位数
+    if pixels.shape[0] >= 4:
+        outer_std = float(np.std(pixels, axis=0).mean())
+        if outer_std > 48.0:
+            cw = max(1, min(6, (x2 - x1) // 6))
+            ch = max(1, min(4, (y2 - y1) // 4))
+            corners = [
+                img_rgb[y1:y1 + ch, x1:x1 + cw, :3].reshape(-1, 3),
+                img_rgb[y1:y1 + ch, max(x1, x2 - cw):x2, :3].reshape(-1, 3),
+                img_rgb[max(y1, y2 - ch):y2, x1:x1 + cw, :3].reshape(-1, 3),
+                img_rgb[max(y1, y2 - ch):y2, max(x1, x2 - cw):x2, :3].reshape(-1, 3),
+            ]
+            inner_px = np.concatenate([c for c in corners if c.size > 0], axis=0)
+            if inner_px.size > 0 and float(np.std(inner_px, axis=0).mean()) < outer_std:
+                pixels = inner_px
 
     med = np.median(pixels, axis=0)
     r, g, b = int(med[0]), int(med[1]), int(med[2])

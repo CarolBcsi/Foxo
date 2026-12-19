@@ -131,7 +131,7 @@ fun OnboardingWizard(
                 .weight(1f),
         ) { currentStep ->
             when (currentStep) {
-                0 -> OnboardingStepWelcome(strings = strings)
+                0 -> OnboardingStepWelcome(settings = settings, strings = strings)
                 1 -> OnboardingStepPermissions(
                     permissions = permissions,
                     strings = strings,
@@ -180,7 +180,10 @@ fun OnboardingWizard(
 }
 
 @Composable
-private fun OnboardingStepWelcome(strings: FoxoStrings) {
+private fun OnboardingStepWelcome(
+    settings: FoxoSettings,
+    strings: FoxoStrings,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -225,7 +228,7 @@ private fun OnboardingStepWelcome(strings: FoxoStrings) {
         FoxoCascadeItem(index = 2, triggerKey = "ob_0", onlyOnce = true) {
             GestureSummaryCard(
                 badge = "2",
-                title = strings.gestureHoldTitle,
+                title = String.format(Locale.US, strings.gestureHoldTitleFmt, settings.longPressMs / 1000.0),
                 description = strings.gestureHoldDesc,
             )
         }

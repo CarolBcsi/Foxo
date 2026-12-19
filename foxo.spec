@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for Foxo v0.6.0 (--onedir 目录打包，供安装程序固实压缩)"""
+"""PyInstaller spec for Foxo v0.7.0 (--onedir 目录打包，供安装程序固实压缩)"""
 
 import os
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
@@ -27,6 +27,7 @@ data_jsons = []
 _data_root = os.path.join(PROJ, 'data')
 if os.path.isdir(_data_root):
     for _root, _dirs, _files in os.walk(_data_root):
+        _dirs[:] = [d for d in _dirs if not d.startswith('.')]
         _rel_dir = os.path.relpath(_root, PROJ)
         for _fname in _files:
             if _fname.endswith('.json'):

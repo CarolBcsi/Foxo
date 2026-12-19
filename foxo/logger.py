@@ -11,6 +11,7 @@ import platform
 import re
 import sys
 import threading
+import time
 import traceback
 import zipfile
 
@@ -28,14 +29,21 @@ LOG_MAX_TOTAL_BYTES = 20 * 1024 * 1024      # 总日志体积兜底上限 20 MB
 # 常见密钥/凭据脱敏正则（导出日志供用户上传排查问题时强制脱敏）
 _RE_BEARER = re.compile(r'(Bearer\s+)[A-Za-z0-9._\-+/=]{6,}', re.IGNORECASE)
 _RE_SK_KEY = re.compile(r'\bsk-[A-Za-z0-9_\-]{8,}\b')
+_RE_GEMINI_KEY = re.compile(r'\bAIza[0-9A-Za-z_\-]{20,}\b')
+_RE_XAI_KEY = re.compile(r'\bxai-[0-9A-Za-z_\-]{12,}\b')
+_RE_DEEPL_KEY = re.compile(
+    r'\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}:fx\b'
+)
 _RE_KV_SECRET = re.compile(
-    r'(["\']?(?:api[_-]?key|secret|authorization|access[_-]?token|refresh[_-]?token|password|passwd|token)["\']?'
+    r'(["\']?(?:x-api-key|api[_-]?key|app[_-]?id|appid|app[_-]?secret|app[_-]?key|secret|authorization|'
+    r'deepl-auth-key|access[_-]?token|refresh[_-]?token|password|passwd|token)["\']?'
     r'\s*[:=]\s*["\']?)([^"\'\s,;&}\]]{4,})(["\']?)',
     re.IGNORECASE,
 )
 
 _SENSITIVE_CFG_KEYS = {
-    'api_key', 'apikey', 'secret', 'appid', 'token', 'password', 'passwd', 'email',
+    'api_key', 'apikey', 'x-api-key', 'secret', 'appid', 'app_id', 'app_secret', 'app_key',
+    'token', 'password', 'passwd', 'email', 'authorization',
 }
 
 
@@ -172,6 +180,9 @@ def sanitize_log_text(text: str) -> str:
         return ''
     out = _RE_BEARER.sub(r'\1[REDACTED]', text)
     out = _RE_SK_KEY.sub('sk-[REDACTED]', out)
+    out = _RE_GEMINI_KEY.sub('AIza[REDACTED]', out)
+    out = _RE_XAI_KEY.sub('xai-[REDACTED]', out)
+    out = _RE_DEEPL_KEY.sub('[REDACTED]:fx', out)
     out = _RE_KV_SECRET.sub(r'\1[REDACTED]\3', out)
     return out
 
@@ -188,7 +199,7 @@ def sanitize_config_snapshot(cfg: dict | None) -> dict:
                 k_low = str(k).lower()
                 is_sensitive = (
                     k_low in _SENSITIVE_CFG_KEYS
-                    or any(tok in k_low for tok in ('api_key', 'apikey', 'secret', 'token', 'password'))
+                    or any(tok in k_low for tok in ('api_key', 'apikey', 'secret', 'token', 'password', 'appid'))
                 )
                 if is_sensitive and isinstance(v, str):
                     cleaned[k] = '<REDACTED>' if v.strip() else ''
@@ -197,6 +208,8 @@ def sanitize_config_snapshot(cfg: dict | None) -> dict:
             return cleaned
         if isinstance(obj, list):
             return [_scrub(item) for item in obj]
+        if isinstance(obj, str):
+            return sanitize_log_text(obj)
         return copy.deepcopy(obj)
 
     return _scrub(cfg)
@@ -226,7 +239,7 @@ def export_logs_zip(
             'size_text': stats['size_text'],
             'max_files': stats['max_files'],
         },
-        'extra_info': copy.deepcopy(extra_info) if isinstance(extra_info, dict) else {},
+        'extra_info': sanitize_config_snapshot(extra_info) if isinstance(extra_info, dict) else {},
         'config': sanitize_config_snapshot(config if config_snapshot is None else config_snapshot),
     }
 
@@ -262,14 +275,13 @@ def export_logs_zip(
 
 
 class _TeeStream:
-    """线程安全的 stdout/stderr 双向镜像流：保留控制台输出并同步写入日志文件"""
+    """线程安全的 stdout/stderr 双向镜像流：保留控制台输出并按线程独立缓冲写入日志文件"""
 
     def __init__(self, orig_stream, manager: '_LogManager', tag: str):
         self._orig = orig_stream
         self._manager = manager
         self._tag = tag
-        self._buf = ''
-        self._buf_lock = threading.Lock()
+        self._tls = threading.local()
         self.encoding = getattr(orig_stream, 'encoding', None) or 'utf-8'
 
     def write(self, data):
@@ -282,12 +294,12 @@ class _TeeStream:
                 pass
         if not data:
             return 0
+        buf = getattr(self._tls, 'buf', '') + data
         lines_to_log = []
-        with self._buf_lock:
-            self._buf += data
-            while '\n' in self._buf:
-                line, self._buf = self._buf.split('\n', 1)
-                lines_to_log.append(line.rstrip('\r'))
+        while '\n' in buf:
+            line, buf = buf.split('\n', 1)
+            lines_to_log.append(line.rstrip('\r'))
+        self._tls.buf = buf
         for line in lines_to_log:
             if line:
                 self._manager.write_line(self._tag, line)
@@ -299,13 +311,12 @@ class _TeeStream:
                 self._orig.flush()
             except Exception:
                 pass
-        pending = ''
-        with self._buf_lock:
-            if self._buf:
-                pending = self._buf.rstrip('\r\n')
-                self._buf = ''
+        pending = getattr(self._tls, 'buf', '')
         if pending:
-            self._manager.write_line(self._tag, pending)
+            self._tls.buf = ''
+            pending = pending.rstrip('\r\n')
+            if pending:
+                self._manager.write_line(self._tag, pending)
         self._manager.flush()
 
     def isatty(self):
@@ -349,6 +360,7 @@ class _LogManager:
         self._fp = None
         self._current_path: str | None = None
         self._current_bytes: int = 0
+        self._last_flush_mono: float = 0.0
         self._session_prefix: str = ''
         self._roll_index: int = 0
         self._orig_stdout = None
@@ -477,7 +489,10 @@ class _LogManager:
                     return
             try:
                 self._fp.write(formatted)
-                self._fp.flush()
+                now_mono = time.monotonic()
+                if tag in ('ERR', 'EXC', 'ERROR', 'CRITICAL') or (now_mono - self._last_flush_mono) >= 0.25:
+                    self._fp.flush()
+                    self._last_flush_mono = now_mono
                 self._current_bytes += byte_len
             except Exception:
                 pass

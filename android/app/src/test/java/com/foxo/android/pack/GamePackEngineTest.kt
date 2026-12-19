@@ -1,6 +1,7 @@
 package com.foxo.android.pack
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -136,6 +137,73 @@ class GamePackEngineTest {
             assertEquals("imported_game", importedPack.packId)
             assertEquals(2, count)
             assertEquals("火球术", manager.lookupGlossaryExact("ファイア", "imported_game"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun importAndDeleteRejectPathTraversalAndProtectedBuiltinOverwrite() {
+        val tempDir = Files.createTempDirectory("foxo_pack_sec_test").toFile()
+        try {
+            val manager = GamePackManager.fromRawPacks(emptyMap(), emptyMap(), userPacksDir = tempDir)
+
+            val traversalJson = """
+                {
+                  "meta": {"id": "../../evil_escape", "name": "Evil"},
+                  "terms": {"A": "B"},
+                  "entries": []
+                }
+            """.trimIndent()
+            var threwTraversal = false
+            try {
+                manager.importPackFromJson(traversalJson)
+            } catch (_: IllegalArgumentException) {
+                threwTraversal = true
+            }
+            assertTrue(threwTraversal)
+
+            val builtinOverwriteJson = """
+                {
+                  "meta": {"id": "azur_promilia", "name": "Spoof"},
+                  "terms": {"A": "B"},
+                  "entries": []
+                }
+            """.trimIndent()
+            var threwBuiltin = false
+            try {
+                manager.importPackFromJson(builtinOverwriteJson)
+            } catch (_: IllegalArgumentException) {
+                threwBuiltin = true
+            }
+            assertTrue(threwBuiltin)
+
+            assertFalse(manager.deleteCustomPack("../../evil_escape"))
+            assertFalse(manager.deleteCustomPack("azur_promilia"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun importPackFromJsonNormalizesUppercaseAndCjkFallbackId() {
+        val tempDir = Files.createTempDirectory("foxo_pack_fallback_test").toFile()
+        try {
+            val manager = GamePackManager.fromRawPacks(emptyMap(), emptyMap(), userPacksDir = tempDir)
+            val noIdJson = """
+                {
+                  "meta": {"name": "Umamusume", "version": "1.0.0"},
+                  "terms": {"ウマ娘": "赛马娘"},
+                  "entries": []
+                }
+            """.trimIndent()
+            val (upperPack, count1) = manager.importPackFromJson(noIdJson, fallbackPackId = "Umamusume")
+            assertEquals("umamusume", upperPack.packId)
+            assertEquals(1, count1)
+
+            val (cjkPack, count2) = manager.importPackFromJson(noIdJson, fallbackPackId = "赛马娘")
+            assertTrue(cjkPack.packId.matches(Regex("^[a-z0-9][a-z0-9_-]{0,63}$")))
+            assertEquals(1, count2)
         } finally {
             tempDir.deleteRecursively()
         }

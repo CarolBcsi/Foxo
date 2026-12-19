@@ -806,38 +806,43 @@ class GamePackManager:
             self.references_dir = os.path.join(os.path.dirname(self.packs_dir), 'references')
         else:
             self.references_dir = REFERENCES_DIR
+        self._lock = threading.RLock()
         self._packs = {}
         self._references_cache = {}
         self.reload()
 
     def reload(self):
-        self._packs.clear()
-        self._references_cache.clear()
-        if not os.path.isdir(self.packs_dir):
-            return
-        for fname in sorted(os.listdir(self.packs_dir)):
-            if not fname.endswith('.json'):
-                continue
-            fpath = os.path.join(self.packs_dir, fname)
-            pack_id = os.path.splitext(fname)[0]
-            try:
-                with open(fpath, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                self._packs[pack_id] = GamePack(pack_id, data, file_path=fpath)
-            except Exception as e:
-                print(f'[GamePack] 加载 {fname} 失败: {e}')
+        new_packs = {}
+        if os.path.isdir(self.packs_dir):
+            for fname in sorted(os.listdir(self.packs_dir)):
+                if not fname.endswith('.json'):
+                    continue
+                fpath = os.path.join(self.packs_dir, fname)
+                pack_id = os.path.splitext(fname)[0]
+                try:
+                    with open(fpath, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                    new_packs[pack_id] = GamePack(pack_id, data, file_path=fpath)
+                except Exception as e:
+                    print(f'[GamePack] 加载 {fname} 失败: {e}')
+        with self._lock:
+            self._packs = new_packs
+            self._references_cache.clear()
 
     def list_packs(self):
         """返回 [(pack_id, display_name, terms_count, entries_count), ...]"""
+        with self._lock:
+            items = list(self._packs.items())
         return [
             (pid, p.name, len(p.terms), len(p.entries))
-            for pid, p in self._packs.items()
+            for pid, p in items
         ]
 
     def get_pack(self, pack_id):
         if not pack_id or pack_id == 'none':
             return None
-        return self._packs.get(pack_id)
+        with self._lock:
+            return self._packs.get(pack_id)
 
     def get_active_pack(self):
         from foxo.config import config
@@ -870,8 +875,10 @@ class GamePackManager:
         empty = {'meta': {}, 'items': []}
         if not pack_id or pack_id in ('none', '__global__'):
             return empty
-        if pack_id in self._references_cache:
-            return self._references_cache[pack_id]
+        with self._lock:
+            cached = self._references_cache.get(pack_id)
+        if cached is not None:
+            return cached
         fpath = os.path.join(self.references_dir, f'{pack_id}.json')
         if not os.path.isfile(fpath):
             return empty
@@ -884,7 +891,8 @@ class GamePackManager:
                 'meta': data.get('meta') if isinstance(data.get('meta'), dict) else {},
                 'items': data.get('items') if isinstance(data.get('items'), list) else [],
             }
-            self._references_cache[pack_id] = res
+            with self._lock:
+                self._references_cache[pack_id] = res
             return res
         except Exception as e:
             print(f'[GamePack] 加载参考库 {pack_id}.json 失败: {e}')

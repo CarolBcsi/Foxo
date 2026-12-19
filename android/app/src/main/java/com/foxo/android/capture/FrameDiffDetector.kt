@@ -47,6 +47,25 @@ object FrameDiffDetector {
         if (w <= 0 || h <= 0) {
             return FrameHash(0, 0, IntArray(0))
         }
+        // Downscale directly to HASH_SIZE x HASH_SIZE (~16 KB) instead of allocating a full-screen IntArray.
+        if (w > HASH_SIZE || h > HASH_SIZE) {
+            val scaled = Bitmap.createScaledBitmap(bitmap, HASH_SIZE, HASH_SIZE, true)
+            return try {
+                val pixels = IntArray(HASH_SIZE * HASH_SIZE)
+                scaled.getPixels(pixels, 0, HASH_SIZE, 0, 0, HASH_SIZE, HASH_SIZE)
+                val out = IntArray(HASH_SIZE * HASH_SIZE)
+                for (i in pixels.indices) {
+                    val argb = pixels[i]
+                    val r = (argb ushr 16) and 0xFF
+                    val g = (argb ushr 8) and 0xFF
+                    val b = argb and 0xFF
+                    out[i] = (77 * r + 150 * g + 29 * b) ushr 8
+                }
+                FrameHash(HASH_SIZE, HASH_SIZE, out)
+            } finally {
+                if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
+            }
+        }
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         return computeHash(pixels, w, h)

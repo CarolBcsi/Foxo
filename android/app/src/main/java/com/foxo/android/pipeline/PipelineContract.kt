@@ -1,6 +1,7 @@
 package com.foxo.android.pipeline
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import com.foxo.android.capture.ScreenCaptureService
 import com.foxo.android.config.CaptureMode
 import com.foxo.android.config.FoxoSettings
@@ -20,6 +21,7 @@ enum class FloatingState {
     AUTO_RUNNING,
 }
 
+@Immutable
 data class OverlayRenderItem(
     val x1: Float,
     val y1: Float,
@@ -33,6 +35,7 @@ data class OverlayRenderItem(
     val style: BoxColorStyle,
 )
 
+@Immutable
 data class RuntimeSnapshot(
     val serviceRunning: Boolean = false,
     val floatingState: FloatingState = FloatingState.IDLE,
@@ -43,6 +46,7 @@ data class RuntimeSnapshot(
     val lastTotalMs: Int? = null,
     val lastItemCount: Int = 0,
     val lastError: String = "",
+    val configRevision: Long = 0L,
 )
 
 interface OverlayActions {
@@ -63,6 +67,10 @@ object FoxoServiceBridge {
 
     internal fun bindService(service: ScreenCaptureService?) {
         serviceRef.set(service)
+    }
+
+    internal fun unbindService(service: ScreenCaptureService) {
+        serviceRef.compareAndSet(service, null)
     }
 
     internal fun updateSnapshot(transform: (RuntimeSnapshot) -> RuntimeSnapshot) {

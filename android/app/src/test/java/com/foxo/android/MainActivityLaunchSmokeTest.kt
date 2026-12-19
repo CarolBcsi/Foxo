@@ -99,11 +99,18 @@ class MainActivityLaunchSmokeTest {
         findFirstMatchingNode("翻译源", "Translation").performClick()
         composeRule.waitForIdle()
 
-        // Navigate to Packs tab
+        // Navigate to Packs tab and exercise all 3 sub-tabs (Installed / Online / Create)
         findFirstMatchingNode("词库", "Packs").performClick()
         composeRule.waitForIdle()
-        findFirstMatchingNode("AI 制作专属词库包", "AI Game Pack Builder").performScrollTo().assertIsDisplayed()
         findFirstMatchingNode("已加载词库包", "Loaded Game Packs").performScrollTo().assertIsDisplayed()
+
+        findFirstMatchingNode("在线词库", "Online Packs").performClick()
+        composeRule.waitForIdle()
+        findFirstMatchingNode("自定义词库源", "Custom Pack Source").performScrollTo().assertIsDisplayed()
+
+        findFirstMatchingNode("制作词库", "Create Pack").performClick()
+        composeRule.waitForIdle()
+        findFirstMatchingNode("AI 制作专属词库包", "AI Game Pack Builder").performScrollTo().assertIsDisplayed()
         assertTrue(
             "Android Packs screen must not contain external AI coding tool prompts",
             composeRule.onAllNodesWithText("AI 编程工具", substring = true).fetchSemanticsNodes().isEmpty(),

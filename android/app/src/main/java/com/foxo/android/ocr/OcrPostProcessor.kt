@@ -56,6 +56,14 @@ object OcrPostProcessor {
     private val RE_STAT_DELTA_LINE = Regex(
         """^[^。、，,.!！?？]{2,16}[+\-＋－]\s*\d+(?:\.\d+)?[%％]?$"""
     )
+    private val RE_BAD_ZERO_TRANS = Regex("""(?<![\d.])0{4,}""")
+    private val RE_ROW_CONT_START = Regex(
+        """^(?:[\u3041-\u3096]|[。、，．！？!?,.;:：；)）\]】%％]|[(（]\d|\([^()]{1,16}\)|（[^（）]{1,16}）|[+\-＋－]\s*\d)"""
+    )
+    private val RE_KEYCAP_NAME = Regex(
+        """^(?:F(?:[1-9]|1[0-2])|ESC|TAB|ALT|CTRL|SHIFT|SPACE|ENTER|CAPS|DEL|INS|HOME|END|PGUP|PGDN|LMB|RMB|MMB)$""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val CHINESE_PHRASES = listOf(
         "我的", "你的", "他的", "她的", "是的", "好的", "可以", "不要", "没有",
@@ -66,7 +74,11 @@ object OcrPostProcessor {
     private val MS932_CHARSET: Charset? = try {
         Charset.forName("MS932")
     } catch (_: Exception) {
-        null
+        try {
+            Charset.forName("Shift_JIS")
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun tightenBox(box: OcrBox): OcrBox {
@@ -181,6 +193,42 @@ object OcrPostProcessor {
         return false
     }
 
+    private fun countLangChars(text: String, lang: String): Int = when (lang) {
+        "zh-CN" -> RE_CHINESE.findAll(text).count()
+        "en" -> RE_ENGLISH.findAll(text).count()
+        "ja" -> RE_JAPANESE_FULL.findAll(text).count()
+        "ko" -> RE_KOREAN.findAll(text).count()
+        else -> text.length
+    }
+
+    fun isRedundantIdenticalTranslation(
+        origText: String?,
+        translated: String?,
+        srcLang: String = "ja",
+        destLang: String = "zh-CN",
+    ): Boolean {
+        if (origText.isNullOrBlank() || translated.isNullOrBlank() || srcLang == destLang) return false
+        if (RE_KANA.containsMatchIn(translated)) return false
+        val nOrig = normalizeOcrText(origText)
+        val nTrans = normalizeOcrText(translated)
+        return nOrig.isNotEmpty() && nOrig == nTrans
+    }
+
+    fun isUntranslatedEcho(
+        origText: String?,
+        translated: String?,
+        srcLang: String = "ja",
+        destLang: String = "zh-CN",
+    ): Boolean {
+        val transS = translated?.trim().orEmpty()
+        if (transS.isEmpty()) return true
+        if (RE_BAD_ZERO_TRANS.containsMatchIn(transS)) return true
+        if (srcLang != destLang && transS == origText?.trim().orEmpty()) {
+            if (RE_KANA.containsMatchIn(transS)) return true
+        }
+        return false
+    }
+
     fun shouldTranslate(
         text: String?,
         srcLang: String = "ja",
@@ -191,7 +239,15 @@ object OcrPostProcessor {
         val stripped = text?.trim().orEmpty()
         if (stripped.isEmpty()) return false
         if (filterUrlMeaningless && isUrlOrMeaningless(stripped)) return false
-        if (stripped.length < 2) return fastGlossaryHit
+        val total = stripped.length
+        if (total < 2) return fastGlossaryHit
+
+        if (srcLang == "auto") {
+            if (RE_KANA.containsMatchIn(stripped) || RE_KOREAN.containsMatchIn(stripped)) return true
+            val destCount = countLangChars(stripped, destLang)
+            if (destCount > 0 && destCount >= max(1, (total * 0.3).toInt())) return false
+            return true
+        }
 
         if (srcLang == "ja" && destLang == "zh-CN") {
             if (RE_FOOTER_COPYRIGHT.containsMatchIn(stripped)) return false
@@ -208,10 +264,11 @@ object OcrPostProcessor {
             return true
         }
 
-        if (srcLang == "auto") {
-            if (RE_KANA.containsMatchIn(stripped) || RE_KOREAN.containsMatchIn(stripped)) return true
-            return true
-        }
+        val srcCount = countLangChars(stripped, srcLang)
+        val destCount = countLangChars(stripped, destLang)
+        if (destCount > 0 && destCount >= max(1, srcCount)) return false
+        if (srcCount == 0 && destCount == 0) return false
+        if (total > 0 && (srcCount.toDouble() / total.toDouble()) < 0.2 && srcCount < 2) return false
         return true
     }
 
@@ -220,7 +277,31 @@ object OcrPostProcessor {
         return hasTm && !RE_KANA.containsMatchIn(s) && RE_ENGLISH.findAll(s).count() >= 4
     }
 
-    fun mergeSameRowFragments(items: List<OcrBox>): List<OcrBox> {
+    private fun isStandaloneKeycapFragment(prevRow: OcrBox, curItem: OcrBox, gapX: Float): Boolean {
+        val prevT = prevRow.text.trim()
+        val curT = curItem.text.trim()
+        if (prevT.length < 2 || curT.isEmpty()) return false
+        val lastCh = prevT.last()
+        if (!(RE_JAPANESE_FULL.matches(lastCh.toString()) || lastCh in "）)]】」』")) return false
+        if (!RE_JAPANESE_FULL.containsMatchIn(prevT)) return false
+        if (RE_KEYCAP_NAME.matches(curT)) return true
+        val curW = max(1f, curItem.width)
+        val curH = max(1f, curItem.height)
+        val prevH = max(1f, prevRow.height)
+        val minH = min(curH, prevH)
+        if (curT.length == 1 && curT[0] in 'A'..'Z') {
+            return gapX >= max(3f, minH * 0.15f) || curW >= minH * 0.85f || curH >= prevH * 1.15f
+        }
+        if (curT.length == 1 && curT[0].isDigit()) {
+            return gapX >= -2f && curW >= minH * 0.90f
+        }
+        return false
+    }
+
+    fun mergeSameRowFragments(
+        items: List<OcrBox>,
+        isGlossaryHit: ((String) -> Boolean)? = null,
+    ): List<OcrBox> {
         if (items.size <= 1) return items
         val valid = items.filter { it.text.isNotBlank() }
             .sortedWith(compareBy<OcrBox> { it.x1 }.thenBy { it.cy })
@@ -239,7 +320,40 @@ object OcrPostProcessor {
                 if (cyDiff > minH * 0.40f) continue
                 if (abs(it.height - r.height) / maxH > 0.40f) continue
                 val gapX = it.x1 - r.x2
-                if (gapX < -minH * 0.85f || gapX > maxH * 0.75f) continue
+                if (gapX < -minH * 0.85f || gapX > maxH * 0.50f) continue
+                if (isStandaloneKeycapFragment(r, it, gapX)) continue
+                if (gapX >= max(3f, maxH * 0.15f)) {
+                    val prevT = r.text.trim()
+                    val curT = it.text.trim()
+                    if (!RE_ROW_CONT_START.containsMatchIn(curT)) {
+                        if (prevT.length <= 6 && curT.length <= 6 &&
+                            (isGlossaryHit?.invoke(prevT) == true || isGlossaryHit?.invoke(curT) == true)
+                        ) {
+                            continue
+                        }
+                        if (gapX >= max(3.5f, maxH * 0.18f) &&
+                            prevT.length in 2..4 && curT.length in 2..4
+                        ) {
+                            continue
+                        }
+                    }
+                }
+                if (gapX > maxH * 0.25f) {
+                    val prevT = r.text.trim()
+                    val curT = it.text.trim()
+                    val isCont = RE_ROW_CONT_START.containsMatchIn(curT)
+                    if (!isCont) {
+                        if (prevT.length <= 6 && isGlossaryHit?.invoke(prevT) == true) continue
+                        if (prevT.length <= 6 && curT.length <= 6) continue
+                        if (prevT.isNotEmpty() && prevT.last() in "。！？.!?」』】") continue
+                        if (prevT.length < 8) continue
+                    } else if (
+                        prevT.isNotEmpty() && prevT.last() in "。！？.!?」』】" &&
+                        curT.isNotEmpty() && curT[0] !in "。、，．！？!?,.;:：；)）]】%％(（"
+                    ) {
+                        continue
+                    }
+                }
                 val gapAbs = abs(gapX)
                 if (cyDiff < bestCyDiff || (cyDiff == bestCyDiff && gapAbs < bestGapAbs)) {
                     bestCyDiff = cyDiff
@@ -361,9 +475,38 @@ object OcrPostProcessor {
             return true
         }
 
-        val groups = ArrayList<MutableList<OcrBox>>()
-        for (line in linesSorted) {
-            var bestGroup: MutableList<OcrBox>? = null
+        val rightAlignedStack = HashSet<Int>()
+        if (linesSorted.size >= 3) {
+            for (i in linesSorted.indices) {
+                val li = linesSorted[i]
+                if (isBulletStart(li.text)) continue
+                var rSame = 0
+                var rJaggedLeft = 0
+                var lSame = 0
+                for (j in linesSorted.indices) {
+                    if (i == j) continue
+                    val lj = linesSorted[j]
+                    if (isBulletStart(lj.text)) continue
+                    val maxH = max(li.height, lj.height)
+                    val hAvgIj = (li.height + lj.height) / 2f
+                    if (hAvgIj <= 0f || abs(li.height - lj.height) / max(1f, hAvgIj) > sizeDiffMax) continue
+                    if (abs(li.cy - lj.cy) > maxH * 10f) continue
+                    if (min(li.x2, lj.x2) <= max(li.x1, lj.x1)) continue
+                    if (abs(li.x1 - lj.x1) <= max(12f, maxH * 0.55f)) lSame++
+                    if (abs(li.x2 - lj.x2) <= max(12f, maxH * 0.55f)) {
+                        rSame++
+                        if (abs(li.x1 - lj.x1) >= max(14f, maxH * 0.65f)) rJaggedLeft++
+                    }
+                }
+                if (rSame >= 2 && rJaggedLeft >= 2 && rJaggedLeft > lSame) {
+                    rightAlignedStack.add(i)
+                }
+            }
+        }
+
+        val groups = ArrayList<MutableList<Pair<Int, OcrBox>>>()
+        for ((lineIdx, line) in linesSorted.withIndex()) {
+            var bestGroup: MutableList<Pair<Int, OcrBox>>? = null
             var bestGapAbs = Float.MAX_VALUE
             var bestNegOverlap = Float.MAX_VALUE
             var bestIndent = Float.MAX_VALUE
@@ -372,7 +515,7 @@ object OcrPostProcessor {
             val lineLower = line.text.trimStart().firstOrNull()?.let { it in 'a'..'z' } == true
 
             for (grp in groups) {
-                val prev = grp.last()
+                val (prevIdx, prev) = grp.last()
                 val hAvg = (prev.height + line.height) / 2f
                 if (hAvg <= 0f) continue
                 val lineGap = line.y1 - prev.y2
@@ -389,6 +532,17 @@ object OcrPostProcessor {
                 if (isStackedShortLabelGap(prev, line, relGap)) continue
                 if (endsWithSentence(prev.text) && !lineLower) continue
                 if (prev.width <= line.width * 0.65f && (line.x1 - prev.x1) >= hAvg * 0.45f) continue
+                if (prevIdx in rightAlignedStack && lineIdx in rightAlignedStack) continue
+                val dx1 = line.x1 - prev.x1
+                val dx2 = line.x2 - prev.x2
+                val rightEdgeAligned = abs(dx2) <= max(10f, hAvg * 0.45f)
+                val prevBullet = isBulletStart(prev.text)
+                if (rightEdgeAligned) {
+                    if (dx1 >= max(10f, hAvg * 0.45f) && !prevBullet) continue
+                    if (-dx1 >= max(9f, hAvg * 0.40f) && prev.text.trim().length < 10) continue
+                } else if (!prevBullet && dx1 >= max(10f, hAvg * 0.55f)) {
+                    if (abs(line.cx - prev.cx) > max(14f, hAvg * 0.55f)) continue
+                }
                 if (!textCompatible(prev.text, line.text)) continue
 
                 val gapAbs = abs(lineGap)
@@ -406,25 +560,26 @@ object OcrPostProcessor {
             }
 
             if (bestGroup != null) {
-                bestGroup.add(line)
+                bestGroup.add(lineIdx to line)
             } else {
-                groups.add(mutableListOf(line))
+                groups.add(mutableListOf(lineIdx to line))
             }
         }
 
         val out = ArrayList<OcrBox>(groups.size)
         for (grp in groups) {
             if (grp.size == 1) {
-                val l = grp[0]
+                val l = grp[0].second
                 out.add(l.copy(lineHeight = l.height, lineCount = 1))
             } else {
-                val x1 = grp.minOf { it.x1 }
-                val y1 = grp.minOf { it.y1 }
-                val x2 = grp.maxOf { it.x2 }
-                val y2 = grp.maxOf { it.y2 }
-                val avgLineH = grp.map { it.height }.average().toFloat().coerceAtLeast(1f)
+                val grpBoxes = grp.map { it.second }
+                val x1 = grpBoxes.minOf { it.x1 }
+                val y1 = grpBoxes.minOf { it.y1 }
+                val x2 = grpBoxes.maxOf { it.x2 }
+                val y2 = grpBoxes.maxOf { it.y2 }
+                val avgLineH = grpBoxes.map { it.height }.average().toFloat().coerceAtLeast(1f)
                 val sb = StringBuilder()
-                for (l in grp) {
+                for (l in grpBoxes) {
                     val t = l.text.trim()
                     if (t.isEmpty()) continue
                     if (sb.isEmpty()) {
@@ -445,9 +600,9 @@ object OcrPostProcessor {
                         x2 = x2,
                         y2 = y2,
                         text = sb.toString(),
-                        score = grp.minOf { it.score },
+                        score = grpBoxes.minOf { it.score },
                         lineHeight = avgLineH,
-                        lineCount = grp.size,
+                        lineCount = grpBoxes.size,
                         anchorCx = (x1 + x2) / 2f,
                     )
                 )
@@ -464,8 +619,11 @@ object OcrPostProcessor {
                 mi.copy(align = TextAlign.LEFT, anchorCx = mi.cx)
             } else {
                 val centerCxs = ArrayList<Float>()
-                var leftCount = 0
-                var rightCount = 0
+                var centerDiffW = 0
+                var leftTotal = 0
+                var leftDiff = 0
+                var rightTotal = 0
+                var rightDiff = 0
                 for (j in items.indices) {
                     if (i == j) continue
                     val mj = items[j]
@@ -476,19 +634,30 @@ object OcrPostProcessor {
                     val hasXOverlap = min(mi.x2, mj.x2) > max(mi.x1, mj.x1)
                     if (!(hasXOverlap || abs(mi.cx - mj.cx) <= max(mi.width, mj.width) * 1.6f)) continue
 
-                    if (abs(mi.cx - mj.cx) <= max(16f, maxH * 0.65f)) {
+                    val edgeTol = max(14f, maxH * 0.55f)
+                    val dx1 = abs(mi.x1 - mj.x1)
+                    val dx2 = abs(mi.x2 - mj.x2)
+                    val dcx = abs(mi.cx - mj.cx)
+                    if (dcx <= max(16f, maxH * 0.65f)) {
                         centerCxs.add(mj.cx)
+                        if (dx1 > 8f && dx2 > 8f) {
+                            centerDiffW++
+                        }
                     }
-                    if (abs(mi.x1 - mj.x1) <= max(14f, maxH * 0.55f) && abs(mi.cx - mj.cx) > 10f) {
-                        leftCount++
+                    if (dx1 <= edgeTol) {
+                        leftTotal++
+                        if (dcx > 10f) leftDiff++
                     }
-                    if (abs(mi.x2 - mj.x2) <= max(14f, maxH * 0.55f) && abs(mi.cx - mj.cx) > 10f) {
-                        rightCount++
+                    if (dx2 <= edgeTol) {
+                        rightTotal++
+                        if (dcx > 10f) rightDiff++
                     }
                 }
                 when {
-                    leftCount >= 1 && leftCount > centerCxs.size -> mi.copy(align = TextAlign.LEFT, anchorCx = mi.cx)
-                    rightCount >= 1 && rightCount > centerCxs.size -> mi.copy(align = TextAlign.RIGHT, anchorCx = mi.cx)
+                    leftDiff >= 1 && leftTotal >= centerCxs.size && leftDiff > centerDiffW && leftTotal >= rightTotal ->
+                        mi.copy(align = TextAlign.LEFT, anchorCx = mi.cx)
+                    rightDiff >= 1 && rightTotal >= centerCxs.size && rightDiff > centerDiffW && rightTotal >= leftTotal ->
+                        mi.copy(align = TextAlign.RIGHT, anchorCx = mi.cx)
                     else -> {
                         val anchorCx = if (centerCxs.isNotEmpty()) {
                             val vals = (centerCxs + mi.cx).sorted()

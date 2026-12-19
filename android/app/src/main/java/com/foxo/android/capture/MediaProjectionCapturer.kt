@@ -30,6 +30,7 @@ class MediaProjectionCapturer(
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var lastCapturedBitmap: Bitmap? = null
+    @Volatile
     private var released = false
 
     @Volatile
@@ -124,6 +125,7 @@ class MediaProjectionCapturer(
         val safeW = width.coerceAtLeast(1)
         val safeH = height.coerceAtLeast(1)
         val safeDpi = densityDpi.coerceAtLeast(DisplayMetrics.DENSITY_LOW)
+        var projectionBroken = false
         synchronized(lock) {
             if (released) return
             if (safeW == captureWidth && safeH == captureHeight && safeDpi == captureDensityDpi) {
@@ -151,16 +153,26 @@ class MediaProjectionCapturer(
                         vd.release()
                     } catch (_: Exception) {
                     }
-                    virtualDisplay = mediaProjection.createVirtualDisplay(
-                        VIRTUAL_DISPLAY_NAME,
-                        safeW,
-                        safeH,
-                        safeDpi,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                        newReader.surface,
-                        null,
-                        targetHandler,
-                    )
+                    virtualDisplay = null
+                    // Android 14+ MediaProjection tokens are single-use; recreating VirtualDisplay throws SecurityException.
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        try {
+                            virtualDisplay = mediaProjection.createVirtualDisplay(
+                                VIRTUAL_DISPLAY_NAME,
+                                safeW,
+                                safeH,
+                                safeDpi,
+                                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                                newReader.surface,
+                                null,
+                                targetHandler,
+                            )
+                        } catch (_: Exception) {
+                            projectionBroken = true
+                        }
+                    } else {
+                        projectionBroken = true
+                    }
                 }
             }
             try {
@@ -168,6 +180,18 @@ class MediaProjectionCapturer(
                 oldReader?.close()
             } catch (_: Exception) {
             }
+            if (projectionBroken) {
+                try {
+                    newReader.setOnImageAvailableListener(null, null)
+                    newReader.close()
+                } catch (_: Exception) {
+                }
+                imageReader = null
+            }
+        }
+        if (projectionBroken) {
+            release()
+            onProjectionStopped()
         }
     }
 
@@ -264,7 +288,8 @@ class MediaProjectionCapturer(
         val rowPadding = rowStride - rowBytes
 
         buffer.rewind()
-        if (rowPadding == 0 && pixelStride == 4) {
+        val availableBytes = buffer.remaining()
+        if (rowPadding == 0 && pixelStride == 4 && availableBytes >= imgW * imgH * 4) {
             return Bitmap.createBitmap(imgW, imgH, Bitmap.Config.ARGB_8888).apply {
                 copyPixelsFromBuffer(buffer)
             }
@@ -272,12 +297,14 @@ class MediaProjectionCapturer(
 
         if (rowPadding > 0 && pixelStride == 4 && rowPadding % pixelStride == 0) {
             val paddedWidth = imgW + rowPadding / pixelStride
-            val padded = Bitmap.createBitmap(paddedWidth, imgH, Bitmap.Config.ARGB_8888)
-            return try {
-                padded.copyPixelsFromBuffer(buffer)
-                Bitmap.createBitmap(padded, 0, 0, imgW, imgH)
-            } finally {
-                padded.recycle()
+            if (availableBytes >= paddedWidth * imgH * 4) {
+                val padded = Bitmap.createBitmap(paddedWidth, imgH, Bitmap.Config.ARGB_8888)
+                return try {
+                    padded.copyPixelsFromBuffer(buffer)
+                    Bitmap.createBitmap(padded, 0, 0, imgW, imgH)
+                } finally {
+                    padded.recycle()
+                }
             }
         }
 

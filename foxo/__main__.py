@@ -62,7 +62,7 @@ def main():
     rc = ensure_admin_privileges()
     if rc is not None:
         sys.exit(rc)
-    from foxo.logger import install_logging, flush_logging
+    from foxo.logger import install_logging, shutdown_logging
     install_logging()
     try:
         from foxo.updater import cleanup_stale_update_dir
@@ -86,7 +86,7 @@ def main():
     try:
         exit_code = app.exec()
     finally:
-        flush_logging()
+        shutdown_logging()
     if exit_code == RESTART_EXIT_CODE:
         if getattr(sys, 'frozen', False):
             subprocess.Popen([sys.executable] + sys.argv[1:])

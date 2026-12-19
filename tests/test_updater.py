@@ -382,6 +382,78 @@ class TestUpdaterLogic(unittest.TestCase):
             self.assertFalse(os.path.exists(stale_dir))
             self.assertFalse(cleanup_stale_update_dir(tmpdir))
 
+    def test_installer_trailer_sha256_validation_and_direct_launch_meta(self):
+        import hashlib
+        import struct
+        from foxo.updater import _validate_downloaded_file, _sanitize_http_url, launch_update_script
+
+        self.assertEqual(_sanitize_http_url('javascript:alert(1)', 'https://fallback.test'), 'https://fallback.test')
+        self.assertEqual(_sanitize_http_url('file:///C:/Windows/cmd.exe'), '')
+        self.assertEqual(_sanitize_http_url('https://github.com/miaoyu2233/Foxo'), 'https://github.com/miaoyu2233/Foxo')
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            stub = b'MZ' + b'\x90' * 126
+            payload = b'FOXO_LZMS1' + b'\x01\x02\x03\x04' * 16
+            digest = hashlib.sha256(payload).digest()
+            trailer = struct.pack('<QQQ', len(stub), len(payload), 1024) + digest + FOXO_INSTALLER_TRAILER_MAGIC
+            good_setup = os.path.join(tmpdir, 'Foxo-Setup.exe')
+            with open(good_setup, 'wb') as f:
+                f.write(stub + payload + trailer)
+            _validate_downloaded_file(good_setup, 'Foxo-Setup.exe')
+
+            bad_setup = os.path.join(tmpdir, 'Foxo-Setup-bad.exe')
+            tampered_payload = b'FOXO_LZMS1' + b'\xFF\xFE\xFD\xFC' * 16
+            with open(bad_setup, 'wb') as f:
+                f.write(stub + tampered_payload + trailer)
+            with self.assertRaises(ValueError):
+                _validate_downloaded_file(bad_setup, 'Foxo-Setup-bad.exe')
+
+            # 截断的安装程序（仅有 MZ 头但缺失 FOXOSFX1 尾部校验）必须被拒绝
+            truncated_setup = os.path.join(tmpdir, 'Foxo-Setup-trunc.exe')
+            with open(truncated_setup, 'wb') as f:
+                f.write(stub + payload[:32])
+            with self.assertRaises(ValueError):
+                _validate_downloaded_file(truncated_setup, 'Foxo-Setup-trunc.exe')
+
+            # HTTP 下载流实际字节少于 Content-Length 时必须判定截断失败
+            raw_url = 'https://github.com/testuser/Foxo/releases/download/v1.1.0/Foxo.exe'
+            trunc_session = _FakeSession({
+                raw_url: _FakeResponse(
+                    200,
+                    chunks=[b'MZ' + b'\x00' * 62],
+                    headers={'Content-Length': '256'},
+                ),
+            })
+            with self.assertRaises(RuntimeError):
+                download_update_asset(
+                    raw_url,
+                    tmpdir,
+                    asset_name='Foxo.exe',
+                    mirrors=(),
+                    session=trunc_session,
+                )
+
+            unicode_dir = os.path.join(tmpdir, '游戏目录%100')
+            os.makedirs(unicode_dir, exist_ok=True)
+            target_exe = os.path.join(unicode_dir, 'Foxo.exe')
+            with open(target_exe, 'wb') as f:
+                f.write(b'MZ' + b'\x00' * 16)
+            stage = os.path.join(tmpdir, 'stage_u')
+            bat_path, staged_setup = prepare_windows_exe_update(
+                good_setup, target_exe=target_exe, pid=43210, staging_dir=stage,
+            )
+            with open(bat_path, 'rb') as f:
+                self.assertIn(b'%%100', f.read())
+
+            with patch('foxo.updater.subprocess.Popen') as mock_popen:
+                launch_update_script(bat_path)
+            mock_popen.assert_called_once()
+            cmd_args = mock_popen.call_args[0][0]
+            self.assertEqual(cmd_args[0], staged_setup)
+            self.assertIn('/SILENT', cmd_args)
+            self.assertIn(f'/DIR={unicode_dir}', cmd_args)
+            self.assertIn('/WAITPID=43210', cmd_args)
+
 
 class TestAboutTabAndI18n(unittest.TestCase):
     def setUp(self):

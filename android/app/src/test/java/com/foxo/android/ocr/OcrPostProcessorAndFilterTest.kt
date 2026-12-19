@@ -125,4 +125,66 @@ class OcrPostProcessorAndFilterTest {
         val darkStyle = ColorSampler.sampleBoxStyle(darkCard, w, h, box)
         assertEquals("#F8FAFC", darkStyle.fgHex)
     }
+
+    @Test
+    fun rowFragmentGuardAndRedundantEchoFiltersMatchPc() {
+        // Adjacent short UI buttons separated by 0.35*maxH must NOT merge.
+        val btn1 = OcrBox(10f, 50f, 70f, 74f, "装備")
+        val btn2 = OcrBox(79f, 50f, 140f, 74f, "編成")
+        val mergedBtns = OcrPostProcessor.mergeSameRowFragments(listOf(btn1, btn2))
+        assertEquals(2, mergedBtns.size)
+
+        // Identical kanji translation suppressed; kana echo rejected.
+        assertTrue(OcrPostProcessor.isRedundantIdenticalTranslation("最高", "最高", "ja", "zh-CN"))
+        assertFalse(OcrPostProcessor.isRedundantIdenticalTranslation("テスト", "テスト", "ja", "zh-CN"))
+        assertTrue(OcrPostProcessor.isUntranslatedEcho("テスト", "テスト", "ja", "zh-CN"))
+        assertTrue(OcrPostProcessor.isUntranslatedEcho("foo", "00000", "ja", "zh-CN"))
+        assertFalse(OcrPostProcessor.isUntranslatedEcho("攻撃力", "攻击力", "ja", "zh-CN"))
+
+        // Auto & non-ja pairs filter target-language text instead of returning unconditional true.
+        assertFalse(OcrPostProcessor.shouldTranslate("这是中文界面", srcLang = "auto", destLang = "zh-CN"))
+        assertTrue(OcrPostProcessor.shouldTranslate("Hello World", srcLang = "en", destLang = "zh-CN"))
+        assertFalse(OcrPostProcessor.shouldTranslate("这是中文界面", srcLang = "en", destLang = "zh-CN"))
+    }
+
+    @Test
+    fun rightAlignedKeybindMenuIsolatedAlignedRightAndKeycapsNotMerged() {
+        val rowItems = listOf(
+            OcrBox(24.7f, 68.7f, 130.3f, 84.3f, "マウント管理"),
+            OcrBox(135.9f, 68.1f, 207.1f, 85.9f, "（長押し）"),
+            OcrBox(50.4f, 98.7f, 217.1f, 125.3f, "キボとスターリンク"),
+            OcrBox(223.0f, 99.0f, 254.0f, 125.0f, "G"),
+            OcrBox(125.1f, 176.3f, 220.4f, 200.7f, "キボを召喚"),
+            OcrBox(224.2f, 175.8f, 259.2f, 198.9f, "2"),
+            OcrBox(282.8f, 60.0f, 343.2f, 81.3f, "漫遊記"),
+            OcrBox(348.0f, 62.9f, 402.0f, 79.6f, "観測"),
+        )
+        val rowMerged = OcrPostProcessor.mergeSameRowFragments(
+            rowItems,
+            isGlossaryHit = { it == "観測" },
+        )
+        val rowTexts = rowMerged.map { it.text }
+        assertTrue("マウント管理（長押し）" in rowTexts)
+        assertTrue("キボとスターリンク" in rowTexts)
+        assertTrue("キボを召喚" in rowTexts)
+        assertTrue("漫遊記" in rowTexts)
+        assertTrue("観測" in rowTexts)
+        assertFalse("キボとスターリンクG" in rowTexts)
+        assertFalse("キボを召喚2" in rowTexts)
+
+        val menu1440p = listOf(
+            OcrBox(124.9f, 24.7f, 223.1f, 51.3f, "キボに乗る"),
+            OcrBox(17.0f, 60.9f, 215.0f, 89.1f, "マウント管理（長押し）"),
+            OcrBox(50.9f, 100.7f, 217.1f, 127.3f, "キボとスターリンク"),
+            OcrBox(140.7f, 138.4f, 219.3f, 163.6f, "エモート"),
+            OcrBox(123.4f, 171.5f, 224.6f, 202.5f, "キボを召喚"),
+        )
+        val paraMerged = OcrPostProcessor.mergeLinesIntoParagraphs(menu1440p)
+        assertEquals(
+            listOf("キボに乗る", "マウント管理（長押し）", "キボとスターリンク", "エモート", "キボを召喚"),
+            paraMerged.map { it.text },
+        )
+        val aligned = OcrPostProcessor.inferBoxAlignments(paraMerged)
+        assertEquals(List(5) { TextAlign.RIGHT }, aligned.map { it.align })
+    }
 }

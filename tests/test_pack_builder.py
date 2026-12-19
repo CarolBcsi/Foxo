@@ -23,8 +23,13 @@ from foxo.pack_builder import (
     get_pack_builder_skill_path,
     import_pack_from_file,
     import_pack_from_json_text,
+    is_ai_update_allowed,
+    is_official_pack,
+    resolve_fork_pack_identity,
     resolve_pack_builder_provider,
+    save_pack_data,
     scan_and_validate_packs,
+    should_fork_on_ai_update,
     slugify_pack_id,
     update_game_pack_with_ai,
     validate_and_normalize_pack_data,
@@ -192,6 +197,9 @@ class TestPackBuilderPipelineMocked(unittest.TestCase):
             self.assertEqual(res['usage']['requests'], 4)
             self.assertEqual(len(progress_events), 4)
             self.assertTrue(os.path.isfile(os.path.join(tmpdir, 'umamusume.json')))
+            with open(os.path.join(tmpdir, 'umamusume.json'), 'r', encoding='utf-8') as f:
+                saved_uma = json.load(f)
+            self.assertEqual(saved_uma['meta'].get('origin'), 'personal')
 
     def test_http_400_strips_search_params_and_retries(self):
         err_400 = _mock_http_response({'error': 'enable_search not supported'}, status_code=400, text='enable_search not supported')
@@ -406,6 +414,215 @@ class TestPackBuilderPipelineMocked(unittest.TestCase):
             self.assertNotIn('Web AI', upd_prompt)
             self.assertNotIn('clipboard', upd_prompt.lower())
 
+    def test_official_pack_fork_identity_update_and_partial_cancel(self):
+        self.assertTrue(is_ai_update_allowed('azur_promilia'))
+        self.assertTrue(is_official_pack('azur_promilia'))
+        self.assertTrue(should_fork_on_ai_update('azur_promilia'))
+        self.assertTrue(should_fork_on_ai_update('custom_off', {'origin': 'official'}))
+        self.assertFalse(should_fork_on_ai_update('custom_per', {'origin': 'personal'}))
+
+        norm, _ = validate_and_normalize_pack_data({
+            'meta': {'id': 'p1', 'name': 'P1', 'origin': 'personal', 'forked_from': 'azur_promilia'},
+            'terms': {'A': '甲'},
+            'entries': [],
+        })
+        self.assertEqual(norm['meta']['origin'], 'personal')
+        self.assertEqual(norm['meta']['forked_from'], 'azur_promilia')
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fid1, fname1 = resolve_fork_pack_identity('azur_promilia', '蓝色星原', packs_dir=tmpdir)
+            self.assertEqual((fid1, fname1), ('azur_promilia_personal', '蓝色星原（个人版）'))
+
+            fid2, fname2 = resolve_fork_pack_identity(
+                'azur_promilia', '蓝色星原', existing_ids={'azur_promilia_personal'}, packs_dir=tmpdir,
+            )
+            self.assertEqual((fid2, fname2), ('azur_promilia_personal_2', '蓝色星原（个人版 2）'))
+
+            official_path = os.path.join(tmpdir, 'azur_promilia.json')
+            official_data = {
+                'meta': {
+                    'id': 'azur_promilia',
+                    'name': '蓝色星原：旅谣',
+                    'src_lang': 'ja',
+                    'dest_lang': 'zh-CN',
+                    'version': '1.6.2',
+                    'origin': 'official',
+                },
+                'terms': {'星臨者': '星临者'},
+                'entries': [{'category': 'ui', 'title': '开始', 'src': '開始', 'dst': '开始'}],
+            }
+            with open(official_path, 'w', encoding='utf-8') as f:
+                json.dump(official_data, f, ensure_ascii=False)
+            orig_bytes = open(official_path, 'rb').read()
+
+            # 1. 无新增词条时不生成派生文件
+            n1 = _mock_http_response({'choices': [{'message': {'content': '{"archetype":"rpg_action","update_summary":"无新增"}'}}]})
+            n2 = _mock_http_response({'choices': [{'message': {'content': '{"terms":{}}'}}]})
+            n3 = _mock_http_response({'choices': [{'message': {'content': '{"entries":[]}'}}]})
+            with patch('foxo.pack_builder._session.post', side_effect=[n1, n2, n3]):
+                res_noop = update_game_pack_with_ai(
+                    pack_id='azur_promilia',
+                    ai_cfg={'base_url': 'https://api.deepseek.com', 'api_key': 'sk-mock', 'model': 'deepseek-flash'},
+                    translation_source='ai',
+                    packs_dir=tmpdir,
+                )
+            self.assertTrue(res_noop['up_to_date'])
+            self.assertFalse(res_noop['forked'])
+            self.assertFalse(os.path.exists(os.path.join(tmpdir, 'azur_promilia_personal.json')))
+            self.assertEqual(open(official_path, 'rb').read(), orig_bytes)
+
+            # 2. 有新增词条时派生为 azur_promilia_personal.json，原官方文件保持不变
+            u1 = _mock_http_response({'choices': [{'message': {'content': '{"archetype":"rpg_action","update_summary":"新增测试角色"}'}}]})
+            u2 = _mock_http_response({'choices': [{'message': {'content': '{"terms":{"新キャラ":"新角色"}}'}}]})
+            u3 = _mock_http_response({'choices': [{'message': {'content': '{"entries":[{"category":"skill","src":"新技","dst":"新技能"}]}'}}]})
+            with patch('foxo.pack_builder._session.post', side_effect=[u1, u2, u3]):
+                res_fork = update_game_pack_with_ai(
+                    pack_id='azur_promilia',
+                    ai_cfg={'base_url': 'https://api.deepseek.com', 'api_key': 'sk-mock', 'model': 'deepseek-flash'},
+                    translation_source='ai',
+                    packs_dir=tmpdir,
+                )
+            self.assertTrue(res_fork['is_update'])
+            self.assertFalse(res_fork['up_to_date'])
+            self.assertTrue(res_fork['forked'])
+            self.assertEqual(res_fork['source_pack_id'], 'azur_promilia')
+            self.assertEqual(res_fork['pack_id'], 'azur_promilia_personal')
+            self.assertEqual(res_fork['name'], '蓝色星原：旅谣（个人版）')
+            self.assertEqual(res_fork['added_terms'], 1)
+            self.assertEqual(res_fork['added_entries'], 1)
+            self.assertEqual(res_fork['terms_count'], 2)
+            self.assertEqual(res_fork['entries_count'], 2)
+            self.assertEqual(open(official_path, 'rb').read(), orig_bytes)
+
+            fork_path = os.path.join(tmpdir, 'azur_promilia_personal.json')
+            self.assertTrue(os.path.isfile(fork_path))
+            with open(fork_path, 'r', encoding='utf-8') as f:
+                fork_saved = json.load(f)
+            self.assertEqual(fork_saved['meta']['id'], 'azur_promilia_personal')
+            self.assertEqual(fork_saved['meta']['origin'], 'personal')
+            self.assertEqual(fork_saved['meta']['forked_from'], 'azur_promilia')
+            self.assertEqual(fork_saved['terms'], {'星臨者': '星临者', '新キャラ': '新角色'})
+            self.assertEqual({e['src'] for e in fork_saved['entries']}, {'開始', '新技'})
+
+            # 3. 外部 Skill 提示词在 _personal 已存在时自动递进为 _personal_2
+            ext_p, ext_id, ext_path = build_external_update_prompt('azur_promilia', packs_dir=tmpdir)
+            self.assertEqual(ext_id, 'azur_promilia_personal_2')
+            self.assertEqual(ext_path, os.path.join(tmpdir, 'azur_promilia_personal_2.json'))
+            self.assertIn('meta.origin="personal"', ext_p)
+            self.assertIn('meta.forked_from="azur_promilia"', ext_p)
+            self.assertIn('Do NOT modify', ext_p)
+
+            # 4. 中途取消时 partial_pack 指向新个人版并包含旧+新词条，不覆盖官方文件
+            cancel_ev = threading.Event()
+            c_calls = {'n': 0}
+
+            def _cancel_post(*args, **kwargs):
+                c_calls['n'] += 1
+                if c_calls['n'] == 1:
+                    return u1
+                cancel_ev.set()
+                return u2
+
+            with patch('foxo.pack_builder._session.post', side_effect=_cancel_post):
+                res_cancel = update_game_pack_with_ai(
+                    pack_id='azur_promilia',
+                    ai_cfg={'base_url': 'https://api.deepseek.com', 'api_key': 'sk-mock', 'model': 'deepseek-flash'},
+                    translation_source='ai',
+                    packs_dir=tmpdir,
+                    cancel_event=cancel_ev,
+                )
+            self.assertTrue(res_cancel['cancelled'])
+            self.assertTrue(res_cancel['forked'])
+            partial = res_cancel['partial_pack']
+            self.assertIsNotNone(partial)
+            self.assertEqual(partial['meta']['id'], 'azur_promilia_personal_2')
+            self.assertEqual(partial['meta']['origin'], 'personal')
+            self.assertEqual(partial['meta']['forked_from'], 'azur_promilia')
+            self.assertIn('星臨者', partial['terms'])
+            self.assertIn('新キャラ', partial['terms'])
+            self.assertEqual(open(official_path, 'rb').read(), orig_bytes)
+
+    def test_long_official_pack_id_fork_not_truncated(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            long_pid = 'official_pack_' + 'x' * 26  # 40 chars
+            self.assertEqual(len(long_pid), 40)
+            off_path = os.path.join(tmpdir, f'{long_pid}.json')
+            with open(off_path, 'w', encoding='utf-8') as f:
+                json.dump({
+                    'meta': {
+                        'id': long_pid,
+                        'name': '超长官方词库',
+                        'src_lang': 'ja',
+                        'dest_lang': 'zh-CN',
+                        'version': '1.0.0',
+                        'origin': 'official',
+                    },
+                    'terms': {'既存': '已有'},
+                    'entries': [],
+                }, f, ensure_ascii=False)
+            orig_bytes = open(off_path, 'rb').read()
+
+            u1 = _mock_http_response({'choices': [{'message': {'content': '{"archetype":"other","update_summary":"add"}'}}]})
+            u2 = _mock_http_response({'choices': [{'message': {'content': '{"terms":{"新規":"新增"}}'}}]})
+            u3 = _mock_http_response({'choices': [{'message': {'content': '{"entries":[]}'}}]})
+            ai_cfg = {'base_url': 'https://api.deepseek.com', 'api_key': 'sk-mock', 'model': 'deepseek-flash'}
+
+            # 1. 首次派生生成 49 字符 _personal.json，不截断也不覆盖原 40 字符官方包
+            with patch('foxo.pack_builder._session.post', side_effect=[u1, u2, u3]):
+                res1 = update_game_pack_with_ai(
+                    pack_id=long_pid, ai_cfg=ai_cfg, translation_source='ai', packs_dir=tmpdir,
+                )
+            expected_id1 = f'{long_pid}_personal'
+            self.assertTrue(res1['forked'])
+            self.assertEqual(res1['pack_id'], expected_id1)
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, f'{expected_id1}.json')))
+            self.assertEqual(open(off_path, 'rb').read(), orig_bytes)
+
+            # 2. 再次派生生成 _personal_2.json，不覆盖 _personal.json
+            with patch('foxo.pack_builder._session.post', side_effect=[u1, u2, u3]):
+                res2 = update_game_pack_with_ai(
+                    pack_id=long_pid, ai_cfg=ai_cfg, translation_source='ai', packs_dir=tmpdir,
+                )
+            expected_id2 = f'{long_pid}_personal_2'
+            self.assertEqual(res2['pack_id'], expected_id2)
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, f'{expected_id2}.json')))
+
+            # 3. 中途取消保存 partial_pack 也保留 _personal_3 完整 ID
+            cancel_ev = threading.Event()
+            cnt = {'n': 0}
+
+            def _cancel_post(*args, **kwargs):
+                cnt['n'] += 1
+                if cnt['n'] == 1:
+                    return u1
+                cancel_ev.set()
+                return u2
+
+            with patch('foxo.pack_builder._session.post', side_effect=_cancel_post):
+                res_c = update_game_pack_with_ai(
+                    pack_id=long_pid, ai_cfg=ai_cfg, translation_source='ai', packs_dir=tmpdir, cancel_event=cancel_ev,
+                )
+            expected_id3 = f'{long_pid}_personal_3'
+            saved_pid3, saved_path3, _, _ = save_pack_data(
+                res_c['partial_pack'], packs_dir=tmpdir, merge_existing=False, preserve_id=True,
+            )
+            self.assertEqual(saved_pid3, expected_id3)
+            self.assertTrue(os.path.isfile(saved_path3))
+            self.assertEqual(open(off_path, 'rb').read(), orig_bytes)
+
+            # 4. 对已派生的 49 字符个人版执行原地增量更新，不截断回官方包
+            u2_more = _mock_http_response({'choices': [{'message': {'content': '{"terms":{"追加":"再新增"}}'}}]})
+            with patch('foxo.pack_builder._session.post', side_effect=[u1, u2_more, u3]):
+                res_upd = update_game_pack_with_ai(
+                    pack_id=expected_id1, ai_cfg=ai_cfg, translation_source='ai', packs_dir=tmpdir,
+                )
+            self.assertFalse(res_upd['forked'])
+            self.assertEqual(res_upd['pack_id'], expected_id1)
+            self.assertEqual(open(off_path, 'rb').read(), orig_bytes)
+            with open(os.path.join(tmpdir, f'{expected_id1}.json'), 'r', encoding='utf-8') as f:
+                p1_saved = json.load(f)
+            self.assertIn('追加', p1_saved['terms'])
+
 
 class TestExternalPromptScanImportDelete(unittest.TestCase):
     def test_ensure_bundled_skill_seeded_and_spec_collects_skills(self):
@@ -568,20 +785,77 @@ class TestTopBarGameSelectorAndPacksTabUI(unittest.TestCase):
                 self.assertTrue(sp._pack_external_box.isHidden())
                 self.assertIsNone(getattr(sp, '_pack_tier_seg', None))
 
-                # 词库包列表行应包含「更新词库」按钮；在外部模式下点击自动生成 Skill 增量更新提示词
+                # 官方内置词库 azur_promilia 也显示「AI 补全」按钮；个人创建与官方词库分别显示对应徽章
+                from PySide6.QtWidgets import QLabel
                 from foxo.ui.widgets import AnimatedSecondaryButton
+                upd_btns_official = [
+                    b for b in sp._content_frame.findChildren(AnimatedSecondaryButton)
+                    if b.text() == 'AI 补全'
+                ]
+                self.assertGreaterEqual(len(upd_btns_official), 1)
+
+                from foxo.game_pack import pack_manager
+                fake_packs = {
+                    'azur_promilia': MagicMock(meta={'version': '1.6.2', 'origin': 'official'}),
+                    'remote_official': MagicMock(meta={'version': '1.1.0', 'origin': 'official'}),
+                    'demo_rpg': MagicMock(meta={'version': '1.0.0', 'origin': 'personal'}),
+                }
+                with patch.object(
+                    pack_manager,
+                    'list_packs',
+                    return_value=[
+                        ('azur_promilia', '蓝色星原：旅谣', 10, 20),
+                        ('remote_official', '远端官方词库', 6, 9),
+                        ('demo_rpg', '演示RPG (Demo RPG)', 5, 8),
+                    ],
+                ), patch.object(pack_manager, 'get_pack', side_effect=lambda pid: fake_packs.get(pid)):
+                    sp._refresh_existing_packs_list()
+                    self.app.processEvents()
+                badge_texts = [lbl.text() for lbl in sp._content_frame.findChildren(QLabel)]
+                self.assertIn('官方内置', badge_texts)
+                self.assertIn('官方词库', badge_texts)
+                self.assertIn('个人创建', badge_texts)
+
                 upd_btns = [
                     b for b in sp._content_frame.findChildren(AnimatedSecondaryButton)
-                    if b.text() == '更新词库'
+                    if b.text() == 'AI 补全'
                 ]
-                self.assertGreaterEqual(len(upd_btns), 1)
+                self.assertEqual(len(upd_btns), 3)
                 sp._on_pack_build_mode_changed('external')
                 self.app.processEvents()
                 upd_btns[0].click()
                 self.app.processEvents()
+                fork_preview = sp._pack_prompt_preview.toPlainText()
+                self.assertIn('meta.origin="personal"', fork_preview)
+                self.assertIn('Do NOT modify', fork_preview)
+
+                upd_btns[2].click()
+                self.app.processEvents()
                 upd_preview = sp._pack_prompt_preview.toPlainText()
                 self.assertIn('incrementally update', upd_preview)
                 self.assertIn('SKILL.md', upd_preview)
+
+                # 官方词库派生更新完成后，弹窗询问是否切换，确认后调用 _activate_game_pack
+                with patch('foxo.ui.settings_window._show_message_box', return_value=QMessageBox.Yes) as mock_q, \
+                     patch.object(sp, '_activate_game_pack') as mock_act:
+                    sp._on_pack_build_finished({
+                        'cancelled': False,
+                        'is_update': True,
+                        'up_to_date': False,
+                        'forked': True,
+                        'source_pack_id': 'azur_promilia',
+                        'pack_id': 'azur_promilia_personal',
+                        'name': '蓝色星原：旅谣（个人版）',
+                        'version': '1.6.3',
+                        'added_terms': 2,
+                        'added_entries': 3,
+                        'terms_count': 12,
+                        'entries_count': 23,
+                        'usage': {'total_tokens': 100, 'requests': 3},
+                    })
+                    self.app.processEvents()
+                    self.assertEqual(mock_q.call_count, 1)
+                    mock_act.assert_called_once_with('azur_promilia_personal')
 
                 # 词库编辑器目标下拉框不应拼接「(N词/M段)」后缀，且分类下拉包含通用分类
                 from foxo.ui.game_dict_dialog import GameDictDialog, _ENTRY_CAT_ITEMS

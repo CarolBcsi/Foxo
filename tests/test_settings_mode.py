@@ -419,6 +419,68 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             if panel is not None:
                 panel.close()
 
+    def test_packs_tab_cards_never_overflow_embedded_viewport(self):
+        """设置「词库包」页各子页在中英文与有远程更新/重置按钮时均不得超出嵌入式视口宽度"""
+        from PySide6.QtCore import Qt
+        from foxo import i18n
+        from foxo.pack_store import PackCatalogResult, RemotePackItem, RemotePackReference
+
+        orig_lang = i18n.get_language()
+        config['settings_mode'] = 'pro'
+        fake_remote = RemotePackItem(
+            pack_id='azur_promilia',
+            name='蓝色星原：旅谣 (Azur Promilia JP)',
+            version='1.9.0',
+            src_lang='ja',
+            dest_lang='zh-CN',
+            path='packs/azur_promilia.json',
+            sha256='0' * 64,
+            terms_count=528,
+            entries_count=1777,
+            description='官方日服词库包，涵盖角色、奇波、技能、装备、料理及UI。',
+            updated_at='2026-12-18',
+            size_bytes=256000,
+            reference=RemotePackReference(
+                path='references/azur_promilia.json',
+                sha256='1' * 64,
+                size_bytes=102400,
+            ),
+        )
+        try:
+            for lang in ('zh-CN', 'en'):
+                i18n.set_language(lang)
+                panel = SettingsPanel(embedded=True, logo_icon=QIcon())
+                try:
+                    panel.setAttribute(Qt.WA_DontShowOnScreen, True)
+                    panel.resize(852, 499)
+                    panel.show()
+                    panel._pack_catalog = PackCatalogResult(
+                        status='ok',
+                        repo_source='miaoyu2233/Foxo-Packs',
+                        packs=[fake_remote],
+                    )
+                    panel._pack_updates = {'azur_promilia': fake_remote}
+                    panel._switch_tab('packs')
+                    self.app.processEvents()
+                    for sub in ('installed', 'online', 'create'):
+                        panel._on_packs_sub_tab_changed(sub)
+                        self.app.processEvents()
+                        vp_w = panel._scroll.viewport().width()
+                        cf_w = panel._content_frame.width()
+                        cf_min = panel._content_frame.minimumSizeHint().width()
+                        self.assertLessEqual(
+                            cf_min, vp_w,
+                            f'Packs sub-tab {sub!r} ({lang}) min width {cf_min} > viewport {vp_w}',
+                        )
+                        self.assertLessEqual(
+                            cf_w, vp_w,
+                            f'Packs sub-tab {sub!r} ({lang}) width {cf_w} > viewport {vp_w}',
+                        )
+                finally:
+                    panel.close()
+        finally:
+            i18n.set_language(orig_lang)
+
 
 if __name__ == '__main__':
     unittest.main()

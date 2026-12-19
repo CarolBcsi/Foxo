@@ -20,7 +20,7 @@ fun readFoxoVersion(): String {
 fun computeVersionCode(version: String): Int {
     val parts = version.substringBefore('-').split('.')
     val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
-    val minor = parts.getOrNull(1)?.toIntOrNull() ?: 5
+    val minor = parts.getOrNull(1)?.toIntOrNull() ?: 6
     val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
     return major * 10000 + minor * 100 + patch
 }

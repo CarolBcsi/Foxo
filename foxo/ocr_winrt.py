@@ -345,19 +345,30 @@ def _split_ocr_line_words(words):
 
 async def _recognize_async(engine, rgba_buf, width, height):
     writer = _DataWriter()
+    bitmap = None
     try:
-        writer.write_bytes(rgba_buf)
-    except TypeError:
-        writer.write_bytes(bytes(rgba_buf))
-    ibuffer = writer.detach_buffer()
-    bitmap = _SoftwareBitmap.create_copy_from_buffer(
-        ibuffer,
-        _BitmapPixelFormat.RGBA8,
-        width,
-        height,
-        _BitmapAlphaMode.PREMULTIPLIED,
-    )
-    ocr_result = await engine.recognize_async(bitmap)
+        try:
+            writer.write_bytes(rgba_buf)
+        except TypeError:
+            writer.write_bytes(bytes(rgba_buf))
+        ibuffer = writer.detach_buffer()
+        bitmap = _SoftwareBitmap.create_copy_from_buffer(
+            ibuffer,
+            _BitmapPixelFormat.RGBA8,
+            width,
+            height,
+            _BitmapAlphaMode.PREMULTIPLIED,
+        )
+        ocr_result = await engine.recognize_async(bitmap)
+    finally:
+        for obj in (bitmap, writer):
+            if obj is not None:
+                close_fn = getattr(obj, 'close', None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:
+                        pass
     results = []
     for line in ocr_result.lines:
         words = list(line.words)
@@ -465,3 +476,38 @@ def recognize(img_rgb, lang='ja'):
     except Exception as e:
         print(f'[WinRT OCR] 识别异常: {e}')
         return None
+
+
+def _close_winrt_loop_on_thread():
+    global _winrt_loop
+    loop = _winrt_loop
+    _winrt_loop = None
+    if loop is not None and not loop.is_closed():
+        try:
+            loop.close()
+        except Exception:
+            pass
+
+
+def shutdown():
+    """退出时关闭 WinRT 常驻事件循环与单线程执行器并清空引擎缓存"""
+    global _winrt_executor
+    with _engine_lock:
+        executor = _winrt_executor
+        _winrt_executor = None
+        _engine_cache.clear()
+    if executor is not None:
+        try:
+            fut = executor.submit(_close_winrt_loop_on_thread)
+            fut.result(timeout=2.0)
+        except Exception:
+            pass
+        try:
+            executor.shutdown(wait=False, cancel_futures=True)
+        except TypeError:
+            try:
+                executor.shutdown(wait=False)
+            except Exception:
+                pass
+        except Exception:
+            pass

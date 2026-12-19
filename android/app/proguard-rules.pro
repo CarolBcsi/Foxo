@@ -1,3 +1,6 @@
+# Keep source file names and line numbers for readable crash reports
+-keepattributes SourceFile,LineNumberTable
+
 # ONNX Runtime Android
 -keep class ai.onnxruntime.** { *; }
 

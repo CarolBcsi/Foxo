@@ -275,6 +275,7 @@ class PackBuilderTest {
             assertEquals(4, progressEvents.size)
             assertTrue(File(tempDir, "umamusume.json").isFile)
             assertEquals("开始培育", mgr.lookupGlossaryExact("育成開始", "umamusume"))
+            assertEquals(PACK_ORIGIN_PERSONAL, mgr.getPack("umamusume")!!.meta.origin)
         } finally {
             tempDir.deleteRecursively()
         }
@@ -595,6 +596,283 @@ class PackBuilderTest {
             assertFalse(File(tempDir, "custom_game.json").exists())
             assertNull(mgr.getPack("custom_game"))
             assertFalse(mgr.deleteCustomPack("custom_game"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun forkIdentityAndOriginMetadataRoundTrip() {
+        assertTrue(PackBuilder.isOfficialPack("azur_promilia"))
+        assertTrue(PackBuilder.isOfficialPack("custom_official", PACK_ORIGIN_OFFICIAL))
+        assertTrue(PackBuilder.isOfficialPack("custom_official", "OFFICIAL"))
+        assertFalse(PackBuilder.isOfficialPack("custom_game", PACK_ORIGIN_PERSONAL))
+        assertFalse(PackBuilder.isOfficialPack("custom_game", ""))
+
+        assertEquals(
+            "azur_promilia_personal" to "蓝色星原（个人版）",
+            PackBuilder.resolveForkPackIdentity("azur_promilia", "蓝色星原", emptySet()),
+        )
+        assertEquals(
+            "azur_promilia_personal_2" to "蓝色星原（个人版 2）",
+            PackBuilder.resolveForkPackIdentity(
+                "azur_promilia",
+                "蓝色星原",
+                setOf("azur_promilia_personal"),
+            ),
+        )
+        assertEquals(
+            "azur_promilia_personal_3" to "蓝色星原（个人版 3）",
+            PackBuilder.resolveForkPackIdentity(
+                "azur_promilia",
+                "蓝色星原",
+                setOf("azur_promilia_personal", "azur_promilia_personal_2"),
+            ),
+        )
+
+        val packWithOrigin = GamePack(
+            packId = "azur_promilia_personal",
+            meta = GamePackMeta(
+                id = "azur_promilia_personal",
+                name = "蓝色星原（个人版）",
+                origin = PACK_ORIGIN_PERSONAL,
+                forkedFrom = "azur_promilia",
+            ),
+            termsMap = mapOf("星臨者" to "星临者"),
+            entriesList = emptyList(),
+        )
+        val jsonStr = packWithOrigin.toJsonString()
+        val metaObj = JSONObject(jsonStr).getJSONObject("meta")
+        assertEquals(PACK_ORIGIN_PERSONAL, metaObj.getString("origin"))
+        assertEquals("azur_promilia", metaObj.getString("forked_from"))
+        val parsed = GamePack.fromJson("azur_promilia_personal", jsonStr)
+        assertEquals(PACK_ORIGIN_PERSONAL, parsed.meta.origin)
+        assertEquals("azur_promilia", parsed.meta.forkedFrom)
+
+        val plainPack = GamePack(
+            packId = "plain",
+            meta = GamePackMeta(id = "plain", name = "Plain"),
+            termsMap = mapOf("A" to "甲"),
+            entriesList = emptyList(),
+        )
+        val plainMeta = JSONObject(plainPack.toJsonString()).getJSONObject("meta")
+        assertFalse(plainMeta.has("origin"))
+        assertFalse(plainMeta.has("forked_from"))
+    }
+
+    @Test
+    fun updateOfficialPackForksAndLeavesOriginalUntouched() {
+        val tempDir = Files.createTempDirectory("foxo_builder_fork").toFile()
+        try {
+            val officialPack = GamePack(
+                packId = "azur_promilia",
+                meta = GamePackMeta(
+                    id = "azur_promilia",
+                    name = "蓝色星原",
+                    version = "1.6.2",
+                    archetype = "rpg_action",
+                    updatedAt = "2026-10-01",
+                ),
+                termsMap = mapOf("キボ" to "奇波"),
+                entriesList = listOf(
+                    GamePackEntry(category = "ui", title = "开始", src = "開始", dst = "开始"),
+                ),
+            )
+            val mgr = GamePackManager.fromRawPacks(
+                packs = mapOf("azur_promilia" to officialPack),
+                gameDict = emptyMap(),
+                userPacksDir = tempDir,
+            )
+            val settings = FoxoSettings(
+                translationMode = TranslationMode.ONLINE,
+                ai = AiConfig("https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-mock", "qwen-flash"),
+            )
+
+            // Run 1: new term + new entry -> creates fork, leaves azur_promilia untouched
+            val responses1 = listOf(
+                200 to chatResponse(JSONObject().put("archetype", "rpg_action").put("update_summary", "新增角色")),
+                200 to chatResponse(JSONObject().put("terms", JSONObject().put("新キャラ", "新角色"))),
+                200 to chatResponse(
+                    JSONObject().put(
+                        "entries",
+                        JSONArray().put(JSONObject().put("category", "ui").put("src", "図鑑").put("dst", "图鉴")),
+                    ),
+                ),
+                // Run 2: 0 new items -> upToDate, no fork created
+                200 to chatResponse(JSONObject().put("archetype", "rpg_action").put("update_summary", "无新增")),
+                200 to chatResponse(JSONObject().put("terms", JSONObject())),
+                200 to chatResponse(JSONObject().put("entries", JSONArray())),
+            )
+            val (client, _) = buildMockClient { idx, _ -> responses1[idx] }
+            val builder = PackBuilder(client)
+
+            val res1 = builder.updateGamePackWithAi("azur_promilia", settings, mgr)
+            assertFalse(res1.cancelled)
+            assertTrue(res1.isUpdate)
+            assertFalse(res1.upToDate)
+            assertTrue(res1.forked)
+            assertEquals("azur_promilia", res1.sourcePackId)
+            assertEquals("azur_promilia_personal", res1.packId)
+            assertEquals("蓝色星原（个人版）", res1.name)
+            assertEquals("1.6.3", res1.version)
+            assertEquals(1, res1.addedTerms)
+            assertEquals(1, res1.addedEntries)
+            assertEquals(2, res1.termsCount)
+            assertEquals(2, res1.entriesCount)
+
+            assertFalse(File(tempDir, "azur_promilia.json").exists())
+            assertTrue(File(tempDir, "azur_promilia_personal.json").isFile)
+            val original = mgr.getPack("azur_promilia")!!
+            assertEquals(1, original.terms.size)
+            assertEquals(1, original.entries.size)
+            assertEquals("1.6.2", original.meta.version)
+
+            val forked = mgr.getPack("azur_promilia_personal")!!
+            assertEquals(PACK_ORIGIN_PERSONAL, forked.meta.origin)
+            assertEquals("azur_promilia", forked.meta.forkedFrom)
+            assertEquals("奇波", forked.terms["キボ"])
+            assertEquals("新角色", forked.terms["新キャラ"])
+            assertEquals(2, forked.entries.size)
+
+            val res2 = builder.updateGamePackWithAi("azur_promilia", settings, mgr)
+            assertTrue(res2.upToDate)
+            assertFalse(res2.forked)
+            assertFalse(File(tempDir, "azur_promilia_personal_2.json").exists())
+            assertEquals(2, mgr.getPackIds().size)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelOfficialPackUpdateProducesStandaloneForkPartial() {
+        val tempDir = Files.createTempDirectory("foxo_builder_fork_cancel").toFile()
+        try {
+            val officialPack = GamePack(
+                packId = "azur_promilia",
+                meta = GamePackMeta(id = "azur_promilia", name = "蓝色星原", version = "1.6.2"),
+                termsMap = mapOf("キボ" to "奇波"),
+                entriesList = listOf(GamePackEntry(category = "ui", src = "開始", dst = "开始")),
+            )
+            val mgr = GamePackManager.fromRawPacks(mapOf("azur_promilia" to officialPack), emptyMap(), userPacksDir = tempDir)
+            val cancelToken = CancelToken()
+            val (client, _) = buildMockClient { idx, _ ->
+                when (idx) {
+                    0 -> 200 to chatResponse(JSONObject().put("archetype", "rpg_action").put("update_summary", "新增"))
+                    1 -> 200 to chatResponse(JSONObject().put("terms", JSONObject().put("新用語", "新术语")))
+                    else -> {
+                        fail("Stage 3 should not run after cancel")
+                        500 to "{}"
+                    }
+                }
+            }
+            val settings = FoxoSettings(
+                translationMode = TranslationMode.ONLINE,
+                ai = AiConfig("https://api.deepseek.com/v1", "sk-mock", "deepseek-flash"),
+            )
+            val res = PackBuilder(client).updateGamePackWithAi(
+                packId = "azur_promilia",
+                settings = settings,
+                gamePackManager = mgr,
+                cancelToken = cancelToken,
+                onProgress = { step, _, _, _, _ ->
+                    if (step == 3) cancelToken.cancel()
+                },
+            )
+            assertTrue(res.cancelled)
+            val partial = res.partialPack
+            assertNotNull(partial)
+            assertEquals("azur_promilia_personal", partial!!.packId)
+            assertEquals(PACK_ORIGIN_PERSONAL, partial.meta.origin)
+            assertEquals("azur_promilia", partial.meta.forkedFrom)
+            assertEquals(2, partial.terms.size)
+            assertEquals(1, partial.entries.size)
+
+            mgr.savePackData(partial, mergeExisting = true)
+            assertFalse(File(tempDir, "azur_promilia.json").exists())
+            assertTrue(File(tempDir, "azur_promilia_personal.json").isFile)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun longOfficialPackIdForkAndSubsequentInPlaceUpdateNotTruncated() {
+        val tempDir = Files.createTempDirectory("foxo_builder_long_id").toFile()
+        try {
+            val officialId = "a".repeat(40)
+            val expectedForkId = "${officialId}_personal"
+            val officialPack = GamePack(
+                packId = officialId,
+                meta = GamePackMeta(
+                    id = officialId,
+                    name = "长名称官方词库",
+                    version = "1.0.0",
+                    origin = PACK_ORIGIN_OFFICIAL,
+                ),
+                termsMap = mapOf("基本" to "基础"),
+                entriesList = emptyList(),
+            )
+            val mgr = GamePackManager.fromRawPacks(
+                packs = mapOf(officialId to officialPack),
+                gameDict = emptyMap(),
+                userPacksDir = tempDir,
+            )
+            val settings = FoxoSettings(
+                translationMode = TranslationMode.ONLINE,
+                ai = AiConfig("https://api.deepseek.com/v1", "sk-mock", "deepseek-flash"),
+            )
+
+            // 1) Fork 40-char official pack -> 49-char _personal
+            // 2) Subsequent in-place update on 49-char _personal
+            // 3) Cancelled partial update on 49-char _personal
+            val responses = listOf(
+                200 to chatResponse(JSONObject().put("archetype", "rpg_action").put("update_summary", "fork")),
+                200 to chatResponse(JSONObject().put("terms", JSONObject().put("新語1", "新词1"))),
+                200 to chatResponse(JSONObject().put("entries", JSONArray())),
+                200 to chatResponse(JSONObject().put("archetype", "rpg_action").put("update_summary", "inplace")),
+                200 to chatResponse(JSONObject().put("terms", JSONObject().put("新語2", "新词2"))),
+                200 to chatResponse(JSONObject().put("entries", JSONArray())),
+                200 to chatResponse(JSONObject().put("archetype", "rpg_action").put("update_summary", "partial")),
+                200 to chatResponse(JSONObject().put("terms", JSONObject().put("新語3", "新词3"))),
+            )
+            val (client, _) = buildMockClient { idx, _ -> responses[idx] }
+            val builder = PackBuilder(client)
+
+            val forkRes = builder.updateGamePackWithAi(officialId, settings, mgr)
+            assertTrue(forkRes.forked)
+            assertEquals(expectedForkId, forkRes.packId)
+            assertEquals(officialId, forkRes.sourcePackId)
+            assertFalse(File(tempDir, "$officialId.json").exists())
+            assertTrue(File(tempDir, "$expectedForkId.json").isFile)
+
+            val inPlaceRes = builder.updateGamePackWithAi(expectedForkId, settings, mgr)
+            assertFalse(inPlaceRes.forked)
+            assertFalse(inPlaceRes.upToDate)
+            assertEquals(expectedForkId, inPlaceRes.packId)
+            assertEquals(3, inPlaceRes.termsCount)
+            assertFalse(File(tempDir, "$officialId.json").exists())
+            val updatedFork = mgr.getPack(expectedForkId)!!
+            assertEquals(expectedForkId, updatedFork.meta.id)
+            assertEquals(PACK_ORIGIN_PERSONAL, updatedFork.meta.origin)
+            assertEquals(officialId, updatedFork.meta.forkedFrom)
+            assertEquals("新词2", updatedFork.terms["新語2"])
+
+            val cancelToken = CancelToken()
+            val partialRes = builder.updateGamePackWithAi(
+                packId = expectedForkId,
+                settings = settings,
+                gamePackManager = mgr,
+                cancelToken = cancelToken,
+                onProgress = { step, _, _, _, _ -> if (step == 3) cancelToken.cancel() },
+            )
+            assertTrue(partialRes.cancelled)
+            val partial = partialRes.partialPack!!
+            assertEquals(expectedForkId, partial.packId)
+            assertEquals(expectedForkId, partial.meta.id)
+            mgr.savePackData(partial, mergeExisting = true)
+            assertFalse(File(tempDir, "$officialId.json").exists())
+            assertEquals("新词3", mgr.getPack(expectedForkId)!!.terms["新語3"])
         } finally {
             tempDir.deleteRecursively()
         }

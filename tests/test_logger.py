@@ -152,6 +152,34 @@ class TestLoggerModule(unittest.TestCase):
             self.assertEqual(removed, 3)
             self.assertEqual(logger_mod.list_log_files(tmpdir), [])
 
+    def test_sanitize_redacts_gemini_xai_deepl_and_extra_info(self):
+        sample = (
+            'gemini=AIzaSyA1234567890abcdefghijkLMNOP '
+            'xai=xai-1234567890abcdef '
+            'deepl=12345678-1234-1234-1234-1234567890ab:fx '
+            'x-api-key: raw-header-secret-99 '
+            'appid=202699998888'
+        )
+        cleaned = logger_mod.sanitize_log_text(sample)
+        self.assertNotIn('AIzaSyA1234567890', cleaned)
+        self.assertNotIn('xai-1234567890abcdef', cleaned)
+        self.assertNotIn('12345678-1234-1234-1234-1234567890ab:fx', cleaned)
+        self.assertNotIn('raw-header-secret-99', cleaned)
+        self.assertNotIn('202699998888', cleaned)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            zip_path = os.path.join(tmpdir, 'diag.zip')
+            logger_mod.export_logs_zip(
+                zip_path,
+                logs_dir=tmpdir,
+                config_snapshot={},
+                extra_info={'api_key': 'AIzaSyA1234567890abcdefghijkLMNOP', 'note': 'xai-1234567890abcdef'},
+            )
+            with zipfile.ZipFile(zip_path, 'r') as zf:
+                diag = json.loads(zf.read('diagnostics.json').decode('utf-8'))
+            self.assertEqual(diag['extra_info']['api_key'], '<REDACTED>')
+            self.assertNotIn('xai-1234567890abcdef', diag['extra_info']['note'])
+
 
 if __name__ == '__main__':
     unittest.main()

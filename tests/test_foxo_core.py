@@ -374,9 +374,6 @@ class TestUiLightThemeAndPopup(unittest.TestCase):
         self.assertEqual(pal.color(QPalette.ColorRole.Text).name().lower(), '#1d1d1f')
         self.assertEqual(pal.color(QPalette.ColorRole.WindowText).name().lower(), '#1d1d1f')
 
-        set_ui_theme('classic', persist=False)
-        apply_light_theme(app)
-        self.assertEqual(app.palette().color(QPalette.ColorRole.Base).name().lower(), '#fdf8f5')
         set_ui_theme(orig_theme, persist=False)
         apply_light_theme(app)
 
@@ -1264,10 +1261,6 @@ class TestSoftFoxThemeAndCopyrightSafeTypography(unittest.TestCase):
             self.assertEqual(THEME['bg_window'], '#FFF8F2')
             self.assertEqual(THEME['card_bg'], '#FFF0E2')
             self.assertEqual(THEME['surface_elevated'], '#FFFDF9')
-
-            set_ui_theme('classic', persist=False)
-            self.assertEqual(THEME['card_bg'], '#F9ECE6')
-            self.assertEqual(THEME['surface_elevated'], '#FDF8F5')
         finally:
             set_ui_theme(orig_theme, persist=False)
 
@@ -2419,6 +2412,174 @@ class TestSpeedInterruptAndStability(unittest.TestCase):
         merged = _merge_same_row_fragments(buttons, 'ja')
         ordered = [t for _, t in sorted(merged, key=lambda it: it[0][0][0])]
         self.assertEqual(ordered, ['クエスト', '編成', '記録', 'イベント', '漫遊記'])
+
+    def test_right_aligned_keybind_menu_isolated_and_aligned_right(self):
+        """右对齐快捷键菜单不得跨行误合、不得吞并右侧键帽，且全列正确推断右对齐"""
+        from foxo.worker import (
+            _infer_box_alignments,
+            _merge_lines_into_paragraphs,
+            _merge_same_row_fragments,
+            _split_dense_horizontal_box,
+        )
+
+        # 1. 同行碎片：括号修饰「（長押し）」应拼合，独立键帽 G / 方形误识 2 与紧邻词库按钮不得合并
+        row_items = [
+            ([[24.7, 68.7], [130.3, 68.7], [130.3, 84.3], [24.7, 84.3]], 'マウント管理'),
+            ([[135.9, 68.1], [207.1, 68.1], [207.1, 85.9], [135.9, 85.9]], '（長押し）'),
+            ([[50.4, 98.7], [217.1, 98.7], [217.1, 125.3], [50.4, 125.3]], 'キボとスターリンク'),
+            ([[223.0, 99.0], [254.0, 99.0], [254.0, 125.0], [223.0, 125.0]], 'G'),
+            ([[125.1, 176.3], [220.4, 176.3], [220.4, 200.7], [125.1, 200.7]], 'キボを召喚'),
+            ([[224.2, 175.8], [259.2, 175.8], [259.2, 198.9], [224.2, 198.9]], '2'),
+            ([[282.8, 60.0], [343.2, 60.0], [343.2, 81.3], [282.8, 81.3]], '漫遊記'),
+            ([[348.0, 62.9], [402.0, 62.9], [402.0, 79.6], [348.0, 79.6]], '観測'),
+        ]
+        row_merged = _merge_same_row_fragments(row_items, 'ja')
+        row_texts = [t for _, t in row_merged]
+        self.assertIn('マウント管理（長押し）', row_texts)
+        self.assertIn('キボとスターリンク', row_texts)
+        self.assertIn('キボを召喚', row_texts)
+        self.assertIn('漫遊記', row_texts)
+        self.assertIn('観測', row_texts)
+        self.assertNotIn('キボとスターリンクG', row_texts)
+        self.assertNotIn('キボを召喚2', row_texts)
+
+        # 2. 单框粘连行尾键帽 [G] 剥离 & 两段密集工具栏二次拆出 イベント | 漫遊記
+        keycap_tokens = [
+            ('キ', 50.0, 66.0), ('ボ', 67.0, 83.0), ('と', 84.0, 100.0), ('ス', 101.0, 117.0),
+            ('タ', 118.0, 134.0), ('ー', 135.0, 150.0), ('リ', 151.0, 166.0), ('ン', 167.0, 182.0),
+            ('ク', 183.0, 199.0), ('G', 222.0, 238.0),
+        ]
+        kw_boxes = [[[x1, 100.0], [x2, 100.0], [x2, 124.0], [x1, 124.0]] for _, x1, x2 in keycap_tokens]
+        k_words = [c for c, _, _ in keycap_tokens]
+        k_parts = _split_dense_horizontal_box(
+            [[48.0, 98.0], [242.0, 98.0], [242.0, 126.0], [48.0, 126.0]],
+            ''.join(k_words), 0.94, kw_boxes, k_words, src_lang='ja',
+        )
+        self.assertEqual([p[1] for p in k_parts], ['キボとスターリンク', 'G'])
+
+        two_seg_tokens = [
+            ('記', 168.0, 186.0), ('録', 186.0, 205.0),
+            ('イ', 221.0, 235.0), ('ベ', 235.0, 249.0), ('ン', 249.0, 263.0), ('ト', 263.0, 277.0),
+            ('漫', 284.0, 303.0), ('遊', 303.0, 322.0), ('記', 322.0, 340.0),
+        ]
+        tw_boxes = [[[x1, 60.0], [x2, 60.0], [x2, 82.0], [x1, 82.0]] for _, x1, x2 in two_seg_tokens]
+        t_words = [c for c, _, _ in two_seg_tokens]
+        t_parts = _split_dense_horizontal_box(
+            [[166.0, 58.0], [342.0, 58.0], [342.0, 84.0], [166.0, 84.0]],
+            ''.join(t_words), 0.95, tw_boxes, t_words, src_lang='ja',
+        )
+        self.assertEqual([p[1] for p in t_parts], ['記録', 'イベント', '漫遊記'])
+
+        # 3. 1440p 下 5 行右对齐 HUD 菜单不得合并，且全部推断为 right 对齐
+        menu_1440p = [
+            ([[124.9, 24.7], [223.1, 24.7], [223.1, 51.3], [124.9, 51.3]], 'キボに乗る'),
+            ([[17.0, 60.9], [215.0, 60.9], [215.0, 89.1], [17.0, 89.1]], 'マウント管理（長押し）'),
+            ([[50.9, 100.7], [217.1, 100.7], [217.1, 127.3], [50.9, 127.3]], 'キボとスターリンク'),
+            ([[140.7, 138.4], [219.3, 138.4], [219.3, 163.6], [140.7, 163.6]], 'エモート'),
+            ([[123.4, 171.5], [224.6, 171.5], [224.6, 202.5], [123.4, 202.5]], 'キボを召喚'),
+        ]
+        para_merged = _merge_lines_into_paragraphs(menu_1440p)
+        self.assertEqual(
+            [t for _, t, _ in para_merged],
+            ['キボに乗る', 'マウント管理（長押し）', 'キボとスターリンク', 'エモート', 'キボを召喚'],
+        )
+        aligns = _infer_box_alignments([(b, t) for b, t, _ in para_merged])
+        self.assertEqual([a['align'] for a in aligns], ['right'] * 5)
+
+    def test_dml_bucket_ctc_calibration_and_rerec_second_pass_split(self):
+        """DirectML 分桶填充应校准 max_wh_ratio 消除 CTC 字框左漂，重识别恢复出多词时应二次拆分"""
+        from foxo.worker import (
+            _BucketGroupedTextRec,
+            _expand_rapidocr_boxes_with_split,
+            _run_dml_bucketed_rec,
+        )
+
+        # 1. 验证 _BucketGroupedTextRec 校准 eff_max_wh_ratio
+        captured_kwargs = []
+
+        class _FakeDmlSess:
+            active_provider = 'DmlExecutionProvider'
+
+            def __init__(self):
+                self._last_bucket_meta = None
+
+            def run(self, out_names, feed_dict):
+                arr = next(iter(feed_dict.values()))
+                n, _, _, w = arr.shape
+                return [np.ones((n, w // 8, 16), dtype=np.float32)]
+
+            def __call__(self, inp):
+                meta = {}
+                res = _run_dml_bucketed_rec(self, ['x'], ['y'], inp, meta_out=meta)
+                self._last_bucket_meta = meta
+                return res
+
+        class _FakeInnerRec:
+            rec_image_shape = (3, 48, 320)
+
+            def __init__(self):
+                self.session = _FakeDmlSess()
+
+            def resize_norm_img(self, img, max_wh_ratio):
+                img_w = int(48 * max_wh_ratio)
+                return np.zeros((3, 48, img_w), dtype=np.float32)
+
+            def postprocess_op(self, preds, return_word_box=False, **kwargs):
+                captured_kwargs.append((preds.shape[1], kwargs['max_wh_ratio'], kwargs['wh_ratio_list']))
+                return [('dummy', 0.99, [preds.shape[1] * (kwargs['wh_ratio_list'][0] / kwargs['max_wh_ratio'])])]
+
+        grouped = _BucketGroupedTextRec(_FakeInnerRec())
+        wide_crop = np.zeros((28, 580, 3), dtype=np.uint8)
+        res, _ = grouped([wide_crop], return_word_box=True)
+        t_keep, eff_ratio, whs = captured_kwargs[0]
+        # 580/28 * 48 = 994.286 px -> stride 8 -> 精确 col_num = 124.2857（而非未校准的 127.0）
+        self.assertEqual(t_keep, 127)
+        self.assertAlmostEqual(res[0][2][0], (580.0 / 28.0) * 48.0 / 8.0, places=2)
+        self.assertGreater(eff_ratio, whs[0])
+
+        # 2. 验证 _expand_rapidocr_boxes_with_split 对重识别恢复出的多按钮二次拆分
+        class _FakeOcrModel:
+            def get_crop_img_list(self, img, boxes):
+                return [np.zeros((28, max(8, int(b[1][0] - b[0][0])), 3), dtype=np.uint8) for b in boxes]
+
+            def text_rec(self, crops, return_word_box=False):
+                # 二次重识别返回 word_box 标志与完整恢复的「キボキャラ」
+                assert return_word_box is True
+                out = []
+                for c in crops:
+                    if c.shape[1] > 100:
+                        out.append(('キボキャラ', 0.99, 'rerec_kibo_chara'))
+                    else:
+                        out.append(('活躍', 0.99, 'rerec_katsuyaku'))
+                return out, 0.01
+
+            def cal_rec_boxes(self, crops, boxes, recs):
+                tag = recs[0][2]
+                if tag == 'pass1':
+                    words = ['活', '躍', ' ', 'キ', 'ボ', ' ', 'ラ']
+                    xs = [(416, 433), (434, 451), (462, 478), (480, 496), (498, 514), (517, 533), (567, 583)]
+                    wbs = [[[x1, 58], [x2, 58], [x2, 86], [x1, 86]] for x1, x2 in xs]
+                    return [(recs[0][0], recs[0][1], wbs, words, [0.95] * len(words))]
+                if tag == 'rerec_kibo_chara':
+                    words = ['キ', 'ボ', 'キ', 'ャ', 'ラ']
+                    xs = [(486, 504), (504, 523), (542, 560), (560, 579), (579, 598)]
+                    wbs = [[[x1, 58], [x2, 58], [x2, 86], [x1, 86]] for x1, x2 in xs]
+                    return [('キボキャラ', 0.99, wbs, words, [0.99] * 5)]
+                words = ['活', '躍']
+                xs = [(416, 433), (434, 451)]
+                wbs = [[[x1, 58], [x2, 58], [x2, 86], [x1, 86]] for x1, x2 in xs]
+                return [('活躍', 0.99, wbs, words, [0.99] * 2)]
+
+        dt_box = np.array([[412.0, 58.0], [605.0, 58.0], [605.0, 86.0], [412.0, 86.0]], dtype=np.float32)
+        expanded = _expand_rapidocr_boxes_with_split(
+            _FakeOcrModel(),
+            np.zeros((140, 680, 3), dtype=np.uint8),
+            [dt_box],
+            [('活躍 キボ ラ', 0.90, 'pass1')],
+            0.45,
+            src_lang='ja',
+        )
+        self.assertEqual([it[1] for it in expanded], ['活躍', 'キボ', 'キャラ'])
 
     def test_winrt_split_ocr_line_words_separates_dense_toolbar(self):
         """WinRT 整行词元列表应按水平间距拆分成独立工具栏标签，正常句子保持完整"""
@@ -4205,7 +4366,7 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
         finally:
             wiz.close()
 
-        # SettingsWindow 主页右侧卡片随当前主题动态映射，且切回 classic 后 100% 还原 #F9ECE6
+        # SettingsWindow 主页右侧卡片统一使用浅暖杏 #FFF0E2 且无孤立白块
         orig_warmup = config.get('ocr_warmup', True)
         orig_auto = config.get('auto_check_update', True)
         config['ocr_warmup'] = False
@@ -4222,14 +4383,6 @@ class TestWindowDragButtonClearanceAndTrayParity(unittest.TestCase):
                 app.processEvents()
                 for card in (win._mode_card_box, win._status_card_box, win._hotkey_card_box, win._action_bar_wrap):
                     self.assertIn('#FFF0E2', card.styleSheet().upper())
-                    self.assertNotIn('#FFFFFF', card.styleSheet().upper())
-
-                set_ui_theme('classic', persist=False)
-                app.processEvents()
-                self.assertEqual(THEME['card_bg'], '#F9ECE6')
-                self.assertEqual(THEME['surface_elevated'], '#FDF8F5')
-                for card in (win._mode_card_box, win._status_card_box, win._hotkey_card_box, win._action_bar_wrap):
-                    self.assertIn('#F9ECE6', card.styleSheet().upper())
                     self.assertNotIn('#FFFFFF', card.styleSheet().upper())
         finally:
             set_ui_theme(orig_theme, persist=False)
@@ -4494,16 +4647,18 @@ class TestPipelineOptimizations(unittest.TestCase):
             panel.close()
 
     def test_ui_theme_engine_and_settings_switcher(self):
-        """集中主题引擎与设置界面配色切换器应支持 soft_porcelain <-> classic 无损往返切换"""
+        """集中主题引擎应固定使用浅暖杏配色，自动迁移旧 classic 配置，且设置界面页不再显示配色切换器"""
+        import json
+        import tempfile
         from unittest.mock import patch
         from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QApplication, QFrame, QWidget
-        from foxo.config import DEFAULT_CONFIG, config
+        from PySide6.QtWidgets import QApplication, QFrame, QLabel, QWidget
+        from foxo.config import DEFAULT_CONFIG, config, load_config
         from foxo.ui.settings_window import SettingsPanel
         from foxo.ui.theme import (
             THEME,
+            UI_THEME_KEYS,
             UI_THEME_SOFT,
-            UI_THEME_CLASSIC,
             apply_theme_to_widget_tree,
             get_ui_theme,
             set_ui_theme,
@@ -4515,6 +4670,7 @@ class TestPipelineOptimizations(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         orig_theme = get_ui_theme()
         self.assertEqual(DEFAULT_CONFIG['ui_theme'], UI_THEME_SOFT)
+        self.assertEqual(UI_THEME_KEYS, (UI_THEME_SOFT,))
 
         panel = None
         w_root = None
@@ -4536,40 +4692,41 @@ class TestPipelineOptimizations(unittest.TestCase):
             self.assertIn('#FFF0E2', w_child.styleSheet().upper())
             self.assertIn('#F7DEC8', w_child.styleSheet().upper())
 
-            set_ui_theme(UI_THEME_CLASSIC, persist=False)
+            # 传入旧版 'classic' 时仍固定收敛为浅暖杏
+            self.assertEqual(set_ui_theme('classic', persist=False), UI_THEME_SOFT)
+            self.assertEqual(get_ui_theme(), UI_THEME_SOFT)
+            self.assertEqual(config['ui_theme'], UI_THEME_SOFT)
+            self.assertEqual(THEME['card_bg'], '#FFF0E2')
+            self.assertEqual(thex('#F9ECE6'), '#FFF0E2')
+            self.assertEqual(tcol((237, 224, 217), 150).getRgb(), (252, 226, 201, 150))
+
+            config['ui_theme'] = 'classic'
+            self.assertEqual(get_ui_theme(), UI_THEME_SOFT)
             apply_theme_to_widget_tree(w_root)
-            self.assertEqual(w_child.styleSheet(), raw_qss)
-            self.assertEqual(thex('#F9ECE6'), '#F9ECE6')
-            self.assertEqual(tcol((237, 224, 217), 150).getRgb(), (237, 224, 217, 150))
+            self.assertIn('#FFF0E2', w_child.styleSheet().upper())
 
-            set_ui_theme(UI_THEME_SOFT, persist=False)
-            with patch('foxo.ui.theme.save_config') as mock_save:
-                panel = SettingsPanel(embedded=True)
-                panel.setAttribute(Qt.WA_DontShowOnScreen, True)
-                panel._switch_tab('ui')
-                app.processEvents()
+            # load_config() 自动把历史 'classic' 迁移为 'soft_porcelain'
+            with tempfile.NamedTemporaryFile('w', suffix='.json', encoding='utf-8', delete=False) as tf:
+                json.dump({'ui_theme': 'classic'}, tf)
+                tmp_cfg_path = tf.name
+            try:
+                with patch('foxo.config.CONFIG_FILE', tmp_cfg_path):
+                    migrated = load_config()
+                self.assertEqual(migrated['ui_theme'], UI_THEME_SOFT)
+            finally:
+                import os
+                os.unlink(tmp_cfg_path)
 
-                seg = panel._ui_theme_seg_control
-                self.assertIsNotNone(seg)
-                self.assertEqual(seg.current_key(), UI_THEME_SOFT)
-
-                emitted = []
-                panel.ui_theme_changed.connect(emitted.append)
-                seg.set_current(UI_THEME_CLASSIC, animate=False)
-                panel._on_ui_theme_changed(UI_THEME_CLASSIC)
-                app.processEvents()
-
-                self.assertEqual(config['ui_theme'], UI_THEME_CLASSIC)
-                self.assertEqual(THEME['card_bg'], '#F9ECE6')
-                self.assertEqual(emitted, [UI_THEME_CLASSIC])
-                mock_save.assert_called()
-
-                seg.set_current(UI_THEME_SOFT, animate=False)
-                panel._on_ui_theme_changed(UI_THEME_SOFT)
-                app.processEvents()
-                self.assertEqual(config['ui_theme'], UI_THEME_SOFT)
-                self.assertEqual(THEME['card_bg'], '#FFF0E2')
-                self.assertEqual(emitted, [UI_THEME_CLASSIC, UI_THEME_SOFT])
+            # 设置「界面」页不应再存在界面配色切换器或「经典暖瓷」文案
+            panel = SettingsPanel(embedded=True)
+            panel.setAttribute(Qt.WA_DontShowOnScreen, True)
+            panel._switch_tab('ui')
+            app.processEvents()
+            self.assertFalse(hasattr(panel, '_ui_theme_seg_control'))
+            self.assertFalse(hasattr(panel, 'ui_theme_changed'))
+            ui_texts = [lbl.text() for lbl in panel.findChildren(QLabel)]
+            self.assertFalse(any('经典暖瓷' in t for t in ui_texts))
+            self.assertFalse(any('界面配色' in t for t in ui_texts))
         finally:
             if w_root is not None:
                 w_root.close()

@@ -1,8 +1,8 @@
 package com.foxo.android.translation
 
+import com.foxo.android.FoxoHttpClient
 import com.foxo.android.config.FoxoSettings
 import okhttp3.Call
-import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -75,6 +75,13 @@ class CancelToken {
             return
         }
         calls.add(call)
+        if (cancelled.get()) {
+            calls.remove(call)
+            try {
+                call.cancel()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     internal fun unregister(call: Call) {
@@ -438,15 +445,19 @@ object AiPromptBuilder {
         ).joinToString("\n")
     }
 
-    fun buildUserPayloadText(
-        batch: List<IndexedText>,
-        relevantGlossary: List<Pair<String, String>>,
-    ): String {
+    fun buildBatchJsonPayload(batch: List<IndexedText>): String {
         val payloadObj = JSONObject()
         for (j in batch.indices) {
             payloadObj.put(j.toString(), batch[j].text)
         }
-        val jsonPayload = payloadObj.toString()
+        return payloadObj.toString()
+    }
+
+    fun buildUserPayloadText(
+        batch: List<IndexedText>,
+        relevantGlossary: List<Pair<String, String>>,
+    ): String {
+        val jsonPayload = buildBatchJsonPayload(batch)
         if (relevantGlossary.isEmpty()) return jsonPayload
         val glossaryBlock = relevantGlossary.joinToString("\n") { (k, v) -> "- $k => $v" }
         return "Glossary:\n$glossaryBlock\n\n$jsonPayload"
@@ -734,14 +745,14 @@ class AiTranslator(
             url.endsWith("/models") -> url
             else -> "$url/models"
         }
-        val reqBuilder = Request.Builder()
-            .url(endpoint)
-            .header("Accept", "application/json")
-            .get()
-        if (apiKey.isNotBlank()) {
-            reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
-        }
         return try {
+            val reqBuilder = Request.Builder()
+                .url(endpoint)
+                .header("Accept", "application/json")
+                .get()
+            if (apiKey.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
+            }
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code == 401 || resp.code == 403) {
                     return emptyList<String>() to "认证失败，请检查 API Key 是否正确"
@@ -783,6 +794,7 @@ class AiTranslator(
         relevantGlossary: List<Pair<String, String>> = emptyList(),
         onItem: ((origIndex: Int, translated: String) -> Unit)? = null,
         cancelToken: CancelToken? = null,
+        includeUsage: Boolean = false,
     ): AiChunkResult {
         if (batch.isEmpty() || cancelToken?.isCancelled() == true) {
             return AiChunkResult(emptyMap())
@@ -798,9 +810,10 @@ class AiTranslator(
         }
 
         val endpoint = if (urlNorm.endsWith("/chat/completions")) urlNorm else "$urlNorm/chat/completions"
+        val batchJsonLen = AiPromptBuilder.buildBatchJsonPayload(batch).length
         val userContent = AiPromptBuilder.buildUserPayloadText(batch, relevantGlossary)
         val maxTokCap = if (batch.size >= 12) 4096 else 2048
-        val initMaxTokens = min(maxTokCap, max(256, userContent.length * 3))
+        val initMaxTokens = min(maxTokCap, max(256, batchJsonLen * 3))
 
         var payload = JSONObject().apply {
             put("model", model)
@@ -813,7 +826,9 @@ class AiTranslator(
             put("temperature", 0.1)
             put("max_tokens", initMaxTokens)
             put("stream", true)
-            put("stream_options", JSONObject().put("include_usage", true))
+            if (includeUsage) {
+                put("stream_options", JSONObject().put("include_usage", true))
+            }
         }
 
         val jsonModeOk = synchronized(jsonModeLock) { endpoint !in jsonModeUnsupported }
@@ -847,26 +862,52 @@ class AiTranslator(
                 onItem?.invoke(origIdx, valClean)
             }
 
+            var activeCall: okhttp3.Call? = null
+            var resp: okhttp3.Response? = null
+
+            fun closeActive() {
+                val c = activeCall
+                activeCall = null
+                val r = resp
+                resp = null
+                if (c != null) cancelToken?.unregister(c)
+                if (r != null) {
+                    try {
+                        r.close()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
+            fun openPost(reqPayload: JSONObject): okhttp3.Response {
+                closeActive()
+                val pair = executePost(endpoint, apiKey, reqPayload, cancelToken)
+                activeCall = pair.first
+                resp = pair.second
+                return pair.second
+            }
+
             try {
                 var t0Ns = System.nanoTime()
-                var resp = executePost(endpoint, apiKey, payload, cancelToken)
+                var r = openPost(payload)
 
-                if (resp.code == 429) {
-                    resp.close()
+                if (r.code == 429) {
+                    closeActive()
                     val delayMs = Random.nextLong(350L, 700L)
                     if (cancelToken?.sleepCancelable(delayMs) == true) return AiChunkResult(emptyMap())
                     t0Ns = System.nanoTime()
-                    resp = executePost(endpoint, apiKey, payload, cancelToken)
+                    r = openPost(payload)
                 }
 
-                if (resp.code == 400 && (
+                if (r.code == 400 && (
                         payload.has("stream_options") ||
                             payload.has("response_format") ||
+                            payload.optBoolean("stream", false) ||
                             speedOptKeys.any { payload.has(it) }
                         )
                 ) {
-                    val errBody = resp.body?.string().orEmpty()
-                    val errLow = extractHttpError(resp.code, errBody).lowercase()
+                    val errBody = r.body?.string().orEmpty()
+                    val errLow = extractHttpError(r.code, errBody).lowercase()
                     val dropStreamOpt = payload.has("stream_options") &&
                         listOf("stream_options", "usage", "unknown", "extra", "invalid", "unsupported").any { it in errLow }
                     val dropRespFmt = payload.has("response_format") &&
@@ -876,28 +917,36 @@ class AiTranslator(
                     } else {
                         emptyList()
                     }
-                    if (dropStreamOpt || dropRespFmt || dropSpeedOpts.isNotEmpty()) {
-                        resp.close()
+                    val dropStream = payload.optBoolean("stream", false) &&
+                        !dropStreamOpt &&
+                        "stream" in errLow
+                    if (dropStreamOpt || dropRespFmt || dropSpeedOpts.isNotEmpty() || dropStream) {
+                        closeActive()
                         if (cancelToken?.isCancelled() == true) return AiChunkResult(emptyMap())
                         payload = JSONObject(payload.toString())
                         if (dropStreamOpt) payload.remove("stream_options")
+                        if (dropStream) {
+                            payload.remove("stream")
+                            payload.remove("stream_options")
+                        }
                         if (dropRespFmt) {
                             payload.remove("response_format")
                             synchronized(jsonModeLock) { jsonModeUnsupported.add(endpoint) }
                         }
                         for (sk in dropSpeedOpts) payload.remove(sk)
                         t0Ns = System.nanoTime()
-                        resp = executePost(endpoint, apiKey, payload, cancelToken)
+                        r = openPost(payload)
                     } else {
-                        resp.close()
-                        return AiChunkResult(emptyMap(), extractHttpError(resp.code, errBody))
+                        val code400 = r.code
+                        closeActive()
+                        return AiChunkResult(emptyMap(), extractHttpError(code400, errBody))
                     }
                 }
 
-                if (resp.code == 400 && payload.optBoolean("stream", false)) {
-                    val errBody = resp.body?.string().orEmpty()
-                    val errMsg = extractHttpError(resp.code, errBody)
-                    resp.close()
+                if (r.code == 400 && payload.optBoolean("stream", false)) {
+                    val errBody = r.body?.string().orEmpty()
+                    val errMsg = extractHttpError(r.code, errBody)
+                    closeActive()
                     if ("stream" in errMsg.lowercase()) {
                         if (cancelToken?.isCancelled() == true) return AiChunkResult(emptyMap())
                         payload = JSONObject(payload.toString()).apply {
@@ -905,7 +954,7 @@ class AiTranslator(
                             remove("stream_options")
                         }
                         t0Ns = System.nanoTime()
-                        resp = executePost(endpoint, apiKey, payload, cancelToken)
+                        r = openPost(payload)
                     } else {
                         return AiChunkResult(emptyMap(), errMsg)
                     }
@@ -928,7 +977,6 @@ class AiTranslator(
                 }
 
                 try {
-                    val r = resp
                     if (r.code >= 400) {
                         val errBody = r.body?.string().orEmpty()
                         return AiChunkResult(emptyMap(), extractHttpError(r.code, errBody))
@@ -1043,9 +1091,10 @@ class AiTranslator(
                         return AiChunkResult(emptyMap(), "AI 返回为空")
                     }
                 } finally {
-                    resp.close()
+                    closeActive()
                 }
             } catch (e: Exception) {
+                closeActive()
                 if (cancelToken?.isCancelled() == true) return AiChunkResult(emptyMap())
                 return AiChunkResult(emptyMap(), e.message.orEmpty().take(160).ifEmpty { "请求异常" })
             }
@@ -1057,7 +1106,7 @@ class AiTranslator(
         apiKey: String,
         payload: JSONObject,
         cancelToken: CancelToken?,
-    ): okhttp3.Response {
+    ): Pair<okhttp3.Call, okhttp3.Response> {
         val builder = Request.Builder()
             .url(endpoint)
             .header("Content-Type", "application/json")
@@ -1068,9 +1117,11 @@ class AiTranslator(
         val call = httpClient.newCall(builder.build())
         cancelToken?.register(call)
         return try {
-            call.execute()
-        } finally {
+            val response = call.execute()
+            Pair(call, response)
+        } catch (t: Throwable) {
             cancelToken?.unregister(call)
+            throw t
         }
     }
 
@@ -1177,11 +1228,10 @@ class AiTranslator(
     }
 
     companion object {
-        fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultHttpClient(): OkHttpClient = FoxoHttpClient.baseClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            .connectionPool(ConnectionPool(16, 60, TimeUnit.SECONDS))
             .build()
     }
 }

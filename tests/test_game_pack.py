@@ -1105,6 +1105,62 @@ class TestTemplateReorderAndPruning(unittest.TestCase):
         self.assertIsNone(strip_leading_icon_noise_candidate('省イベ'))
         self.assertIsNone(pack.match('省頑強・普'))
 
+    def test_azur_promilia_placeholder_sets_strictly_match(self):
+        import re
+        pack_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            'data', 'packs', 'azur_promilia.json',
+        )
+        with open(pack_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        ph_re = re.compile(r'\{\d+\}')
+        mismatches = []
+        for idx, entry in enumerate(data.get('entries', [])):
+            src_ph = set(ph_re.findall(str(entry.get('src', ''))))
+            dst_ph = set(ph_re.findall(str(entry.get('dst', ''))))
+            if src_ph != dst_ph:
+                mismatches.append((idx, entry.get('title'), src_ph, dst_ph))
+        self.assertEqual(mismatches, [])
+
+    def test_game_pack_manager_reload_atomic_under_concurrency(self):
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pack_path = os.path.join(tmpdir, 'demo.json')
+            with open(pack_path, 'w', encoding='utf-8') as f:
+                json.dump({
+                    'meta': {'id': 'demo', 'name': 'Demo', 'version': '1.0.0'},
+                    'terms': {'HP': '生命值'},
+                    'entries': [],
+                }, f, ensure_ascii=False)
+            mgr = GamePackManager(packs_dir=tmpdir)
+            errors = []
+            stop_evt = threading.Event()
+
+            def _reader():
+                while not stop_evt.is_set():
+                    try:
+                        p = mgr.get_pack('demo')
+                        packs = mgr.list_packs()
+                        if p is None or not any(x[0] == 'demo' for x in packs):
+                            errors.append('pack_missing_during_reload')
+                            return
+                    except Exception as e:
+                        errors.append(repr(e))
+                        return
+
+            readers = [threading.Thread(target=_reader) for _ in range(3)]
+            for t in readers:
+                t.start()
+            try:
+                for _ in range(25):
+                    mgr.reload()
+            finally:
+                stop_evt.set()
+                for t in readers:
+                    t.join(timeout=5)
+            self.assertEqual(errors, [])
+
 
 if __name__ == '__main__':
     unittest.main()

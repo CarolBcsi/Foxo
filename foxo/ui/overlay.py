@@ -1043,11 +1043,11 @@ class ClipboardStatusToast(QWidget):
         path = QPainterPath()
         path.addRoundedRect(rect, radius, radius)
 
-        p.fillPath(path, QColor(255, 244, 240, 242))
+        p.fillPath(path, tcol((255, 244, 240), alpha=242))
         p.setPen(QPen(tcol('#EADAD3'), 1.0))
         p.drawPath(path)
 
-        dot_col = self._DOT_COLORS.get(self._kind, self._DOT_COLORS['info'])
+        dot_col = tcol('#8A827C') if self._kind == 'info' else self._DOT_COLORS.get(self._kind, tcol('#8A827C'))
         p.setPen(Qt.NoPen)
         p.setBrush(dot_col)
         dot_r = 4.0

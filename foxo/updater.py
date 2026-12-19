@@ -1,11 +1,16 @@
 """GitHub 检查更新、镜像源自动回退与 Windows 自动更新模块（零 UI 依赖）"""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+import hashlib
 import html
+import json
 import locale
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from urllib.parse import urlparse
@@ -31,6 +36,60 @@ _VERSION_SPLIT_RE = re.compile(r'[^0-9A-Za-z]+')
 
 DEFAULT_RELEASE_ASSET_NAME = 'Foxo-Setup.exe'
 FOXO_INSTALLER_TRAILER_MAGIC = b'FOXOSFX1'
+_FOXO_INSTALLER_TRAILER_SIZE = 64
+_UPDATE_LAUNCH_META_NAME = 'update_launch.json'
+
+
+def _sanitize_http_url(url: str, fallback: str = '') -> str:
+    raw = str(url or '').strip()
+    if raw:
+        parsed = urlparse(raw)
+        if parsed.scheme.lower() in ('http', 'https') and parsed.netloc:
+            return raw
+    return fallback
+
+
+def _escape_bat_var_value(value: str) -> str:
+    s = str(value or '')
+    if any(ch in s for ch in ('\r', '\n', '"', '\x00')):
+        raise ValueError(f'更新路径包含非法字符: {value!r}')
+    return s.replace('%', '%%')
+
+
+def _verify_foxo_installer_trailer_sha256(file_path: str, require_trailer: bool = False):
+    """校验安装程序 FOXOSFX1 64 字节尾部结构与内嵌载荷 SHA-256 完整性。"""
+    fsize = os.path.getsize(file_path)
+    if fsize < _FOXO_INSTALLER_TRAILER_SIZE:
+        if require_trailer:
+            raise ValueError('安装程序数据不完整，缺少尾部校验结构，请重新下载')
+        return
+    with open(file_path, 'rb') as f:
+        f.seek(-_FOXO_INSTALLER_TRAILER_SIZE, os.SEEK_END)
+        trailer = f.read(_FOXO_INSTALLER_TRAILER_SIZE)
+        if trailer[56:64] != FOXO_INSTALLER_TRAILER_MAGIC:
+            if require_trailer:
+                raise ValueError('安装程序数据不完整，缺少尾部校验结构，请重新下载')
+            return
+        payload_offset, comp_size, uncomp_size = struct.unpack('<QQQ', trailer[:24])
+        expected_digest = trailer[24:56]
+        if (
+            payload_offset <= 0
+            or comp_size <= 0
+            or uncomp_size <= 0
+            or payload_offset + comp_size + _FOXO_INSTALLER_TRAILER_SIZE > fsize
+        ):
+            raise ValueError('安装程序尾部校验结构异常，请重新下载')
+        f.seek(payload_offset)
+        sha = hashlib.sha256()
+        remaining = comp_size
+        while remaining > 0:
+            chunk = f.read(min(262144, remaining))
+            if not chunk:
+                raise ValueError('安装程序数据不完整，请重新下载')
+            sha.update(chunk)
+            remaining -= len(chunk)
+        if sha.digest() != expected_digest:
+            raise ValueError('安装程序载荷 SHA-256 校验失败，请重新下载')
 
 
 @dataclass
@@ -271,10 +330,11 @@ def _build_info_from_release_json(
     title = str(data.get('name') or tag).strip()
     notes = str(data.get('body') or '').strip() or get_local_release_notes()
     published = str(data.get('published_at') or data.get('created_at') or '').strip()
-    rel_url = str(data.get('html_url') or f'{GITHUB_WEB_BASE.rstrip("/")}/{slug}/releases/tag/{tag}').strip()
+    default_rel_url = f'{GITHUB_WEB_BASE.rstrip("/")}/{slug}/releases/tag/{tag}'
+    rel_url = _sanitize_http_url(str(data.get('html_url') or '').strip(), fallback=default_rel_url)
     asset = select_release_asset(data.get('assets') or [])
     asset_name = str(asset.get('name') or '').strip() if asset else ''
-    asset_url = str(asset.get('browser_download_url') or '').strip() if asset else ''
+    asset_url = _sanitize_http_url(str(asset.get('browser_download_url') or '').strip()) if asset else ''
     asset_size = int(asset.get('size') or 0) if asset else 0
 
     return UpdateInfo(
@@ -348,7 +408,8 @@ def _parse_releases_atom(
 
     latest_ver = tag.lstrip('vV').strip() or tag
     has_update = is_newer_version(latest_ver, cur_ver)
-    rel_url = link_href or f'{GITHUB_WEB_BASE.rstrip("/")}/{slug}/releases/tag/{tag}'
+    default_rel_url = f'{GITHUB_WEB_BASE.rstrip("/")}/{slug}/releases/tag/{tag}'
+    rel_url = _sanitize_http_url(link_href, fallback=default_rel_url)
     asset_url = f'{GITHUB_WEB_BASE.rstrip("/")}/{slug}/releases/download/{tag}/{DEFAULT_RELEASE_ASSET_NAME}'
 
     return UpdateInfo(
@@ -377,7 +438,7 @@ def check_for_updates(
     session=None,
 ) -> UpdateInfo:
     """检查更新：默认先请求 GitHub 官方源，网络异常或限流时自动切换镜像源。"""
-    cur_ver = (current_version or __version__ or '0.6.0').strip()
+    cur_ver = (current_version or __version__ or '0.7.0').strip()
     slug = get_github_repo(repo)
     if not slug:
         return UpdateInfo(
@@ -476,7 +537,7 @@ def check_for_updates(
     )
 
 
-def _validate_downloaded_file(file_path: str, file_name: str):
+def _validate_downloaded_file(file_path: str, file_name: str, expected_sha256: str = ''):
     if not os.path.isfile(file_path) or os.path.getsize(file_path) <= 0:
         raise ValueError('下载的文件为空')
     lower = (file_name or '').lower()
@@ -485,9 +546,25 @@ def _validate_downloaded_file(file_path: str, file_name: str):
             magic = f.read(2)
         if magic != b'MZ':
             raise ValueError('下载文件不是有效的 Windows 可执行程序')
+        _verify_foxo_installer_trailer_sha256(
+            file_path,
+            require_trailer=is_installer_asset(file_name),
+        )
     elif lower.endswith('.zip'):
         if not zipfile.is_zipfile(file_path):
             raise ValueError('下载文件不是有效的 ZIP 压缩包')
+    expected_hash = str(expected_sha256 or '').strip().lower()
+    if expected_hash:
+        sha = hashlib.sha256()
+        with open(file_path, 'rb') as f:
+            while True:
+                chunk = f.read(262144)
+                if not chunk:
+                    break
+                sha.update(chunk)
+        actual_hash = sha.hexdigest().lower()
+        if actual_hash != expected_hash:
+            raise ValueError(f'下载文件 SHA-256 校验失败（期望 {expected_hash[:12]}，实际 {actual_hash[:12]}）')
 
 
 def download_update_asset(
@@ -501,11 +578,12 @@ def download_update_asset(
     cancel_event=None,
     timeout: float = 15.0,
     session=None,
+    expected_sha256: str = '',
 ) -> tuple[str, str]:
     """流式下载更新包并校验完整性；支持官方源与镜像源自动回退。"""
-    raw_url = (asset_url or '').strip()
+    raw_url = _sanitize_http_url((asset_url or '').strip())
     if not raw_url:
-        raise ValueError('缺少安装包下载地址')
+        raise ValueError('缺少有效的安装包下载地址')
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError('下载已取消')
 
@@ -577,8 +655,10 @@ def download_update_asset(
 
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError('下载已取消')
+            if total_bytes > 0 and downloaded < total_bytes:
+                raise ValueError(f'下载不完整（已下载 {downloaded} / {total_bytes} 字节）')
 
-            _validate_downloaded_file(part_path, fname)
+            _validate_downloaded_file(part_path, fname, expected_sha256=expected_sha256)
             os.replace(part_path, dest_path)
             return dest_path, src_label
         except RuntimeError as exc:
@@ -634,13 +714,28 @@ def prepare_windows_exe_update(
             if f.read(2) != b'MZ':
                 raise ValueError('更新安装程序不是有效的 Windows 可执行文件')
         install_dir = os.path.dirname(tgt_exe)
-        # 不使用 chcp 65001 并强制 CRLF，避免 cmd.exe 解析截断命令
+        safe_setup = _escape_bat_var_value(staged_setup)
+        safe_dir = _escape_bat_var_value(install_dir)
+        # 写入 UTF-8 伴随启动清单，供 launch_update_script 绕过 cmd.exe 编码限制直接拉起安装程序
+        meta_path = os.path.join(stage_root, _UPDATE_LAUNCH_META_NAME)
+        with open(meta_path, 'w', encoding='utf-8') as mf:
+            json.dump(
+                {
+                    'kind': 'installer',
+                    'setup_exe': staged_setup,
+                    'install_dir': install_dir,
+                    'wait_pid': cur_pid,
+                },
+                mf,
+                ensure_ascii=False,
+            )
+        # 同步保留标准 CRLF 批处理脚本兼容外部/脚本调用
         lines = [
             '@echo off',
             'setlocal',
             f'set "TARGET_PID={cur_pid}"',
-            f'set "SETUP_EXE={staged_setup}"',
-            f'set "INSTALL_DIR={install_dir}"',
+            f'set "SETUP_EXE={safe_setup}"',
+            f'set "INSTALL_DIR={safe_dir}"',
             'start "" "%SETUP_EXE%" /SILENT /DIR="%INSTALL_DIR%" /WAITPID=%TARGET_PID%',
             'del /f /q "%~f0" >NUL 2>&1',
         ]
@@ -668,15 +763,27 @@ def prepare_windows_exe_update(
             raise ValueError('更新包不是有效的 Windows 可执行文件')
 
     bak_exe = tgt_exe + '.bak'
+    safe_staged_exe = _escape_bat_var_value(staged_exe)
+    safe_tgt_exe = _escape_bat_var_value(tgt_exe)
+    safe_bak_exe = _escape_bat_var_value(bak_exe)
+    safe_src_path = _escape_bat_var_value(src_path)
+
+    # 清理可能残留的安装器启动清单，避免误走直拉分支
+    stale_meta = os.path.join(stage_root, _UPDATE_LAUNCH_META_NAME)
+    if os.path.exists(stale_meta):
+        try:
+            os.remove(stale_meta)
+        except OSError:
+            pass
 
     # 不使用 chcp 65001 并强制 CRLF，避免 cmd.exe 解析截断命令
     lines = [
         '@echo off',
         'setlocal',
         f'set "TARGET_PID={cur_pid}"',
-        f'set "NEW_EXE={staged_exe}"',
-        f'set "TARGET_EXE={tgt_exe}"',
-        f'set "BAK_EXE={bak_exe}"',
+        f'set "NEW_EXE={safe_staged_exe}"',
+        f'set "TARGET_EXE={safe_tgt_exe}"',
+        f'set "BAK_EXE={safe_bak_exe}"',
         'set /a RETRIES=0',
         ':wait_loop',
         'tasklist /FI "PID eq %TARGET_PID%" 2>NUL | findstr /R /C:" %TARGET_PID% " >NUL',
@@ -696,7 +803,7 @@ def prepare_windows_exe_update(
         'if exist "%BAK_EXE%" del /f /q "%BAK_EXE%" >NUL 2>&1',
         'start "" "%TARGET_EXE%"',
         ':cleanup',
-        f'if exist "{src_path}" del /f /q "{src_path}" >NUL 2>&1',
+        f'if exist "{safe_src_path}" del /f /q "{safe_src_path}" >NUL 2>&1',
         'del /f /q "%~f0" >NUL 2>&1',
     ]
     bat_text = '\r\n'.join(lines) + '\r\n'
@@ -720,6 +827,23 @@ def cleanup_stale_update_dir(app_dir: str | None = None) -> bool:
 
 
 def launch_update_script(bat_path: str):
-    """在后台独立进程启动更新替换批处理脚本。"""
+    """在后台独立进程启动更新：安装程序优先直传参数启动（免受 cmd.exe ANSI 编码与特殊字符影响），其余回退批处理。"""
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) | getattr(subprocess, 'DETACHED_PROCESS', 0)
+    meta_path = os.path.join(os.path.dirname(os.path.abspath(bat_path)), _UPDATE_LAUNCH_META_NAME)
+    if os.path.isfile(meta_path):
+        try:
+            with open(meta_path, 'r', encoding='utf-8') as mf:
+                meta = json.load(mf)
+            if isinstance(meta, dict) and meta.get('kind') == 'installer':
+                setup_exe = str(meta.get('setup_exe') or '').strip()
+                install_dir = str(meta.get('install_dir') or '').strip()
+                wait_pid = int(meta.get('wait_pid') or 0)
+                if setup_exe and os.path.isfile(setup_exe) and install_dir:
+                    cmd = [setup_exe, '/SILENT', f'/DIR={install_dir}']
+                    if wait_pid > 0:
+                        cmd.append(f'/WAITPID={wait_pid}')
+                    subprocess.Popen(cmd, creationflags=flags)
+                    return
+        except Exception:
+            pass
     subprocess.Popen(['cmd.exe', '/c', bat_path], creationflags=flags)

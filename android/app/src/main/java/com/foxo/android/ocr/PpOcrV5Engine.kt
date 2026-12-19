@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import com.foxo.android.BuildConfig
 import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.ceil
@@ -20,6 +21,7 @@ class PpOcrV5Engine private constructor(
 ) : AutoCloseable {
 
     private val lock = Any()
+    private var closed = false
     private val detInputName: String = detSession.inputNames.first()
     private val recInputName: String = recSession.inputNames.first()
 
@@ -35,6 +37,7 @@ class PpOcrV5Engine private constructor(
         val origW = bitmap.width
         val origH = bitmap.height
         val rawBoxes = synchronized(lock) {
+            if (closed) return@synchronized emptyList<OcrBox>()
             val detRects = runDetection(
                 bitmap = bitmap,
                 maxSideLen = maxWidth.coerceAtLeast(320),
@@ -87,8 +90,11 @@ class PpOcrV5Engine private constructor(
             bitmap
         }
         val pixels = IntArray(resizeW * resizeH)
-        scaled.getPixels(pixels, 0, resizeW, 0, 0, resizeW, resizeH)
-        if (scaled !== bitmap) scaled.recycle()
+        try {
+            scaled.getPixels(pixels, 0, resizeW, 0, 0, resizeW, resizeH)
+        } finally {
+            if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
+        }
 
         // RapidOCR DBNet uses BGR normalized with mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
         val hw = resizeH * resizeW
@@ -244,20 +250,20 @@ class PpOcrV5Engine private constructor(
         )
 
         val jobs = ArrayList<CropJob>(rects.size)
-        for (r in rects) {
-            val ix1 = r.x1.toInt().coerceIn(0, origW - 1)
-            val iy1 = r.y1.toInt().coerceIn(0, origH - 1)
-            val cw = (r.x2.toInt() - ix1).coerceIn(1, origW - ix1)
-            val ch = (r.y2.toInt() - iy1).coerceIn(1, origH - iy1)
-            val crop = Bitmap.createBitmap(bitmap, ix1, iy1, cw, ch)
-            val wh = cw.toFloat() / ch.toFloat()
-            val reqW = ceil(imgH * max(baseWh, wh)).toInt().coerceAtMost(1536)
-            val (bw, bs) = targetBucket(reqW)
-            jobs.add(CropJob(r, crop, wh, bw, bs))
-        }
-
         val results = ArrayList<OcrBox>()
         try {
+            for (r in rects) {
+                val ix1 = r.x1.toInt().coerceIn(0, origW - 1)
+                val iy1 = r.y1.toInt().coerceIn(0, origH - 1)
+                val cw = (r.x2.toInt() - ix1).coerceIn(1, origW - ix1)
+                val ch = (r.y2.toInt() - iy1).coerceIn(1, origH - iy1)
+                val crop = Bitmap.createBitmap(bitmap, ix1, iy1, cw, ch)
+                val wh = cw.toFloat() / ch.toFloat()
+                val reqW = ceil(imgH * max(baseWh, wh)).toInt().coerceAtMost(1536)
+                val (bw, bs) = targetBucket(reqW)
+                jobs.add(CropJob(r, crop, wh, bw, bs))
+            }
+
             val grouped = jobs.groupBy { it.bucketWidth to it.batchSize }
             for ((bucketKey, bucketJobs) in grouped) {
                 val (bucketW, batchSize) = bucketKey
@@ -278,8 +284,11 @@ class PpOcrV5Engine private constructor(
                             job.crop
                         }
                         val cropPixels = IntArray(resizedW * imgH)
-                        resized.getPixels(cropPixels, 0, resizedW, 0, 0, resizedW, imgH)
-                        if (resized !== job.crop) resized.recycle()
+                        try {
+                            resized.getPixels(cropPixels, 0, resizedW, 0, 0, resizedW, imgH)
+                        } finally {
+                            if (resized !== job.crop && !resized.isRecycled) resized.recycle()
+                        }
 
                         val sampleOffset = bIdx * 3 * hw
                         val ch1Off = sampleOffset
@@ -350,6 +359,8 @@ class PpOcrV5Engine private constructor(
 
     override fun close() {
         synchronized(lock) {
+            if (closed) return
+            closed = true
             try {
                 detSession.close()
             } catch (_: Exception) {
@@ -400,14 +411,16 @@ class PpOcrV5Engine private constructor(
         ): OrtSession {
             if (tryNnapi) {
                 try {
-                    val opts = configureOptions(maxOrtThreads)
-                    opts.addNnapi()
-                    return env.createSession(modelPath, opts)
+                    configureOptions(maxOrtThreads).use { opts ->
+                        opts.addNnapi()
+                        return env.createSession(modelPath, opts)
+                    }
                 } catch (_: Exception) {
                 }
             }
-            val cpuOpts = configureOptions(maxOrtThreads)
-            return env.createSession(modelPath, cpuOpts)
+            return configureOptions(maxOrtThreads).use { cpuOpts ->
+                env.createSession(modelPath, cpuOpts)
+            }
         }
 
         private fun configureOptions(maxOrtThreads: Int): OrtSession.SessionOptions {
@@ -421,7 +434,12 @@ class PpOcrV5Engine private constructor(
         }
 
         private fun ensureAssetFile(context: Context, assetPath: String, outFile: File): File {
-            if (outFile.isFile && outFile.length() > 0L) return outFile
+            val expectedStamp = "${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}"
+            val stampFile = File(outFile.parentFile, "${outFile.name}.stamp")
+            val stampMatches = runCatching {
+                stampFile.isFile && stampFile.readText(Charsets.UTF_8).trim() == expectedStamp
+            }.getOrDefault(false)
+            if (outFile.isFile && outFile.length() > 0L && stampMatches) return outFile
             context.assets.open(assetPath).use { input ->
                 val tmp = File(outFile.parentFile, "${outFile.name}.tmp")
                 tmp.outputStream().use { output -> input.copyTo(output) }
@@ -430,6 +448,7 @@ class PpOcrV5Engine private constructor(
                     tmp.delete()
                 }
             }
+            runCatching { stampFile.writeText(expectedStamp, Charsets.UTF_8) }
             return outFile
         }
     }

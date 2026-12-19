@@ -634,28 +634,45 @@ def translate_clipboard_text(
     }
     _apply_ai_speed_options(payload, ai_info['base_url'], ai_info['model'])
 
+    def _close_resp(r):
+        if r is None:
+            return
+        _unregister_active_response(cancel_event, r)
+        try:
+            r.close()
+        except Exception:
+            pass
+
     def _post_once(req_payload):
         if cancel_event is not None and cancel_event.is_set():
             return None, 'cancelled', _error_message_for_code('cancelled')
         resp = None
         try:
-            resp = _session.post(
-                ai_info['endpoint'],
-                json=req_payload,
-                headers=headers,
-                timeout=(8, 18),
-            )
+            try:
+                resp = _session.post(
+                    ai_info['endpoint'],
+                    json=req_payload,
+                    headers=headers,
+                    timeout=(8, 18),
+                    stream=True,
+                )
+            except TypeError:
+                resp = _session.post(
+                    ai_info['endpoint'],
+                    json=req_payload,
+                    headers=headers,
+                    timeout=(8, 18),
+                )
             _register_active_response(cancel_event, resp)
             if cancel_event is not None and cancel_event.is_set():
+                _close_resp(resp)
                 return None, 'cancelled', _error_message_for_code('cancelled')
             return resp, '', ''
         except Exception as exc:
+            _close_resp(resp)
             if cancel_event is not None and cancel_event.is_set():
                 return None, 'cancelled', _error_message_for_code('cancelled')
             return None, 'network_error', tr('网络请求失败：{err}', err=str(exc)[:100])
-        finally:
-            if resp is not None:
-                _unregister_active_response(cancel_event, resp)
 
     resp, err_code, err_msg = _post_once(payload)
     if resp is None:
@@ -675,10 +692,7 @@ def translate_clipboard_text(
         fallback_payload = dict(payload)
         for k in _THINKING_PAYLOAD_KEYS:
             fallback_payload.pop(k, None)
-        try:
-            resp.close()
-        except Exception:
-            pass
+        _close_resp(resp)
         payload = fallback_payload
         resp, err_code, err_msg = _post_once(payload)
         if resp is None:
@@ -699,6 +713,8 @@ def translate_clipboard_text(
         try:
             data = r.json()
         except Exception as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                return None, '', False, _error_message_for_code('cancelled')
             return None, '', False, tr('响应解析失败：{err}', err=str(exc)[:100])
         choices = data.get('choices') if isinstance(data, dict) else None
         if not choices or not isinstance(choices, list):
@@ -713,11 +729,22 @@ def translate_clipboard_text(
         has_reasoning = bool((msg.get('reasoning_content') or '').strip())
         return content, finish_reason, has_reasoning, ''
 
-    content, finish_reason, has_reasoning, parse_err = _parse_choice(resp)
     try:
-        resp.close()
-    except Exception:
-        pass
+        content, finish_reason, has_reasoning, parse_err = _parse_choice(resp)
+    finally:
+        _close_resp(resp)
+
+    if cancel_event is not None and cancel_event.is_set():
+        return {
+            'ok': False,
+            'translated': '',
+            'original': cleaned,
+            'source': 'ai',
+            'glossary_hits': len(glossary_items),
+            'borrowed_model': ai_info['borrowed_model'],
+            'error_code': 'cancelled',
+            'error': _error_message_for_code('cancelled'),
+        }
 
     # 若深度思考耗尽 token 预算导致正文为空，提额至 2048 重试一次
     if not parse_err and not content and has_reasoning and finish_reason == 'length':
@@ -735,11 +762,21 @@ def translate_clipboard_text(
                 'error_code': err_code2,
                 'error': err_msg2,
             }
-        content, _, _, parse_err = _parse_choice(resp2)
         try:
-            resp2.close()
-        except Exception:
-            pass
+            content, _, _, parse_err = _parse_choice(resp2)
+        finally:
+            _close_resp(resp2)
+        if cancel_event is not None and cancel_event.is_set():
+            return {
+                'ok': False,
+                'translated': '',
+                'original': cleaned,
+                'source': 'ai',
+                'glossary_hits': len(glossary_items),
+                'borrowed_model': ai_info['borrowed_model'],
+                'error_code': 'cancelled',
+                'error': _error_message_for_code('cancelled'),
+            }
 
     if parse_err or not content:
         return {

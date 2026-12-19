@@ -303,6 +303,430 @@ class TestRound2PipelineOptimizations(unittest.TestCase):
         self.assertIn('rapidfuzz', spec_text)
         self.assertIn("'.onnx'", spec_text)
 
+    def test_reset_dedup_state_preserves_ocr_session_and_bumps_epoch(self):
+        from foxo import worker as worker_mod
+
+        orig_ocr = worker_mod._state.ocr_model
+        orig_sig = worker_mod._state.ocr_model_sig
+        sentinel = object()
+        try:
+            worker_mod._state.ocr_model = sentinel
+            worker_mod._state.ocr_model_sig = ('sig', 1)
+            worker_mod._state.last_texts_hash = 'abc'
+            epoch_before = worker_mod._state.epoch
+
+            worker_mod.reset_dedup_state()
+
+            self.assertIs(worker_mod._state.ocr_model, sentinel)
+            self.assertEqual(worker_mod._state.ocr_model_sig, ('sig', 1))
+            self.assertIsNone(worker_mod._state.last_texts_hash)
+            self.assertGreater(worker_mod._state.epoch, epoch_before)
+        finally:
+            worker_mod._state.ocr_model = orig_ocr
+            worker_mod._state.ocr_model_sig = orig_sig
+
+    def test_merge_nearby_rects_merges_contained_and_overlapping_rects(self):
+        from foxo.dxgi_capture import merge_nearby_rects
+
+        merged = merge_nearby_rects([(0, 0, 500, 50), (100, 0, 50, 50)], gap=16)
+        self.assertEqual(merged, [(0, 0, 500, 50)])
+
+        merged2 = merge_nearby_rects([(10, 10, 200, 40), (150, 20, 80, 30)], gap=16)
+        self.assertEqual(merged2, [(10, 10, 220, 40)])
+
+    def test_close_thread_mss_releases_thread_local_instance(self):
+        from unittest.mock import MagicMock
+        from foxo import capture as cap_mod
+
+        fake_sct = MagicMock()
+        cap_mod._tls.mss = fake_sct
+        cap_mod.close_thread_mss()
+        fake_sct.close.assert_called_once()
+        self.assertIsNone(getattr(cap_mod._tls, 'mss', None))
+
+    def test_temporal_filter_evicts_decayed_zero_entries(self):
+        from foxo import ocr_advanced
+
+        ocr_advanced.reset_temporal_filter()
+        try:
+            ocr_advanced.temporal_filter(['一時的テキスト'], min_frames=2)
+            self.assertEqual(len(ocr_advanced._text_frame_count), 1)
+            ocr_advanced.temporal_filter(['別テキスト'], min_frames=2)
+            self.assertNotIn(ocr_advanced.normalize_text('一時的テキスト'), ocr_advanced._text_frame_count)
+        finally:
+            ocr_advanced.reset_temporal_filter()
+
+    def test_incremental_cpu_ocr_does_not_retighten_retained_boxes(self):
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        worker_mod.reset_dedup_state()
+        orig_cfg = {
+            k: config.get(k)
+            for k in (
+                'enable_incremental_ocr', 'use_directml', 'enable_cache',
+                'enable_temporal_filter', 'adaptive_overlay_color', 'translation_mode',
+                'ocr_engine', 'capture_engine',
+            )
+        }
+        try:
+            config['enable_incremental_ocr'] = True
+            config['use_directml'] = False
+            config['enable_cache'] = False
+            config['enable_temporal_filter'] = False
+            config['adaptive_overlay_color'] = False
+            config['translation_mode'] = 'local'
+            config['ocr_engine'] = 'rapidocr'
+            config['capture_engine'] = 'mss'
+
+            retained_box = [[20.0, 20.0], [180.0, 20.0], [180.0, 60.0], [20.0, 60.0]]
+            frame1 = np.full((300, 400, 3), 20, dtype=np.uint8)
+            frame2 = frame1.copy()
+            # 仅在右下角制造脏矩形，不与 retained_box (20..180, 20..60) 相交
+            frame2[220:280, 260:380] = 240
+
+            worker_mod._state.prev_frame = frame1
+            worker_mod._state.prev_ocr_results = [(retained_box, 'オプション', 0.99)]
+
+            def _fake_crop_ocr(crop, src_lang, mode, use_multi_scale=False, **kw):
+                return [([[10.0, 10.0], [90.0, 10.0], [90.0, 40.0], [10.0, 40.0]], '新規項目', 0.99)], 1.0
+
+            w = worker_mod.TranslationWorker(
+                src_lang='ja', dest_lang='zh-CN', mode='fullscreen', provider='ai',
+                initial_frame=frame2, local_only=True,
+            )
+            with patch.object(worker_mod, '_should_use_winrt', return_value=False), \
+                 patch.object(worker_mod, 'is_directml_available', return_value=False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', side_effect=_fake_crop_ocr):
+                w.run()
+
+            stored = worker_mod._state.prev_ocr_results
+            self.assertTrue(stored)
+            retained_after = [b for b, t, _ in stored if t == 'オプション']
+            self.assertEqual(len(retained_after), 1)
+            self.assertEqual(retained_after[0], retained_box)
+        finally:
+            for k, v in orig_cfg.items():
+                config[k] = v
+            worker_mod.reset_dedup_state()
+
+    def test_window_drag_recomputes_anchored_center_for_new_offset(self):
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        worker_mod.reset_dedup_state()
+        orig_cfg = {
+            k: config.get(k)
+            for k in (
+                'enable_incremental_ocr', 'enable_cache', 'enable_temporal_filter',
+                'adaptive_overlay_color', 'translation_mode', 'ocr_engine', 'capture_engine',
+            )
+        }
+        try:
+            config['enable_incremental_ocr'] = False
+            config['enable_cache'] = False
+            config['enable_temporal_filter'] = False
+            config['adaptive_overlay_color'] = False
+            config['translation_mode'] = 'local'
+            config['ocr_engine'] = 'rapidocr'
+            config['capture_engine'] = 'mss'
+
+            img = np.zeros((300, 600, 3), dtype=np.uint8)
+            centered_boxes = [
+                ([[250.0, 40.0], [350.0, 40.0], [350.0, 68.0], [250.0, 68.0]], 'カスタム', 0.99),
+                ([[230.0, 90.0], [370.0, 90.0], [370.0, 118.0], [230.0, 118.0]], 'バランス', 0.99),
+            ]
+            # 模拟窗口先位于 x=100，后向右拖动到 x=500（局部中心均为 300）
+            emitted_styles = []
+            w1 = worker_mod.TranslationWorker(
+                src_lang='ja', dest_lang='zh-CN', mode='window', target_hwnd=1234,
+                provider='ai', local_only=True,
+            )
+            w1.result_ready.connect(lambda _b, _t, st: emitted_styles.append(dict(st)))
+            with patch.object(worker_mod, 'is_window_valid', return_value=True), \
+                 patch.object(worker_mod, 'is_window_foreground', return_value=True), \
+                 patch.object(worker_mod, 'get_window_rect', return_value=(100, 50, 600, 300)), \
+                 patch.object(worker_mod, '_should_use_winrt', return_value=False), \
+                 patch.object(worker_mod, 'is_directml_available', return_value=False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=(centered_boxes, 1.0)), \
+                 patch.object(worker_mod, 'capture_region', return_value=img), \
+                 patch.object(worker_mod, 'lookup_glossary_exact', side_effect=lambda t: {'カスタム': '自定义', 'バランス': '平衡'}.get(t)):
+                w1.run()
+            self.assertTrue(emitted_styles)
+            self.assertAlmostEqual(emitted_styles[0]['anchor_cx'], 400.0, delta=1.5)
+
+            # 拖动窗口到 x=500 并新增一行触发重新发射，原位锚定条目必须使用新 offset_x=500
+            emitted_styles_2 = []
+            centered_boxes_2 = centered_boxes + [
+                ([[240.0, 140.0], [360.0, 140.0], [360.0, 168.0], [240.0, 168.0]], 'システム', 0.99),
+            ]
+            w2 = worker_mod.TranslationWorker(
+                src_lang='ja', dest_lang='zh-CN', mode='window', target_hwnd=1234,
+                provider='ai', local_only=True,
+            )
+            w2.result_ready.connect(lambda _b, _t, st: emitted_styles_2.append(dict(st)))
+            with patch.object(worker_mod, 'is_window_valid', return_value=True), \
+                 patch.object(worker_mod, 'is_window_foreground', return_value=True), \
+                 patch.object(worker_mod, 'get_window_rect', return_value=(500, 50, 600, 300)), \
+                 patch.object(worker_mod, '_should_use_winrt', return_value=False), \
+                 patch.object(worker_mod, 'is_directml_available', return_value=False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=(centered_boxes_2, 1.0)), \
+                 patch.object(worker_mod, 'capture_region', return_value=img), \
+                 patch.object(worker_mod, 'lookup_glossary_exact', side_effect=lambda t: {'カスタム': '自定义', 'バランス': '平衡', 'システム': '系统'}.get(t)):
+                w2.run()
+            self.assertEqual(len(emitted_styles_2), 3)
+            self.assertAlmostEqual(emitted_styles_2[0]['anchor_cx'], 800.0, delta=1.5)
+        finally:
+            for k, v in orig_cfg.items():
+                config[k] = v
+            worker_mod.reset_dedup_state()
+
+    def test_partial_ai_failure_rolls_back_last_texts_hash_and_emits_error(self):
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        worker_mod.reset_dedup_state()
+        orig_cfg = {
+            k: config.get(k)
+            for k in (
+                'enable_incremental_ocr', 'enable_cache', 'enable_temporal_filter',
+                'adaptive_overlay_color', 'translation_mode', 'ocr_engine', 'capture_engine',
+                'ai', 'ai_turbo_concurrency', 'ai_turbo_chunk_size',
+            )
+        }
+        try:
+            config['enable_incremental_ocr'] = False
+            config['enable_cache'] = False
+            config['enable_temporal_filter'] = False
+            config['adaptive_overlay_color'] = False
+            config['translation_mode'] = 'online'
+            config['ocr_engine'] = 'rapidocr'
+            config['capture_engine'] = 'mss'
+            config['ai_turbo_concurrency'] = True
+            config['ai_turbo_chunk_size'] = 1
+            config['ai'] = {
+                'base_url': 'https://api.example.com/v1',
+                'api_key': 'sk-test',
+                'model': 'qwen-flash',
+            }
+
+            img = np.zeros((300, 600, 3), dtype=np.uint8)
+            boxes = [
+                ([[20.0, 20.0], [220.0, 20.0], [220.0, 50.0], [20.0, 50.0]], '冒険の始まりですね', 0.99),
+                ([[20.0, 120.0], [220.0, 120.0], [220.0, 150.0], [20.0, 150.0]], '森の奥へ進みましょう', 0.99),
+            ]
+
+            def _partial_chunk(batch, *_args, **_kwargs):
+                orig_idx, text = batch[0]
+                if orig_idx == 0:
+                    return {0: '冒险开始了呢'}, ''
+                return {}, 'HTTP 500: upstream error'
+
+            errors = []
+            w = worker_mod.TranslationWorker(
+                src_lang='ja', dest_lang='zh-CN', mode='fullscreen', provider='ai',
+                initial_frame=img, local_only=False,
+            )
+            w.finished_error.connect(errors.append)
+            with patch.object(worker_mod, '_should_use_winrt', return_value=False), \
+                 patch.object(worker_mod, 'is_directml_available', return_value=False), \
+                 patch.object(worker_mod, '_run_ocr_on_image', return_value=(boxes, 1.0)), \
+                 patch.object(worker_mod, 'lookup_glossary_exact', return_value=None), \
+                 patch('foxo.translation.translate_ai_chunk', side_effect=_partial_chunk):
+                w.run()
+
+            self.assertEqual(len(errors), 1)
+            self.assertIn('500', errors[0])
+            # 必须清空 last_texts_hash 以便下次轮询自动重试未译片段
+            self.assertIsNone(worker_mod._state.last_texts_hash)
+        finally:
+            for k, v in orig_cfg.items():
+                config[k] = v
+            worker_mod.reset_dedup_state()
+
+    def test_color_sampler_saturated_solid_button_keeps_outer_ring(self):
+        from foxo.color_sampler import sample_box_style
+
+        # 纯橙色按钮底色 (#FF9500)，框内四角模拟被深色字笔画污染；
+        # 跨通道 std 曾错误把纯橙外环判成杂色(>48)从而切去读框内黑字
+        img = np.zeros((80, 160, 3), dtype=np.uint8)
+        img[:, :] = (255, 149, 0)
+        img[20:60, 20:140] = (15, 15, 20)
+        box = [[20, 20], [140, 20], [140, 60], [20, 60]]
+        style = sample_box_style(img, box)
+        self.assertEqual(style['bg'], (255, 149, 0))
+
+    def test_region_dxgi_unchanged_short_circuits_without_mss_fallback(self):
+        from foxo import worker as worker_mod
+        from foxo.config import config
+
+        worker_mod.reset_dedup_state()
+        orig_cfg = {
+            k: config.get(k)
+            for k in ('capture_engine', 'allow_screen_recording')
+        }
+        try:
+            config['capture_engine'] = 'dxgi'
+            config['allow_screen_recording'] = False
+            worker_mod._state.prev_frame = np.zeros((100, 200, 3), dtype=np.uint8)
+
+            w = worker_mod.TranslationWorker(
+                src_lang='ja', dest_lang='zh-CN', mode='region',
+                region=(10, 20, 200, 100), provider='ai', local_only=True,
+            )
+            with patch.object(worker_mod, '_HAS_DXGI', True), \
+                 patch.object(worker_mod, '_dxgi_warmup'), \
+                 patch.object(worker_mod, 'capture_region_dxgi_ex', return_value=('unchanged', None)), \
+                 patch.object(worker_mod, 'capture_region', side_effect=AssertionError('should not fallback to mss')), \
+                 patch.object(worker_mod, '_run_ocr_on_image', side_effect=AssertionError('should not run OCR')):
+                w.run()
+        finally:
+            for k, v in orig_cfg.items():
+                config[k] = v
+            worker_mod.reset_dedup_state()
+
+    def test_ocr_models_prefers_bundled_v5_over_stale_user_v4(self):
+        import os
+        import tempfile
+        from foxo import config as cfg_mod
+        from foxo import ocr_models
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            user_dir = os.path.join(tmpdir, 'user_models')
+            bundle_root = os.path.join(tmpdir, 'bundle')
+            bundle_ocr = os.path.join(bundle_root, 'models', 'ocr')
+            os.makedirs(user_dir, exist_ok=True)
+            os.makedirs(bundle_ocr, exist_ok=True)
+
+            # 用户目录残留旧版 PP-OCRv4，内置目录已有新版 PP-OCRv5
+            v4_rec = os.path.join(user_dir, ocr_models.JAPAN_REC_ONNX_NAME)
+            v5_rec = os.path.join(bundle_ocr, ocr_models.PPOCR_V5_REC_ONNX_NAME)
+            v5_dict = os.path.join(bundle_ocr, ocr_models.PPOCR_V5_DICT_NAME)
+            with open(v4_rec, 'wb') as f:
+                f.write(b'\x00' * (ocr_models.JAPAN_REC_MIN_BYTES + 16))
+            with open(v5_rec, 'wb') as f:
+                f.write(b'\x00' * (ocr_models.JAPAN_REC_MIN_BYTES + 16))
+            with open(v5_dict, 'w', encoding='utf-8') as f:
+                f.write('あ\n')
+
+            with patch.object(cfg_mod, 'OCR_MODELS_DIR', user_dir), \
+                 patch.object(cfg_mod, 'BUNDLE_DIR', bundle_root):
+                rec_path, dict_path = ocr_models.get_japan_rec_model_paths()
+                self.assertEqual(rec_path, v5_rec)
+                self.assertEqual(dict_path, v5_dict)
+
+    def test_wgc_session_generation_discards_orphaned_start_after_release(self):
+        from foxo import wgc_capture as wgc_mod
+
+        stopped = []
+
+        class _FakeSession:
+            def __init__(self, hwnd):
+                self.hwnd = hwnd
+
+            def start(self, timeout_sec=1.2):
+                # 模拟 start() 阻塞期间外部调用了 release_wgc_capture()
+                wgc_mod.release_wgc_capture()
+                return True
+
+            def is_alive(self):
+                return True
+
+            def stop(self):
+                stopped.append(self.hwnd)
+
+        orig_avail = wgc_mod._WGC_AVAILABLE
+        try:
+            wgc_mod.release_wgc_capture()
+            wgc_mod._cooldown_map.clear()
+            wgc_mod._WGC_AVAILABLE = True
+            with patch.object(wgc_mod, '_is_real_visible_window', return_value=True), \
+                 patch.object(wgc_mod, '_WgcWindowSession', _FakeSession):
+                sess = wgc_mod._get_or_start_session(12345)
+                self.assertIsNone(sess)
+                self.assertIsNone(wgc_mod._session)
+                self.assertEqual(stopped, [12345])
+        finally:
+            wgc_mod._WGC_AVAILABLE = orig_avail
+            wgc_mod.release_wgc_capture()
+
+    def test_merge_lines_into_paragraphs_leading_blank_text_no_index_error(self):
+        from foxo.worker import _merge_lines_into_paragraphs
+
+        lines = [
+            ([[10, 10], [200, 10], [200, 34], [10, 34]], '   '),
+            ([[10, 38], [200, 38], [200, 62], [10, 62]], 'テスト文章です'),
+        ]
+        merged = _merge_lines_into_paragraphs(lines)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0][1], 'テスト文章です')
+
+    def test_multi_scale_ocr_applies_detect_width_and_scales_boxes_back(self):
+        from foxo.ocr_advanced import multi_scale_ocr
+
+        seen_widths = []
+
+        def _fake_ocr(inp, use_cls=False, **kwargs):
+            seen_widths.append(inp.shape[1])
+            return [([[50.0, 40.0], [150.0, 40.0], [150.0, 70.0], [50.0, 70.0]], 'テスト', 0.96)], 0.01
+
+        img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        res = multi_scale_ocr(_fake_ocr, img, {}, detect_width=640)
+        self.assertEqual(seen_widths, [640])
+        self.assertEqual(len(res), 1)
+        box, text, conf = res[0]
+        self.assertEqual(text, 'テスト')
+        self.assertAlmostEqual(conf, 0.96, places=2)
+        self.assertAlmostEqual(box[0][0], 100.0, places=1)
+        self.assertAlmostEqual(box[0][1], 80.0, places=1)
+        self.assertAlmostEqual(box[2][0], 300.0, places=1)
+        self.assertAlmostEqual(box[2][1], 140.0, places=1)
+
+        seen_widths.clear()
+        res_full = multi_scale_ocr(_fake_ocr, img, {}, detect_width=0)
+        self.assertEqual(seen_widths, [1280])
+        self.assertAlmostEqual(res_full[0][0][0][0], 50.0, places=1)
+
+    def test_multi_scale_ocr_recheck_does_not_corrupt_subsequent_box_scale(self):
+        from foxo.ocr_advanced import multi_scale_ocr
+
+        call_count = [0]
+
+        def _fake_ocr(inp, use_cls=False, **kwargs):
+            call_count[0] += 1
+            if call_count[0] == 1:
+                # Stage 1 (detect_width=640 on 1280x720 -> det_scale=0.5):
+                # item 0 has orig_h=16 (<22) and triggers Stage-2 recheck (r_scale=2.0);
+                # item 1 is a normal box that must still scale back by 1 / det_scale = 2.0.
+                return [
+                    ([[20.0, 20.0], [80.0, 20.0], [80.0, 28.0], [20.0, 28.0]], '小文字', 0.60),
+                    ([[100.0, 100.0], [200.0, 100.0], [200.0, 130.0], [100.0, 130.0]], '通常文字', 0.95),
+                ], 0.01
+            # Stage 2 crop recheck for item 0
+            return [([[0.0, 0.0], [100.0, 0.0], [100.0, 30.0], [0.0, 30.0]], '小文字補完', 0.92)], 0.01
+
+        img = np.zeros((720, 1280, 3), dtype=np.uint8)
+        res = multi_scale_ocr(_fake_ocr, img, {}, detect_width=640)
+        self.assertEqual(call_count[0], 2)
+        self.assertEqual(len(res), 2)
+        self.assertEqual(res[0][1], '小文字補完')
+        box1, text1, _ = res[1]
+        self.assertEqual(text1, '通常文字')
+        self.assertAlmostEqual(box1[0][0], 200.0, places=1)
+        self.assertAlmostEqual(box1[0][1], 200.0, places=1)
+        self.assertAlmostEqual(box1[2][0], 400.0, places=1)
+        self.assertAlmostEqual(box1[2][1], 260.0, places=1)
+
+    def test_worker_reexports_text_filter_and_ocr_layout_modules(self):
+        from foxo import ocr_layout, text_filter, worker as worker_mod
+
+        self.assertIs(worker_mod._should_translate, text_filter._should_translate)
+        self.assertIs(worker_mod._clean_ocr_text, text_filter._clean_ocr_text)
+        self.assertIs(worker_mod._texts_hash, text_filter._texts_hash)
+        self.assertIs(worker_mod._merge_lines_into_paragraphs, ocr_layout._merge_lines_into_paragraphs)
+        self.assertIs(worker_mod._match_prev_anchored_items, ocr_layout._match_prev_anchored_items)
+        self.assertIs(worker_mod._expand_dirty_rects_for_boxes, ocr_layout._expand_dirty_rects_for_boxes)
+
 
 if __name__ == '__main__':
     unittest.main()

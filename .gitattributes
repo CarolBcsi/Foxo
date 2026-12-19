@@ -1,0 +1,32 @@
+# Normalize text files to LF across Windows / Linux / macOS contributors
+* text=auto eol=lf
+
+# Windows batch scripts require CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets and build artifacts
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.onnx binary
+*.exe binary
+*.dll binary
+*.so binary
+*.apk binary
+*.aab binary
+*.jks binary
+*.keystore binary
+*.zip binary
+*.gz binary
+*.cab binary
+*.jar binary
+*.pdf binary

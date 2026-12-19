@@ -1572,6 +1572,12 @@ class AnimatedNavButton(QFrame):
         self._external_indicator = bool(enabled)
         self.update()
 
+    def set_text(self, text: str):
+        new_text = str(text or '')
+        if new_text != self._text:
+            self._text = new_text
+            self.update()
+
     def _get_hp(self):
         return self._hover_p
 

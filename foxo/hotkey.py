@@ -596,8 +596,10 @@ class _NativeHotkeyFilter(QAbstractNativeEventFilter):
             try:
                 msg = _Win32MSG.from_address(int(message))
                 if msg.message == WM_HOTKEY:
-                    self._callback(int(msg.wParam))
-                    return True, 0
+                    hk_id = int(msg.wParam)
+                    if hk_id in HOTKEY_ID_TO_ACTION:
+                        self._callback(hk_id)
+                        return True, 0
             except Exception:
                 pass
         return False, 0

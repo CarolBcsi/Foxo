@@ -76,6 +76,7 @@ namespace FoxoSetup
         private TextBlock _uninstallPathText;
         private FoxoToggleSwitch _removeDataToggle;
         private FoxoPrimaryButton _confirmUninstallBtn;
+        private string _pendingSelfDeleteDir;
 
         public InstallerWindow(SetupArgs args, string selfExe, PayloadTrailer trailer)
         {
@@ -153,7 +154,7 @@ namespace FoxoSetup
             // Resolve initial install directory
             if (!string.IsNullOrWhiteSpace(_args.DirOverride))
             {
-                _activeInstallDir = _args.DirOverride.Trim().TrimEnd('\\');
+                _activeInstallDir = PackageExtractor.NormalizeDirPath(_args.DirOverride);
             }
             else if (_isUninstallMode)
             {
@@ -382,14 +383,14 @@ namespace FoxoSetup
                 if (!string.IsNullOrWhiteSpace(picked))
                 {
                     // Append \Foxo when user picks a root or non-Foxo parent directory
-                    string trimmed = picked.TrimEnd('\\');
-                    string leaf = Path.GetFileName(trimmed);
+                    string normalized = PackageExtractor.NormalizeDirPath(picked);
+                    string leaf = Path.GetFileName(normalized.TrimEnd('\\', '/'));
                     if (!string.Equals(leaf, "Foxo", StringComparison.OrdinalIgnoreCase) &&
-                        !File.Exists(Path.Combine(trimmed, "Foxo.exe")))
+                        !File.Exists(Path.Combine(normalized, "Foxo.exe")))
                     {
-                        trimmed = Path.Combine(trimmed, "Foxo");
+                        normalized = Path.Combine(normalized, "Foxo");
                     }
-                    _pathInput.Text = trimmed;
+                    _pathInput.Text = normalized;
                 }
             };
             Grid.SetColumn(browseBtn, 2);
@@ -798,7 +799,7 @@ namespace FoxoSetup
             string full;
             try
             {
-                full = Path.GetFullPath(raw).TrimEnd('\\');
+                full = PackageExtractor.NormalizeDirPath(raw);
             }
             catch
             {
@@ -810,6 +811,14 @@ namespace FoxoSetup
             if (_isLegacyMigration && PackageExtractor.IsSameDirectory(full, _legacySourceDir))
             {
                 ShowPathError("旧版单文件升级不能安装到原 Foxo.exe 所在目录，请选择新目录");
+                _installBtn.IsEnabled = false;
+                return;
+            }
+
+            string unsafeReason;
+            if (PackageExtractor.IsUnsafeTargetDir(full, out unsafeReason))
+            {
+                ShowPathError(unsafeReason ?? "所选目录不允许作为安装路径，请选择独立子文件夹");
                 _installBtn.IsEnabled = false;
                 return;
             }
@@ -848,7 +857,9 @@ namespace FoxoSetup
             _closeBtn.Opacity = 0.35;
             _cts = new CancellationTokenSource();
 
-            string targetDir = _args.Silent ? _activeInstallDir : _pathInput.Text.Trim().TrimEnd('\\');
+            string targetDir = _args.Silent
+                ? PackageExtractor.NormalizeDirPath(_activeInstallDir)
+                : PackageExtractor.NormalizeDirPath(_pathInput.Text);
             _activeInstallDir = targetDir;
 
             _progressTitle.Text = _args.Silent
@@ -1003,9 +1014,9 @@ namespace FoxoSetup
                     : "程序文件已移除，个人配置与词库目录已为您保留";
                 _finishPathText.Text = "原安装目录：" + _activeInstallDir;
                 _launchRowPanel.Visibility = Visibility.Collapsed;
+                _pendingSelfDeleteDir = _activeInstallDir;
                 SwitchPage(_finishPage, animate: true, forward: true);
                 _finishCheck.PlayEntrance();
-                PackageExtractor.ScheduleSelfDelete(_activeInstallDir);
             }
             catch (Exception ex)
             {
@@ -1020,6 +1031,17 @@ namespace FoxoSetup
                     MessageBoxImage.Error);
                 SwitchPage(_uninstallPage, animate: true, forward: false);
             }
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            string dir = _pendingSelfDeleteDir;
+            _pendingSelfDeleteDir = null;
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                PackageExtractor.ScheduleSelfDelete(dir);
+            }
+            base.OnClosed(e);
         }
 
         private void RenderAllPreviews(string outDir)

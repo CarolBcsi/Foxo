@@ -2,7 +2,13 @@ package com.foxo.android.updater
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
+import com.foxo.android.BuildConfig
+import com.foxo.android.FoxoHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -14,6 +20,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.StringReader
 import java.net.URI
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
@@ -35,6 +42,7 @@ data class ReleaseAsset(
     val size: Long,
 )
 
+@Immutable
 data class UpdateInfo(
     val status: UpdateStatus,
     val currentVersion: String,
@@ -52,6 +60,7 @@ data class UpdateInfo(
     val error: String = "",
 )
 
+@Immutable
 data class UpdateUiState(
     val status: UpdateStatus = UpdateStatus.IDLE,
     val info: UpdateInfo? = null,
@@ -84,10 +93,11 @@ private sealed class PreToken : Comparable<PreToken> {
 }
 
 class FoxoUpdater(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = FoxoHttpClient.baseClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
         .build(),
 ) {
 
@@ -125,8 +135,34 @@ class FoxoUpdater(
 
         val atomUrl = "${GITHUB_WEB_BASE.trimEnd('/')}/$GITHUB_REPO/releases.atom"
         for (mirror in GITHUB_MIRRORS) {
-            val targetUrl = buildMirrorUrl(mirror, atomUrl)
             val label = mirrorSourceLabel(mirror)
+            // Prefer mirror GitHub JSON API so exact asset sizes and metadata stay intact; fall back to Atom feed.
+            val mirrorApiUrl = buildMirrorUrl(mirror, apiUrl)
+            try {
+                val apiReq = Request.Builder()
+                    .url(mirrorApiUrl)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", USER_AGENT)
+                    .get()
+                    .build()
+                client.newCall(apiReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful && body.trimStart().startsWith("{")) {
+                        return parseGitHubReleaseJson(
+                            rawJson = body,
+                            currentVersion = cleanCur,
+                            sourceLabel = label,
+                            mirrorPrefix = mirror,
+                            fallbackNotes = fallbackNotes,
+                        )
+                    }
+                    lastError = "$label API HTTP ${resp.code}"
+                }
+            } catch (e: Exception) {
+                lastError = "$label: ${e.message?.trim().orEmpty().ifBlank { e.javaClass.simpleName }}"
+            }
+
+            val targetUrl = buildMirrorUrl(mirror, atomUrl)
             try {
                 val req = Request.Builder()
                     .url(targetUrl)
@@ -188,13 +224,13 @@ class FoxoUpdater(
             val downloadClient = client.newBuilder()
                 .readTimeout(60, TimeUnit.SECONDS)
                 .build()
-            val req = Request.Builder()
-                .url(candidateUrl)
-                .header("User-Agent", USER_AGENT)
-                .get()
-                .build()
-            val call = downloadClient.newCall(req)
             try {
+                val req = Request.Builder()
+                    .url(candidateUrl)
+                    .header("User-Agent", USER_AGENT)
+                    .get()
+                    .build()
+                val call = downloadClient.newCall(req)
                 call.execute().use { resp ->
                     if (!resp.isSuccessful) {
                         throw IllegalStateException("HTTP ${resp.code}")
@@ -295,21 +331,20 @@ class FoxoUpdater(
         private val HTML_BR_RE = Regex("""<\s*br\s*/?\s*>""", RegexOption.IGNORE_CASE)
         private val HTML_BLOCK_END_RE = Regex("""</\s*(p|li|div|h\d)\s*>""", RegexOption.IGNORE_CASE)
 
-        fun defaultLocalReleaseNotes(zh: Boolean): String {
+        fun defaultLocalReleaseNotes(zh: Boolean, versionName: String = BuildConfig.VERSION_NAME): String {
+            val ver = versionName.trim().removePrefix("v").removePrefix("V").ifBlank { BuildConfig.VERSION_NAME }
             return if (zh) {
-                "Foxo v0.6.0：\n" +
-                    "- 全新「浅暖杏」扁平双端统一主题（画布 #FFF8F2、卡片 #FFF0E2、暖橙高亮 #FF9500），零灰感柔和耐看。\n" +
-                    "- 新增应用内自动更新：支持 GitHub 官方源与国内镜像源检查更新，一键下载 APK 并调用系统安装。\n" +
-                    "- 全屏 / 选区 / Android 14+ 单应用三种屏幕捕获与无闪烁原地覆盖翻译（Android 10+ 免 Root）。\n" +
-                    "- 方形悬浮 FO/XO 图标：单击单页翻译/关闭，长按开启自动翻译，双击呼出快捷菜单，支持贴边半隐。\n" +
-                    "- 低 / 标准 / 高三档性能（默认高性能），内置 PP-OCRv5 日文识别、cp932 过滤、共享游戏词库包三级直替与 SQLite 分区缓存。"
+                "Foxo v$ver：\n" +
+                    "- 新增在线词库商店（miaoyu2233/Foxo-Packs）、三方智能合并与官方词库 AI 补全自动派生个人副本，词库页统一为「已安装 / 在线词库 / 制作词库」。\n" +
+                    "- 新增软件内 AI 制作与增量更新专属词库功能（支持阿里云百炼与 DeepSeek 官方联网搜索）。\n" +
+                    "- 安全与稳定性加固：API Key 改用 Android Keystore AES-256-GCM 加密、默认禁用非本地明文 HTTP、更新包校验包名与签名指纹并加固旋转与并发释放。\n" +
+                    "- 同步优化横排密集日文工具栏与右对齐菜单 OCR 拆框及对齐算法，全端统一固定「浅暖杏」极简扁平主题。"
             } else {
-                "Foxo v0.6.0:\n" +
-                    "- Unified Light Warm Apricot flat UI (#FFF8F2 canvas, #FFF0E2 cards, #FF9500 accent) matching the PC client.\n" +
-                    "- Built-in updater supporting GitHub Releases and domestic mirrors with one-tap APK download and install.\n" +
-                    "- Fullscreen, Region, and Android 14+ Single App capture with flicker-free in-place overlay translation (Android 10+, no root).\n" +
-                    "- Floating square FO/XO icon: tap for single-page, hold for auto mode, double-tap for quick menu, edge auto-fade.\n" +
-                    "- Three performance tiers (High by default), built-in PP-OCRv5 OCR with cp932 filter, shared 3-tier game packs, and partitioned SQLite cache."
+                "Foxo v$ver:\n" +
+                    "- Added Online Pack Store (miaoyu2233/Foxo-Packs) with 3-way smart merge and automatic personal-fork creation when AI-completing official packs.\n" +
+                    "- Added in-app AI game pack builder and incremental updater (Bailian Qwen and DeepSeek official web search).\n" +
+                    "- Security & stability hardening: Android Keystore AES-256-GCM API key encryption, HTTPS-only policy for remote hosts, APK package/signature verification, and rotation/concurrency fixes.\n" +
+                    "- Synced dense horizontal toolbar and right-aligned menu OCR splitting/alignment fixes, with unified Light Warm Apricot flat UI across PC and Android."
             }
         }
 
@@ -476,15 +511,15 @@ class FoxoUpdater(
             val notes = obj.optString("body", "").trim().ifBlank { fallbackNotes }
             val publishedAt = obj.optString("published_at", "").trim()
                 .ifBlank { obj.optString("created_at", "").trim() }
-            val relUrl = obj.optString("html_url", "").trim()
-                .ifBlank { "${GITHUB_WEB_BASE.trimEnd('/')}/$GITHUB_REPO/releases/tag/$tag" }
+            val defaultRelUrl = "${GITHUB_WEB_BASE.trimEnd('/')}/$GITHUB_REPO/releases/tag/$tag"
+            val relUrl = sanitizeHttpUrl(obj.optString("html_url", "").trim(), fallback = defaultRelUrl)
 
             val assetsArr: JSONArray = obj.optJSONArray("assets") ?: JSONArray()
             val assets = ArrayList<ReleaseAsset>(assetsArr.length())
             for (i in 0 until assetsArr.length()) {
                 val item = assetsArr.optJSONObject(i) ?: continue
                 val name = item.optString("name", "").trim()
-                val dl = item.optString("browser_download_url", "").trim()
+                val dl = sanitizeHttpUrl(item.optString("browser_download_url", "").trim())
                 val sz = item.optLong("size", 0L).coerceAtLeast(0L)
                 if (name.isNotEmpty() && dl.isNotEmpty()) {
                     assets.add(ReleaseAsset(name, dl, sz))
@@ -554,7 +589,8 @@ class FoxoUpdater(
 
             val latestVer = tag.trimStart('v', 'V').trim().ifBlank { tag }
             val hasUpdate = isNewerVersion(latestVer, currentVersion)
-            val relUrl = linkHref.ifBlank { "${GITHUB_WEB_BASE.trimEnd('/')}/$GITHUB_REPO/releases/tag/$tag" }
+            val defaultRelUrl = "${GITHUB_WEB_BASE.trimEnd('/')}/$GITHUB_REPO/releases/tag/$tag"
+            val relUrl = sanitizeHttpUrl(linkHref, fallback = defaultRelUrl)
             val assetUrl = "${GITHUB_WEB_BASE.trimEnd('/')}/$GITHUB_REPO/releases/download/$tag/$DEFAULT_ANDROID_ASSET_NAME"
 
             return UpdateInfo(
@@ -587,6 +623,18 @@ class FoxoUpdater(
             return null
         }
 
+        fun sanitizeHttpUrl(url: String?, fallback: String = ""): String {
+            val raw = url?.trim().orEmpty()
+            if (raw.isNotEmpty()) {
+                val uri = runCatching { URI(raw) }.getOrNull()
+                val scheme = uri?.scheme?.lowercase().orEmpty()
+                if ((scheme == "https" || scheme == "http") && !uri?.host.isNullOrBlank()) {
+                    return raw
+                }
+            }
+            return fallback
+        }
+
         fun verifyApkZipIntegrity(file: File): Boolean {
             if (!file.isFile || file.length() < 1024L) return false
             return try {
@@ -596,6 +644,62 @@ class FoxoUpdater(
             } catch (_: Exception) {
                 false
             }
+        }
+
+        fun signaturesMatch(installedDigests: Set<String>, apkDigests: Set<String>): Boolean {
+            if (installedDigests.isEmpty() || apkDigests.isEmpty()) return false
+            return installedDigests.any { it in apkDigests }
+        }
+
+        fun verifyApkPackageAndSignature(context: Context, apkFile: File): Boolean {
+            if (!verifyApkZipIntegrity(apkFile)) return false
+            return try {
+                val pm = context.packageManager
+                val flags = PackageManager.GET_SIGNING_CERTIFICATES
+                val installedInfo: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(context.packageName, flags)
+                }
+                val archiveInfo: PackageInfo = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+                }) ?: return false
+
+                if (archiveInfo.packageName != context.packageName) {
+                    return false
+                }
+                val installedDigests = extractSigningDigests(installedInfo)
+                val apkDigests = extractSigningDigests(archiveInfo)
+                signaturesMatch(installedDigests, apkDigests)
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun extractSigningDigests(info: PackageInfo): Set<String> {
+            val signingInfo = info.signingInfo ?: return emptySet()
+            val sigs = if (signingInfo.hasMultipleSigners()) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo.signingCertificateHistory
+            } ?: return emptySet()
+            val out = HashSet<String>(sigs.size)
+            for (sig in sigs) {
+                val bytes = sig.toByteArray()
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                val sb = StringBuilder(digest.size * 2)
+                for (b in digest) {
+                    val v = b.toInt() and 0xFF
+                    if (v < 16) sb.append('0')
+                    sb.append(v.toString(16))
+                }
+                out.add(sb.toString())
+            }
+            return out
         }
     }
 }

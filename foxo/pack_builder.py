@@ -1,5 +1,7 @@
 """专属游戏词库包双轨制作引擎（内置百炼 Qwen / DeepSeek 联网生成 + AI 编程工具 Skill 提示词与导入校验）"""
 
+from __future__ import annotations
+
 import datetime
 import hashlib
 import json
@@ -76,7 +78,62 @@ def _infer_game_archetype(raw_archetype: str = '', genre: str = '') -> str:
     return 'other'
 
 BUILTIN_PROTECTED_PACK_IDS = frozenset({'azur_promilia'})
+PACK_ORIGIN_OFFICIAL = 'official'
+PACK_ORIGIN_PERSONAL = 'personal'
 _RESERVED_PACK_IDS = frozenset({'none', '__global__', 'con', 'prn', 'aux', 'nul'})
+_SAFE_PACK_ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,127}$')
+
+
+def is_ai_update_allowed(pack_id: str) -> bool:
+    """判断词库包是否允许使用 AI 联网更新（官方词库将自动派生为个人版副本）"""
+    pid = str(pack_id or '').strip()
+    return bool(pid) and pid not in _RESERVED_PACK_IDS
+
+
+def is_official_pack(pack_id: str, meta: dict | None = None) -> bool:
+    """判断词库包是否为官方词库（内置受保护包或 meta.origin 为 official）"""
+    pid = str(pack_id or '').strip()
+    if pid in BUILTIN_PROTECTED_PACK_IDS:
+        return True
+    origin = str((meta or {}).get('origin') or '').strip().lower()
+    return origin == PACK_ORIGIN_OFFICIAL
+
+
+def should_fork_on_ai_update(pack_id: str, meta: dict | None = None) -> bool:
+    """判断 AI 补全时是否应派生为新的个人版副本而不覆盖原包"""
+    return is_official_pack(pack_id, meta)
+
+
+def resolve_fork_pack_identity(
+    source_pack_id: str,
+    source_name: str,
+    existing_ids=None,
+    packs_dir: str | None = None,
+) -> tuple[str, str]:
+    """为从官方词库派生的个人副本生成不冲突的 (pack_id, display_name)"""
+    base_pid = str(source_pack_id or '').strip()
+    base_name = str(source_name or base_pid).strip() or base_pid
+    taken = {str(x).strip() for x in (existing_ids or ()) if str(x or '').strip()}
+    target_dir = packs_dir or PACKS_DIR
+    if target_dir and os.path.isdir(target_dir):
+        try:
+            for fname in os.listdir(target_dir):
+                if fname.endswith('.json') and os.path.isfile(os.path.join(target_dir, fname)):
+                    taken.add(os.path.splitext(fname)[0])
+        except OSError:
+            pass
+
+    cand_id = f'{base_pid}_personal'
+    cand_name = f'{base_name}（个人版）'
+    if cand_id not in taken:
+        return cand_id, cand_name
+    n = 2
+    while True:
+        cand_id = f'{base_pid}_personal_{n}'
+        cand_name = f'{base_name}（个人版 {n}）'
+        if cand_id not in taken:
+            return cand_id, cand_name
+        n += 1
 
 _BAILIAN_HOST_KEYWORDS = (
     'dashscope.aliyuncs.com',
@@ -400,6 +457,12 @@ def validate_and_normalize_pack_data(
     raw_arch = str(raw_meta.get('archetype') or '').strip().lower()
     if raw_arch in GAME_ARCHETYPES:
         meta['archetype'] = raw_arch
+    raw_origin = str(raw_meta.get('origin') or '').strip().lower()
+    if raw_origin in (PACK_ORIGIN_OFFICIAL, PACK_ORIGIN_PERSONAL):
+        meta['origin'] = raw_origin
+    raw_forked_from = str(raw_meta.get('forked_from') or '').strip()
+    if raw_forked_from:
+        meta['forked_from'] = raw_forked_from
 
     terms = {}
     raw_terms = data.get('terms')
@@ -461,13 +524,23 @@ def validate_and_normalize_pack_data(
     return {'meta': meta, 'terms': terms, 'entries': entries}, warnings
 
 
-def save_pack_data(pack_data: dict, packs_dir: str = None, merge_existing: bool = True):
+def save_pack_data(
+    pack_data: dict,
+    packs_dir: str = None,
+    merge_existing: bool = True,
+    preserve_id: bool = False,
+):
     """原子保存词库包 JSON 到 packs_dir，可选与既有同名词库包增量合并"""
     target_dir = packs_dir or PACKS_DIR
     os.makedirs(target_dir, exist_ok=True)
 
     meta = pack_data.get('meta') or {}
-    pack_id = slugify_pack_id(meta.get('name', ''), suggested_id=meta.get('id', ''))
+    raw_id = str(meta.get('id') or '').strip()
+    keep_exact_id = preserve_id or bool(str(meta.get('forked_from') or '').strip())
+    if keep_exact_id and _SAFE_PACK_ID_RE.match(raw_id) and raw_id not in _RESERVED_PACK_IDS:
+        pack_id = raw_id
+    else:
+        pack_id = slugify_pack_id(meta.get('name', ''), suggested_id=raw_id)
     meta['id'] = pack_id
     fpath = os.path.join(target_dir, f'{pack_id}.json')
 
@@ -627,6 +700,7 @@ def build_game_pack_with_ai(
                 'archetype': archetype,
                 'source': sources_str,
                 'description': description,
+                'origin': PACK_ORIGIN_PERSONAL,
             },
             'terms': accumulated_terms,
             'entries': accumulated_entries,
@@ -864,6 +938,7 @@ def build_game_pack_with_ai(
             'archetype': archetype,
             'source': sources_str,
             'description': description,
+            'origin': PACK_ORIGIN_PERSONAL,
         },
         'terms': accumulated_terms,
         'entries': accumulated_entries,
@@ -939,6 +1014,7 @@ def update_game_pack_with_ai(
     old_entries = existing.get('entries') if isinstance(existing.get('entries'), list) else []
     old_nt = len(old_terms)
     old_ne = len(old_entries)
+    is_fork = should_fork_on_ai_update(pid, old_meta)
 
     display_name = str(old_meta.get('name') or pid).strip()
     src_lang = str(old_meta.get('src_lang') or 'ja').strip()
@@ -984,7 +1060,7 @@ def update_game_pack_with_ai(
             enable_search=enable_search, max_tokens=1024, cancel_event=cancel_event,
         )
     except InterruptedError:
-        return {'cancelled': True, 'is_update': True, 'partial_pack': None, 'usage': usage}
+        return {'cancelled': True, 'is_update': True, 'forked': is_fork, 'source_pack_id': pid, 'partial_pack': None, 'usage': usage}
     _merge_usage(usage, u1)
 
     if not old_meta.get('archetype'):
@@ -1003,6 +1079,35 @@ def update_game_pack_with_ai(
     new_version = _bump_patch_version(old_version)
     new_terms = {}
     new_entries = []
+
+    def _merge_fork_data(norm_delta: dict) -> dict:
+        target_pid, target_name = resolve_fork_pack_identity(pid, display_name, packs_dir=target_dir)
+        fork_meta = dict(old_meta)
+        fork_meta.update(norm_delta['meta'])
+        fork_meta['id'] = target_pid
+        fork_meta['name'] = target_name
+        fork_meta['origin'] = PACK_ORIGIN_PERSONAL
+        fork_meta['forked_from'] = pid
+        fork_meta['version'] = new_version
+
+        merged_terms = dict(old_terms)
+        for k, v in (norm_delta.get('terms') or {}).items():
+            if k not in merged_terms or not merged_terms[k]:
+                merged_terms[k] = v
+
+        merged_entries = [dict(e) if isinstance(e, dict) else e for e in old_entries]
+        seen_keys = {
+            (normalize_for_match(e.get('src', '')) or (e.get('src') or '').strip())
+            for e in old_entries
+            if isinstance(e, dict) and (e.get('src') or '').strip()
+        }
+        for e in (norm_delta.get('entries') or []):
+            k = normalize_for_match(e.get('src', '')) or (e.get('src') or '').strip()
+            if k and k not in seen_keys:
+                merged_entries.append(e)
+                seen_keys.add(k)
+
+        return {'meta': fork_meta, 'terms': merged_terms, 'entries': merged_entries}
 
     def _build_partial_update():
         if not new_terms and not new_entries:
@@ -1028,6 +1133,9 @@ def update_game_pack_with_ai(
                 src_lang=src_lang,
                 dest_lang=dest_lang,
             )
+            if is_fork:
+                return _merge_fork_data(norm_p)
+            norm_p['meta']['id'] = pid
             return norm_p
         except ValueError:
             return None
@@ -1056,7 +1164,7 @@ def update_game_pack_with_ai(
             enable_search=enable_search, max_tokens=2048, cancel_event=cancel_event,
         )
     except InterruptedError:
-        return {'cancelled': True, 'is_update': True, 'partial_pack': _build_partial_update(), 'usage': usage}
+        return {'cancelled': True, 'is_update': True, 'forked': is_fork, 'source_pack_id': pid, 'partial_pack': _build_partial_update(), 'usage': usage}
     _merge_usage(usage, u2)
     if isinstance(s2_data.get('terms'), dict):
         for k, v in s2_data['terms'].items():
@@ -1112,7 +1220,7 @@ def update_game_pack_with_ai(
             enable_search=enable_search, max_tokens=3072, cancel_event=cancel_event,
         )
     except InterruptedError:
-        return {'cancelled': True, 'is_update': True, 'partial_pack': _build_partial_update(), 'usage': usage}
+        return {'cancelled': True, 'is_update': True, 'forked': is_fork, 'source_pack_id': pid, 'partial_pack': _build_partial_update(), 'usage': usage}
     _merge_usage(usage, u3)
     if isinstance(s3_data.get('entries'), list):
         for item in s3_data['entries']:
@@ -1123,11 +1231,13 @@ def update_game_pack_with_ai(
             if src and norm_k not in existing_entry_norms:
                 new_entries.append(item)
 
-    if not new_terms and not new_entries:
+    def _up_to_date_result(warn_list=None):
         return {
             'cancelled': False,
             'is_update': True,
             'up_to_date': True,
+            'forked': False,
+            'source_pack_id': pid,
             'pack_id': pid,
             'name': display_name,
             'version': old_version,
@@ -1138,11 +1248,14 @@ def update_game_pack_with_ai(
             'added_terms': 0,
             'added_entries': 0,
             'usage': usage,
-            'warnings': [],
+            'warnings': list(warn_list or ()),
             'update_summary': update_summary,
             'provider': prov['provider'],
             'model': prov['model'],
         }
+
+    if not new_terms and not new_entries:
+        return _up_to_date_result()
 
     try:
         normalized, warnings = validate_and_normalize_pack_data(
@@ -1166,28 +1279,45 @@ def update_game_pack_with_ai(
             dest_lang=dest_lang,
         )
     except ValueError:
+        return _up_to_date_result()
+
+    if is_fork:
+        fork_data = _merge_fork_data(normalized)
+        if len(fork_data['terms']) == old_nt and len(fork_data['entries']) == old_ne:
+            return _up_to_date_result(warnings)
+        target_name = fork_data['meta']['name']
+        saved_id, saved_path, nt, ne = save_pack_data(
+            fork_data, packs_dir=packs_dir, merge_existing=False, preserve_id=True,
+        )
+        if packs_dir is None or os.path.normcase(os.path.abspath(target_dir)) == os.path.normcase(os.path.abspath(PACKS_DIR)):
+            pack_manager.reload()
+        added_t = max(0, nt - old_nt)
+        added_e = max(0, ne - old_ne)
         return {
             'cancelled': False,
             'is_update': True,
-            'up_to_date': True,
-            'pack_id': pid,
-            'name': display_name,
-            'version': old_version,
+            'up_to_date': False,
+            'forked': True,
+            'source_pack_id': pid,
+            'pack_id': saved_id,
+            'name': target_name,
+            'version': new_version,
             'archetype': archetype,
-            'file_path': fpath,
-            'terms_count': old_nt,
-            'entries_count': old_ne,
-            'added_terms': 0,
-            'added_entries': 0,
+            'file_path': saved_path,
+            'terms_count': nt,
+            'entries_count': ne,
+            'added_terms': added_t,
+            'added_entries': added_e,
             'usage': usage,
-            'warnings': [],
+            'warnings': warnings,
             'update_summary': update_summary,
             'provider': prov['provider'],
             'model': prov['model'],
         }
 
+    normalized['meta']['id'] = pid
     saved_id, saved_path, nt, ne = save_pack_data(
-        normalized, packs_dir=packs_dir, merge_existing=True,
+        normalized, packs_dir=packs_dir, merge_existing=True, preserve_id=True,
     )
     if packs_dir is None or os.path.normcase(os.path.abspath(target_dir)) == os.path.normcase(os.path.abspath(PACKS_DIR)):
         pack_manager.reload()
@@ -1198,6 +1328,8 @@ def update_game_pack_with_ai(
         'cancelled': False,
         'is_update': True,
         'up_to_date': (added_t == 0 and added_e == 0),
+        'forked': False,
+        'source_pack_id': pid,
         'pack_id': saved_id,
         'name': display_name,
         'version': new_version,
@@ -1248,10 +1380,13 @@ def build_external_update_prompt(
 ):
     """生成面向 AI 编程工具的已有词库包 Skill 增量更新提示词"""
     pid = str(pack_id or '').strip()
+    if not is_ai_update_allowed(pid):
+        raise ValueError(tr('未指定有效的游戏词库包。'))
     target_dir = packs_dir or PACKS_DIR
     target_path = os.path.join(target_dir, f'{pid}.json')
     skill_file = skill_path or ensure_pack_builder_skill_file()
 
+    existing_meta = {}
     name = pid
     version = '1.0.0'
     updated_at = ''
@@ -1266,6 +1401,7 @@ def build_external_update_prompt(
                 existing = json.load(f)
             if isinstance(existing, dict):
                 m = existing.get('meta') if isinstance(existing.get('meta'), dict) else {}
+                existing_meta = m
                 name = str(m.get('name') or pid).strip()
                 version = str(m.get('version') or '1.0.0').strip()
                 updated_at = str(m.get('updated_at') or '').strip()
@@ -1281,6 +1417,36 @@ def build_external_update_prompt(
     today = datetime.date.today().isoformat()
     ref = str(reference_text or '').strip()
     ref_block = f'\nReference / patch URLs:\n{ref}\n' if ref else ''
+
+    if is_official_pack(pid, existing_meta):
+        fork_id, fork_name = resolve_fork_pack_identity(pid, name, packs_dir=target_dir)
+        fork_path = os.path.join(target_dir, f'{fork_id}.json')
+        prompt = (
+            f'Use the Foxo Game Pack Builder skill to create a personal updated copy of the official Foxo Game Pack for "{name}" ({src_lang} -> {dest_lang}).\n\n'
+            'Skill file (read and follow strictly, especially Section 5 Incremental Update Rules):\n'
+            f'{skill_file}\n\n'
+            'Source official pack file (READ-ONLY — do NOT modify or overwrite this file):\n'
+            f'{target_path}\n\n'
+            'Target output file (save the new standalone UTF-8 JSON here):\n'
+            f'{fork_path}\n\n'
+            'Pack info:\n'
+            f'- source official meta.id: {pid}\n'
+            f'- new meta.id: {fork_id}\n'
+            f'- new meta.name: {fork_name}\n'
+            f'- new meta.origin: "personal"\n'
+            f'- new meta.forked_from: "{pid}"\n'
+            f'- current version: v{version} -> next version: {next_ver}\n'
+            f'- updated_at: {updated_at or "unknown"} -> {today}\n'
+            f'- archetype: {archetype}\n'
+            f'- existing counts: {nt} terms / {ne} entries\n'
+            f'{ref_block}\n'
+            'Requirements:\n'
+            f'1. Read both the skill file and the source official pack {target_path} (read-only). Do NOT modify {target_path}.\n'
+            '2. Search recent patches, characters, events, routes, UI, or verified missing content. Never fabricate.\n'
+            f'3. Copy ALL existing terms and entries from {target_path}, append only missing verified items, set meta.id="{fork_id}", meta.name="{fork_name}", meta.origin="personal", meta.forked_from="{pid}", meta.version="{next_ver}", and meta.updated_at="{today}".\n'
+            f'4. Save the complete standalone UTF-8 JSON to {fork_path}, validate it, and report only the summary of newly added counts so I can click "Detect Packs" in Foxo.'
+        )
+        return prompt, fork_id, fork_path
 
     prompt = (
         f'Use the Foxo Game Pack Builder skill to incrementally update the Foxo Game Pack for "{name}" ({src_lang} -> {dest_lang}).\n\n'

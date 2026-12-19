@@ -14,25 +14,25 @@ namespace FoxoSetup
     /// </summary>
     internal static class FoxoTheme
     {
-        public static readonly Color BgWindow = ColorFromHex("#FFF4F0");
-        public static readonly Color CardBg = ColorFromHex("#F9ECE6");
-        public static readonly Color SurfaceElevated = ColorFromHex("#FDF8F5");
-        public static readonly Color SurfaceSoft = ColorFromHex("#F3E3DC");
-        public static readonly Color SurfaceMuted = ColorFromHex("#EDE0D9");
-        public static readonly Color BorderLight = ColorFromHex("#EADAD3");
-        public static readonly Color BorderCtrl = ColorFromHex("#DECBC2");
-        public static readonly Color BorderHover = ColorFromHex("#CBB5AA");
+        public static readonly Color BgWindow = ColorFromHex("#FFF8F2");
+        public static readonly Color CardBg = ColorFromHex("#FFF0E2");
+        public static readonly Color SurfaceElevated = ColorFromHex("#FFFDF9");
+        public static readonly Color SurfaceSoft = ColorFromHex("#FFE7D1");
+        public static readonly Color SurfaceMuted = ColorFromHex("#FCE2C9");
+        public static readonly Color BorderLight = ColorFromHex("#F7DEC8");
+        public static readonly Color BorderCtrl = ColorFromHex("#F0CFAF");
+        public static readonly Color BorderHover = ColorFromHex("#E6BA90");
 
         public static readonly Color Accent = ColorFromHex("#FF9500");
         public static readonly Color AccentHover = ColorFromHex("#F28B00");
         public static readonly Color AccentPressed = ColorFromHex("#D97A00");
         public static readonly Color AccentDark = ColorFromHex("#C46A00");
-        public static readonly Color AccentBg = ColorFromHex("#FAEBDD");
-        public static readonly Color AccentBadgeBorder = ColorFromHex("#F0C999");
+        public static readonly Color AccentBg = ColorFromHex("#FFEAD4");
+        public static readonly Color AccentBadgeBorder = ColorFromHex("#F5CCA0");
 
         public static readonly Color TextPrimary = ColorFromHex("#1D1D1F");
         public static readonly Color TextSecondary = ColorFromHex("#57534E");
-        public static readonly Color TextMuted = ColorFromHex("#8A827C");
+        public static readonly Color TextMuted = ColorFromHex("#857467");
 
         public static readonly Color Success = ColorFromHex("#34C759");
         public static readonly Color SuccessBg = ColorFromHex("#ECF7EE");

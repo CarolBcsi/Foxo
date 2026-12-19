@@ -27,6 +27,7 @@ config.local.json
 
 # 翻译缓存数据库与 SQLite WAL 伴随文件（运行时生成）
 data/translate_cache.db*
+data/.pack_store/
 *.db-wal
 *.db-shm
 
@@ -62,6 +63,7 @@ test_*.py.bak
 
 # Android 构建产物与签名密钥（不提交）
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
 android/local.properties

@@ -1,7 +1,16 @@
 package com.foxo.android.config
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.compose.runtime.Immutable
 import org.json.JSONObject
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 enum class CaptureMode(val wireKey: String) {
     FULLSCREEN("fullscreen"),
@@ -98,6 +107,7 @@ val FOXO_AI_PRESETS: List<AiPreset> = listOf(
     AiPreset("OpenDesign Go", "https://amr-link.open-design.ai/v1", "deepseek-v4.1-flash-eco"),
 )
 
+@Immutable
 data class RegionRect(
     val left: Float = 0.10f,
     val top: Float = 0.72f,
@@ -137,6 +147,7 @@ data class RegionRect(
     }
 }
 
+@Immutable
 data class AiConfig(
     val baseUrl: String = "https://dashscope.aliyuncs.com/compatible-mode/v1",
     val apiKey: String = "",
@@ -148,6 +159,7 @@ data class AiConfig(
     val turboChunkSize: Int = 6,
 )
 
+@Immutable
 data class FoxoSettings(
     val language: String = "zh",
     val onboardingCompleted: Boolean = false,
@@ -170,6 +182,7 @@ data class FoxoSettings(
     val autoDockDim: Boolean = true,
     val enableCache: Boolean = true,
     val autoCheckUpdate: Boolean = true,
+    val packRepoSource: String = "",
 ) {
     fun clamped(): FoxoSettings = copy(
         ai = ai.copy(
@@ -217,6 +230,7 @@ data class FoxoSettings(
             put("floating_auto_dock_dim", safe.autoDockDim)
             put("enable_cache", safe.enableCache)
             put("auto_check_update", safe.autoCheckUpdate)
+            put("pack_repo_source", safe.packRepoSource.trim())
         }.toString()
     }
 
@@ -258,10 +272,68 @@ data class FoxoSettings(
                     autoDockDim = root.optBoolean("floating_auto_dock_dim", defaults.autoDockDim),
                     enableCache = root.optBoolean("enable_cache", defaults.enableCache),
                     autoCheckUpdate = root.optBoolean("auto_check_update", defaults.autoCheckUpdate),
+                    packRepoSource = root.optString("pack_repo_source", defaults.packRepoSource).trim(),
                 ).clamped()
             } catch (_: Exception) {
                 FoxoSettings()
             }
+        }
+    }
+}
+
+private object FoxoSecretCipher {
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val KEY_ALIAS = "foxo_api_key_v1"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    private const val GCM_TAG_BITS = 128
+    private const val PREFIX = "enc_v1:"
+
+    private fun getOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        gen.init(spec)
+        return gen.generateKey()
+    }
+
+    fun encrypt(plain: String): String? {
+        if (plain.isEmpty()) return ""
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = cipher.iv
+            val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
+            val ctB64 = Base64.encodeToString(ct, Base64.NO_WRAP)
+            "$PREFIX$ivB64:$ctB64"
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun decrypt(stored: String?): String? {
+        val raw = stored?.trim().orEmpty()
+        if (!raw.startsWith(PREFIX)) return null
+        val payload = raw.removePrefix(PREFIX)
+        val sep = payload.indexOf(':')
+        if (sep <= 0 || sep >= payload.length - 1) return null
+        return try {
+            val iv = Base64.decode(payload.substring(0, sep), Base64.NO_WRAP)
+            val ct = Base64.decode(payload.substring(sep + 1), Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (_: Throwable) {
+            null
         }
     }
 }
@@ -271,17 +343,53 @@ class FoxoConfigStore(context: Context) {
 
     fun load(): FoxoSettings {
         val raw = prefs.getString(KEY_SETTINGS_JSON, null)
-        return FoxoSettings.fromJsonString(raw)
+        val base = FoxoSettings.fromJsonString(raw)
+        val encKey = prefs.getString(KEY_ENCRYPTED_API_KEY, null)
+        if (!encKey.isNullOrBlank()) {
+            val decrypted = FoxoSecretCipher.decrypt(encKey)
+            if (decrypted != null) {
+                return base.copy(ai = base.ai.copy(apiKey = decrypted)).clamped()
+            }
+        }
+        // Migrate legacy plaintext api_key in settings_json into Android Keystore ciphertext when available.
+        if (base.ai.apiKey.isNotEmpty()) {
+            val migrated = FoxoSecretCipher.encrypt(base.ai.apiKey)
+            if (!migrated.isNullOrEmpty()) {
+                val redacted = base.copy(ai = base.ai.copy(apiKey = ""))
+                prefs.edit()
+                    .putString(KEY_SETTINGS_JSON, redacted.toJsonString())
+                    .putString(KEY_ENCRYPTED_API_KEY, migrated)
+                    .apply()
+            }
+        }
+        return base
     }
 
     fun save(settings: FoxoSettings): FoxoSettings {
         val normalized = settings.clamped()
-        prefs.edit().putString(KEY_SETTINGS_JSON, normalized.toJsonString()).apply()
+        val rawApiKey = normalized.ai.apiKey
+        val editor = prefs.edit()
+        if (rawApiKey.isEmpty()) {
+            editor.remove(KEY_ENCRYPTED_API_KEY)
+            editor.putString(KEY_SETTINGS_JSON, normalized.toJsonString())
+        } else {
+            val encrypted = FoxoSecretCipher.encrypt(rawApiKey)
+            if (!encrypted.isNullOrEmpty()) {
+                val redacted = normalized.copy(ai = normalized.ai.copy(apiKey = ""))
+                editor.putString(KEY_SETTINGS_JSON, redacted.toJsonString())
+                editor.putString(KEY_ENCRYPTED_API_KEY, encrypted)
+            } else {
+                editor.remove(KEY_ENCRYPTED_API_KEY)
+                editor.putString(KEY_SETTINGS_JSON, normalized.toJsonString())
+            }
+        }
+        editor.apply()
         return normalized
     }
 
     companion object {
         private const val PREFS_NAME = "foxo_settings_store"
         private const val KEY_SETTINGS_JSON = "settings_json"
+        private const val KEY_ENCRYPTED_API_KEY = "ai_api_key_enc"
     }
 }

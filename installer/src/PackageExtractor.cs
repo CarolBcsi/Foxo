@@ -144,6 +144,82 @@ namespace FoxoSetup
             }
         }
 
+        public static string NormalizeDirPath(string rawPath)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) return "";
+            string full = Path.GetFullPath(rawPath.Trim());
+            string root = Path.GetPathRoot(full) ?? "";
+            if (!string.IsNullOrEmpty(root) &&
+                string.Equals(full.TrimEnd('\\', '/'), root.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+            {
+                return root;
+            }
+            return full.TrimEnd('\\', '/');
+        }
+
+        public static bool IsUnsafeTargetDir(string targetPath, out string reason)
+        {
+            reason = null;
+            if (string.IsNullOrWhiteSpace(targetPath))
+            {
+                reason = "安装路径不能为空";
+                return true;
+            }
+            string rawTrim = targetPath.Trim();
+            if (rawTrim.Length == 2 && char.IsLetter(rawTrim[0]) && rawTrim[1] == ':')
+            {
+                reason = "不能直接安装到磁盘根目录，请选择单独子目录（例如 D:\\Foxo）";
+                return true;
+            }
+            string full;
+            try
+            {
+                full = NormalizeDirPath(rawTrim);
+            }
+            catch
+            {
+                reason = "路径包含非法字符，请重新选择目录";
+                return true;
+            }
+            string fullClean = full.TrimEnd('\\', '/');
+            string root = (Path.GetPathRoot(full) ?? "").TrimEnd('\\', '/');
+            if (string.Equals(fullClean, root, StringComparison.OrdinalIgnoreCase))
+            {
+                reason = "不能直接安装到磁盘根目录，请选择单独子目录（例如 D:\\Foxo）";
+                return true;
+            }
+            string winDir = (Environment.GetFolderPath(Environment.SpecialFolder.Windows) ?? "").TrimEnd('\\', '/');
+            if (!string.IsNullOrEmpty(winDir) &&
+                (string.Equals(fullClean, winDir, StringComparison.OrdinalIgnoreCase) ||
+                 fullClean.StartsWith(winDir + "\\", StringComparison.OrdinalIgnoreCase)))
+            {
+                reason = "不能安装到 Windows 系统目录内，请选择其他目录";
+                return true;
+            }
+            Environment.SpecialFolder[] blockedExact = new[]
+            {
+                Environment.SpecialFolder.ProgramFiles,
+                Environment.SpecialFolder.ProgramFilesX86,
+                Environment.SpecialFolder.CommonProgramFiles,
+                Environment.SpecialFolder.CommonProgramFilesX86,
+                Environment.SpecialFolder.UserProfile,
+                Environment.SpecialFolder.DesktopDirectory,
+                Environment.SpecialFolder.CommonDesktopDirectory,
+                Environment.SpecialFolder.ApplicationData,
+                Environment.SpecialFolder.LocalApplicationData,
+            };
+            foreach (Environment.SpecialFolder sf in blockedExact)
+            {
+                string p = (Environment.GetFolderPath(sf) ?? "").TrimEnd('\\', '/');
+                if (!string.IsNullOrEmpty(p) && string.Equals(fullClean, p, StringComparison.OrdinalIgnoreCase))
+                {
+                    reason = "不能直接安装到系统公共目录根部，请指定 Foxo 子文件夹";
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static long GetAvailableDiskBytes(string targetPath)
         {
             try
@@ -306,7 +382,12 @@ namespace FoxoSetup
             Action<string> onStatus,
             CancellationToken ct)
         {
-            string targetDir = Path.GetFullPath(options.TargetDir).TrimEnd('\\');
+            string unsafeReason;
+            if (IsUnsafeTargetDir(options.TargetDir, out unsafeReason))
+            {
+                throw new InvalidOperationException(unsafeReason ?? "安装目录不安全");
+            }
+            string targetDir = NormalizeDirPath(options.TargetDir);
             Directory.CreateDirectory(targetDir);
 
             // 1. Verify integrity (0% -> 10%)
@@ -448,7 +529,12 @@ namespace FoxoSetup
             Action<double, string> onProgress,
             Action<string> onStatus)
         {
-            string targetDir = Path.GetFullPath(installDir).TrimEnd('\\');
+            string unsafeReason;
+            if (IsUnsafeTargetDir(installDir, out unsafeReason))
+            {
+                throw new InvalidOperationException(unsafeReason ?? "卸载目录不安全");
+            }
+            string targetDir = NormalizeDirPath(installDir);
             if (onStatus != null) onStatus("正在停止运行中的 Foxo...");
             WaitForProcessExit(0, targetDir, true, onStatus, CancellationToken.None);
 
@@ -510,6 +596,7 @@ namespace FoxoSetup
                 if (onProgress != null) onProgress(0.85, "清理用户数据...");
                 TryDeleteFile(Path.Combine(targetDir, "config.json"));
                 TryDeleteDirectoryRecursive(Path.Combine(targetDir, "data"));
+                TryDeleteDirectoryRecursive(Path.Combine(targetDir, "skills"));
                 TryDeleteDirectoryRecursive(Path.Combine(targetDir, "logs"));
                 TryDeleteDirectoryRecursive(Path.Combine(targetDir, "models"));
                 TryDeleteDirectoryRecursive(Path.Combine(targetDir, "_update"));
@@ -534,8 +621,13 @@ namespace FoxoSetup
         {
             try
             {
+                string unsafeReason;
+                if (IsUnsafeTargetDir(installDir, out unsafeReason))
+                {
+                    return;
+                }
                 string selfExe = GetSelfExePath();
-                string targetDir = Path.GetFullPath(installDir).TrimEnd('\\');
+                string targetDir = NormalizeDirPath(installDir);
                 string cmdArgs = string.Format(
                     "/c ping 127.0.0.1 -n 3 >NUL & del /f /q \"{0}\" >NUL 2>&1 & rd \"{1}\" >NUL 2>&1",
                     selfExe,

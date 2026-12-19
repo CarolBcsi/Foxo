@@ -1,5 +1,18 @@
 # 更新日志
 
+## v0.7.0 (在线词库商店与三方合并、Android AI 词库制作、双端安全加固与 OCR 优化)
+
+### 新增功能
+- **双端在线词库商店与三方智能合并（`foxo/pack_store.py` / `PackStore.kt`）**：接入独立官方词库仓库 `miaoyu2233/Foxo-Packs`，PC 与 Android 词库页统一为「已安装 / 在线词库 / 制作词库」三栏；支持启动静默检查更新与角标提醒、GitHub Raw / jsDelivr CDN / 镜像源回退、SHA-256 校验、自定义词库源、gzip 快照三方智能合并（保留用户增改删与停用状态）、一键更新全部、重置原版及配套官方参考库按需同步。
+- **官方词库 AI 补全自动派生个人副本**：PC 与 Android 双端支持对官方词库（内置 `azur_promilia` 与 `meta.origin == 'official'`）执行 AI 补全，检出新增或保存部分成果时自动派生独立个人副本并保留原官方文件与内置包删除保护；PC 外部 Skill 提示词同步更新为只读原官方文件。
+- **Android 软件内 AI 制作与增量更新专属词库（`PackBuilder.kt`）**：对齐 PC 端，支持阿里云百炼（`qwen-*`，`qwen-mt-*` 自动借用 `qwen-flash`）与 DeepSeek 官方联网搜索多阶段品类自适应新建及无损增量更新，提供进度/Token 统计、确认与结果弹窗、取消保留部分成果及删包联动清缓存。
+
+### 安全、稳定性与体验优化
+- **Android 安全与稳定性加固**：API Key 改由 Android Keystore AES-256-GCM 加密存储（自动迁移旧明文配置）；配置 `network_security_config.xml` 默认禁用非本地明文 HTTP；应用内更新下载后校验 APK 包名与签名指纹；加固 `MediaProjectionCapturer` Android 14+ 旋转捕获、`OverlayManager` 防自捕获临时抑制态、共享单例 `TranslateCacheStore` 与进程级 `AppContainer` / `FoxoViewModel` 生命周期管理，Compose `lintDebug` 错误清零。
+- **PC 与安装器安全与稳定性加固**：修复 `mss`/DXGI GDI 句柄泄漏、`state.py` 跨帧并发与 `epoch` 隔离、翻译失败/超时去重卡死、配置原子写盘（Windows 重试与损坏备份）、日志凭据脱敏扩展与退出优雅清理；安装器与更新器强制校验 `FOXOSFX1` 载荷 SHA-256、限制下载体积并拦截盘符根目录/系统目录误删，卸载同步清理 `skills/`。
+- **OCR 横排工具栏拆框与菜单对齐修复（双端同步）**：校准 DirectML 分桶 CTC 时间步消除宽行字框左漂，增强密集横向按钮二次拆分与行尾键帽剥离，优化同行碎片合并、右对齐竖排菜单隔离与列对齐推断。
+- **界面统一与细节修复**：PC 端移除「经典暖瓷」配色切换器，全端统一固定「浅暖杏」极简扁平主题；修复 PC 设置「词库包」页在 `900x636` 嵌入视口下的水平溢出裁切与主页/设置页切页过渡底部圆角闪现直角问题；拆分 `foxo/text_filter.py` 与 `foxo/ocr_layout.py` 并清理冗余 i18n 键。
+
 ## v0.6.0 (Android 客户端正式发布、双端「浅暖杏」主题统一与即时配色切换)
 
 ### 新增功能

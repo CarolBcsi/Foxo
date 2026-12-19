@@ -10,23 +10,23 @@
   2. 过滤 OCR 抖动（偶尔误识别的单帧噪声）
 """
 
-import time
+import re
+import threading
 import numpy as np
 from collections import defaultdict
 
-# 时空滤波状态
+# 时空滤波状态（线程安全）
 # key: 文本内容的归一化 hash，value: 连续出现次数
+_temporal_lock = threading.Lock()
 _text_frame_count = defaultdict(int)
-_last_frame_texts = set()
+_RE_NORM_STRIP = re.compile(r'[\s\.,;:!?。，；：！？\'"`]+')
 
 
 def normalize_text(text):
     """归一化文本：去除空格、标点差异，用于时空滤波比较"""
-    import re
     t = text.strip().lower()
     # 去除常见 OCR 抖动字符
-    t = re.sub(r'[\s\.,;:!?。，；：！？\'"`]+', '', t)
-    return t
+    return _RE_NORM_STRIP.sub('', t)
 
 
 def temporal_filter(texts, min_frames=2):
@@ -39,50 +39,50 @@ def temporal_filter(texts, min_frames=2):
     Returns:
         set - 确认稳定的文本集合
     """
-    global _text_frame_count, _last_frame_texts
+    global _text_frame_count
 
+    norm_pairs = []
     cur_texts = set()
     for t in texts:
         if t and t.strip():
-            cur_texts.add(normalize_text(t))
+            nt = normalize_text(t)
+            norm_pairs.append((t, nt))
+            cur_texts.add(nt)
 
-    # 更新计数：当前帧出现的文本计数 +1，未出现的衰减
-    new_counts = defaultdict(int)
-    for norm_text in cur_texts:
-        # 上一帧也存在 → 累加；否则从 1 开始
-        new_counts[norm_text] = _text_frame_count.get(norm_text, 0) + 1
-    # 衰减：上一帧有但这一帧没有的文本，计数减 1（容许偶尔漏一帧）
-    for norm_text in _text_frame_count:
-        if norm_text not in cur_texts:
-            new_counts[norm_text] = max(0, _text_frame_count[norm_text] - 1)
+    with _temporal_lock:
+        # 更新计数：当前帧出现的文本计数 +1，未出现的衰减并清理归零条目
+        new_counts = defaultdict(int)
+        for norm_text in cur_texts:
+            new_counts[norm_text] = _text_frame_count.get(norm_text, 0) + 1
+        for norm_text, prev_cnt in list(_text_frame_count.items()):
+            if norm_text not in cur_texts:
+                decayed = prev_cnt - 1
+                if decayed > 0:
+                    new_counts[norm_text] = decayed
 
-    _text_frame_count = new_counts
-    _last_frame_texts = cur_texts
+        _text_frame_count = new_counts
 
-    # 筛选确认的文本
-    confirmed = set()
-    for t in texts:
-        if t and t.strip():
-            norm = normalize_text(t)
-            if _text_frame_count.get(norm, 0) >= min_frames:
-                confirmed.add(t)
+        confirmed = {
+            t for t, nt in norm_pairs
+            if new_counts.get(nt, 0) >= min_frames
+        }
 
     return confirmed
 
 
 def reset_temporal_filter():
     """重置时空滤波状态"""
-    global _text_frame_count, _last_frame_texts
-    _text_frame_count.clear()
-    _last_frame_texts.clear()
+    global _text_frame_count
+    with _temporal_lock:
+        _text_frame_count.clear()
 
 
 def multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=640, recog_scale=2.0):
     """多尺度 OCR — 真正的多尺度识别
 
     策略：
-      1. 阶段一：原图标准 OCR（捕获大部分文字）
-      2. 阶段二：对小字体框 (<25px) 裁剪后，尝试 2x/3x/4x 多档放大重识别
+      1. 阶段一：按 detect_width 缩放快速检测与初识（捕获大部分文字并映射回原图坐标）
+      2. 阶段二：对小字体框 (<25px) 从全分辨率原图裁剪后，尝试 2x/3x/4x 多档放大重识别
       3. 阶段三：对中等字体框 (25-50px) 低置信度，尝试 1.5x 放大重识别
       4. 每档放大重识别时，选取置信度最高的结果
       5. 坐标正确映射回原图
@@ -91,7 +91,7 @@ def multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=640, recog_scale=2.
         ocr_model: RapidOCR 实例
         img: 原始 RGB 图像
         ocr_kwargs: OCR 参数 (box_thresh, unclip_ratio, text_score)
-        detect_width: 未使用（保留接口兼容）
+        detect_width: 阶段一检测宽度上限（<=0 或 >= 原图宽度时不缩放）
         recog_scale: 未使用（保留接口兼容）
 
     Returns:
@@ -104,8 +104,22 @@ def multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=640, recog_scale=2.
     if not img.flags['C_CONTIGUOUS']:
         img = np.ascontiguousarray(img)
 
-    # 阶段一：原图标准 OCR
-    result, _ = ocr_model(img, use_cls=False, **ocr_kwargs)
+    # 阶段一：按 detect_width 缩放跑检测与初识
+    det_scale = 1.0
+    det_w = int(detect_width or 0)
+    if det_w > 0 and w > det_w:
+        det_scale = float(det_w) / float(w)
+        det_img = cv2.resize(
+            img,
+            (det_w, max(1, int(round(h * det_scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+        if not det_img.flags['C_CONTIGUOUS']:
+            det_img = np.ascontiguousarray(det_img)
+    else:
+        det_img = img
+
+    result, _ = ocr_model(det_img, use_cls=False, **ocr_kwargs)
     if not result:
         return []
 
@@ -118,6 +132,9 @@ def multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=640, recog_scale=2.
             continue
         box, text = item[0], item[1]
         conf = item[2] if len(item) >= 3 else 1.0
+        if det_scale != 1.0:
+            inv = 1.0 / det_scale
+            box = [[float(p[0]) * inv, float(p[1]) * inv] for p in box]
 
         ys = [p[1] for p in box]
         xs = [p[0] for p in box]
@@ -155,9 +172,9 @@ def multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=640, recog_scale=2.
                 best_text = text
                 best_conf = _to_float(conf)
 
-                for scale in scales:
-                    rs_h = int(crop_h * scale)
-                    rs_w = int(crop_w * scale)
+                for r_scale in scales:
+                    rs_h = int(crop_h * r_scale)
+                    rs_w = int(crop_w * r_scale)
                     if rs_h < 8 or rs_w < 8:
                         continue
                     resized = cv2.resize(crop, (rs_w, rs_h),

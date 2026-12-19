@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.foxo.android.cache.TranslateCacheStore
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -11,7 +14,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+object FoxoHttpClient {
+    val baseClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(16, 60, TimeUnit.SECONDS))
+            .build()
+    }
+}
 
 object FoxoCrashHandler {
     private const val TAG = "FoxoCrash"
@@ -94,8 +109,37 @@ object FoxoCrashHandler {
 }
 
 class FoxoApplication : Application() {
+    val container: AppContainer by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AppContainer(this)
+    }
+
     override fun onCreate() {
         super.onCreate()
         FoxoCrashHandler.install(this)
+    }
+
+    companion object {
+        private val containerLock = Any()
+
+        @Volatile
+        private var fallbackContainer: Pair<Context, AppContainer>? = null
+
+        fun appContainer(context: Context): AppContainer {
+            val appCtx = context.applicationContext ?: context
+            if (appCtx is FoxoApplication) return appCtx.container
+            val cached = fallbackContainer
+            if (cached != null && cached.first === appCtx) return cached.second
+            return synchronized(containerLock) {
+                val cur = fallbackContainer
+                if (cur != null && cur.first === appCtx) {
+                    cur.second
+                } else {
+                    AppContainer(appCtx).also { fallbackContainer = appCtx to it }
+                }
+            }
+        }
+
+        fun sharedCacheStore(context: Context): TranslateCacheStore =
+            appContainer(context).cacheStore
     }
 }

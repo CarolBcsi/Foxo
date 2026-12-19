@@ -69,6 +69,13 @@ class TranslateCacheStore(
     }
     private val pendingTouches = HashMap<CacheKey, Double>()
     private var writesSinceCleanup = 0
+    private var lastAccessSec = 0.0
+
+    private fun nextAccessTimeSecLocked(): Double {
+        val now = currentTimeSec()
+        lastAccessSec = if (now > lastAccessSec) now else Math.nextUp(lastAccessSec)
+        return lastAccessSec
+    }
 
     fun get(
         text: String?,
@@ -81,9 +88,9 @@ class TranslateCacheStore(
         val h = hashText(text)
         val packKey = resolveGamePack(gamePack)
         val key = CacheKey(h, srcLang, destLang, packKey)
-        val now = currentTimeSec()
 
         synchronized(lock) {
+            val now = nextAccessTimeSecLocked()
             val l1Hit = l1Cache[key]
             if (l1Hit != null) {
                 if (preferTier == "ai" && l1Hit.tier == "mt") return null
@@ -113,7 +120,6 @@ class TranslateCacheStore(
             hashToIndices.getOrPut(h) { ArrayList(2) }.add(i)
         }
         val packKey = resolveGamePack(gamePack)
-        val now = currentTimeSec()
 
         synchronized(lock) {
             val dbLookupHashes = ArrayList<String>()
@@ -122,7 +128,7 @@ class TranslateCacheStore(
                 val l1Hit = l1Cache[key]
                 if (l1Hit != null) {
                     if (preferTier == "ai" && l1Hit.tier == "mt") continue
-                    pendingTouches[key] = now
+                    pendingTouches[key] = nextAccessTimeSecLocked()
                     hashToIndices[h]?.forEach { idx -> cached[idx] = l1Hit.translated }
                 } else {
                     dbLookupHashes.add(h)
@@ -138,7 +144,7 @@ class TranslateCacheStore(
                         val key = CacheKey(h, srcLang, destLang, packKey)
                         l1Cache[key] = entry
                         if (preferTier == "ai" && entry.tier == "mt") continue
-                        pendingTouches[key] = now
+                        pendingTouches[key] = nextAccessTimeSecLocked()
                         hashToIndices[h]?.forEach { idx -> cached[idx] = entry.translated }
                     }
                 }
@@ -173,29 +179,31 @@ class TranslateCacheStore(
         gamePack: String? = null,
     ) {
         if (texts.isEmpty()) return
-        val now = currentTimeSec()
         val packKey = resolveGamePack(gamePack)
-        val rows = ArrayList<CacheWriteRow>(texts.size)
         val count = min(texts.size, translations.size)
+        val validPairs = ArrayList<Triple<String, String, String>>(count)
         for (i in 0 until count) {
             val orig = texts[i]
             val trans = translations[i]
             if (orig.isNotBlank() && !trans.isNullOrBlank() && trans != orig) {
-                val h = hashText(orig)
+                validPairs.add(Triple(hashText(orig), orig, trans))
+            }
+        }
+        if (validPairs.isEmpty()) return
+
+        synchronized(lock) {
+            val rows = ArrayList<CacheWriteRow>(validPairs.size)
+            for ((h, orig, trans) in validPairs) {
                 rows.add(
                     CacheWriteRow(
                         key = CacheKey(h, srcLang, destLang, packKey),
                         original = orig,
                         translated = trans,
-                        timestampSec = now,
+                        timestampSec = nextAccessTimeSecLocked(),
                         tier = tier,
                     )
                 )
             }
-        }
-        if (rows.isEmpty()) return
-
-        synchronized(lock) {
             backend.putBatch(rows)
             for (r in rows) {
                 l1Cache[r.key] = CacheEntryValue(r.translated, r.tier)
@@ -325,7 +333,7 @@ class InMemoryTranslateCacheBackend : TranslateCacheBackend {
     override fun evictExcess(gamePack: String, maxEntries: Int): List<CacheKey> {
         val packRows = table.values.filter { it.key.gamePack == gamePack }
         if (packRows.size <= maxEntries) return emptyList()
-        val evictCount = max(1, (packRows.size * 0.2).toInt())
+        val evictCount = maxOf(1, packRows.size - maxEntries, (packRows.size * 0.2).toInt())
         val victims = packRows.sortedBy { it.lastUsedAt }.take(evictCount)
         val keys = victims.map { it.key }
         for (k in keys) table.remove(k)
@@ -436,25 +444,25 @@ class SqliteTranslateCacheBackend(context: Context) :
         val db = writableDatabase
         db.beginTransactionNonExclusive()
         try {
-            val stmt = db.compileStatement(
+            db.compileStatement(
                 "INSERT OR REPLACE INTO cache " +
                     "(text_hash, src_lang, dest_lang, game_pack, original, translated, created_at, last_used_at, tier) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            )
-            for (r in rows) {
-                stmt.clearBindings()
-                stmt.bindString(1, r.key.textHash)
-                stmt.bindString(2, r.key.srcLang)
-                stmt.bindString(3, r.key.destLang)
-                stmt.bindString(4, r.key.gamePack)
-                stmt.bindString(5, r.original)
-                stmt.bindString(6, r.translated)
-                stmt.bindDouble(7, r.timestampSec)
-                stmt.bindDouble(8, r.timestampSec)
-                stmt.bindString(9, r.tier)
-                stmt.executeInsert()
+            ).use { stmt ->
+                for (r in rows) {
+                    stmt.clearBindings()
+                    stmt.bindString(1, r.key.textHash)
+                    stmt.bindString(2, r.key.srcLang)
+                    stmt.bindString(3, r.key.destLang)
+                    stmt.bindString(4, r.key.gamePack)
+                    stmt.bindString(5, r.original)
+                    stmt.bindString(6, r.translated)
+                    stmt.bindDouble(7, r.timestampSec)
+                    stmt.bindDouble(8, r.timestampSec)
+                    stmt.bindString(9, r.tier)
+                    stmt.executeInsert()
+                }
             }
-            stmt.close()
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -466,19 +474,19 @@ class SqliteTranslateCacheBackend(context: Context) :
         val db = writableDatabase
         db.beginTransactionNonExclusive()
         try {
-            val stmt = db.compileStatement(
+            db.compileStatement(
                 "UPDATE cache SET last_used_at=? WHERE text_hash=? AND src_lang=? AND dest_lang=? AND game_pack=?"
-            )
-            for ((k, ts) in touches) {
-                stmt.clearBindings()
-                stmt.bindDouble(1, ts)
-                stmt.bindString(2, k.textHash)
-                stmt.bindString(3, k.srcLang)
-                stmt.bindString(4, k.destLang)
-                stmt.bindString(5, k.gamePack)
-                stmt.executeUpdateDelete()
+            ).use { stmt ->
+                for ((k, ts) in touches) {
+                    stmt.clearBindings()
+                    stmt.bindDouble(1, ts)
+                    stmt.bindString(2, k.textHash)
+                    stmt.bindString(3, k.srcLang)
+                    stmt.bindString(4, k.destLang)
+                    stmt.bindString(5, k.gamePack)
+                    stmt.executeUpdateDelete()
+                }
             }
-            stmt.close()
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -493,7 +501,7 @@ class SqliteTranslateCacheBackend(context: Context) :
         }
         if (count <= maxEntries) return emptyList()
 
-        val evictCount = max(1, (count * 0.2).toInt())
+        val evictCount = maxOf(1, count - maxEntries, (count * 0.2).toInt())
         val victims = ArrayList<CacheKey>(evictCount)
         db.rawQuery(
             "SELECT text_hash, src_lang, dest_lang, game_pack FROM cache " +
@@ -515,18 +523,18 @@ class SqliteTranslateCacheBackend(context: Context) :
 
         db.beginTransactionNonExclusive()
         try {
-            val stmt = db.compileStatement(
+            db.compileStatement(
                 "DELETE FROM cache WHERE text_hash=? AND src_lang=? AND dest_lang=? AND game_pack=?"
-            )
-            for (k in victims) {
-                stmt.clearBindings()
-                stmt.bindString(1, k.textHash)
-                stmt.bindString(2, k.srcLang)
-                stmt.bindString(3, k.destLang)
-                stmt.bindString(4, k.gamePack)
-                stmt.executeUpdateDelete()
+            ).use { stmt ->
+                for (k in victims) {
+                    stmt.clearBindings()
+                    stmt.bindString(1, k.textHash)
+                    stmt.bindString(2, k.srcLang)
+                    stmt.bindString(3, k.destLang)
+                    stmt.bindString(4, k.gamePack)
+                    stmt.executeUpdateDelete()
+                }
             }
-            stmt.close()
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()

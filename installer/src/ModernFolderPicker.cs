@@ -50,7 +50,7 @@ namespace FoxoSetup
             {
                 return null;
             }
-            return selectedDir.TrimEnd('\\');
+            return PackageExtractor.NormalizeDirPath(selectedDir);
         }
     }
 }

@@ -63,4 +63,19 @@ class TranslateCacheStoreTest {
         assertEquals("1.5 KB", formatSizeBytes(1536L))
         assertEquals("2.00 MB", formatSizeBytes(2L * 1024L * 1024L))
     }
+
+    @Test
+    fun monotonicTimestampsAndOversizedBatchEvictionCap() {
+        val backend = InMemoryTranslateCacheBackend()
+        val store = TranslateCacheStore(backend, maxEntriesPerPack = 5, l1MaxSize = 16)
+
+        // Single oversized batch (> 20% over limit) must still evict down to <= maxEntriesPerPack.
+        val src = (1..12).map { "項目$it" }
+        val dst = (1..12).map { "项目$it" }
+        store.putBatch(src, dst, "ja", "zh-CN", tier = "ai", gamePack = "cap_test")
+        assertTrue("Expected <= 5 entries, got ${store.stats("cap_test").entries}", store.stats("cap_test").entries <= 5)
+        // Most recent entries survive because each row gets a strictly increasing timestamp.
+        assertEquals("项目12", store.get("項目12", "ja", "zh-CN", preferTier = "ai", gamePack = "cap_test"))
+        assertNull(store.get("項目1", "ja", "zh-CN", preferTier = "ai", gamePack = "cap_test"))
+    }
 }

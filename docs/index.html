@@ -772,7 +772,7 @@
           <rect x="56.8" y="56.4" width="20.0" height="21.2" rx="10.0" ry="10.0" fill="none" stroke="#FF9500" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span>Foxo 使用教程</span>
-        <span class="version-pill">v0.6.0</span>
+        <span class="version-pill">v0.7.0</span>
       </a>
       <div class="platform-switcher" role="tablist" aria-label="教程平台切换">
         <button class="platform-btn active" type="button" role="tab" aria-selected="true" data-platform-tab="desktop">桌面版教程 <span class="platform-sub">Windows</span></button>
@@ -831,7 +831,7 @@
       </div>
 
       <div class="hero-tags">
-        <span class="tag tag-accent">浅暖杏 / 经典暖瓷双配色</span>
+        <span class="tag tag-accent">浅暖杏极简扁平界面</span>
         <span class="tag tag-success">离线模式零费用可用</span>
         <span class="tag">自带 DirectML + PP-OCRv5 模型</span>
         <span class="tag">多游戏专属词库包</span>
@@ -856,7 +856,7 @@
         </div>
         <div class="sub-card">
           <h3>2. 首次启动初始化、浅暖杏主题与静默更新</h3>
-          <p>首次打开会自动在安装目录释放 <code>data/</code> 词库、<code>skills/</code> 词库制作技能与本地缓存数据库。PC 端界面默认采用<strong>浅暖杏</strong>配色，并支持在 <strong>设置 -> 界面</strong> 中与经典暖瓷即时切换对比；设置页「关于」支持 GitHub 官方源与镜像源检测更新，并一键后台静默升级。</p>
+          <p>首次打开会自动在安装目录释放 <code>data/</code> 词库、<code>skills/</code> 词库制作技能与本地缓存数据库。PC 与 Android 双端界面统一采用<strong>浅暖杏</strong>配色；设置页「关于」支持 GitHub 官方源与镜像源检测更新，并一键后台静默升级。</p>
         </div>
       </div>
     </section>
@@ -1010,16 +1010,21 @@
     <section id="packs" class="section-card">
       <div class="section-header">
         <span class="step-badge">STEP 04</span>
-        <h2>给其他游戏制作专属词库包</h2>
+        <h2>在线词库商店与专属词库包制作</h2>
       </div>
       <p>
-        除了内置的《蓝色星原：旅谣》词库包外，点击窗口顶部右侧的<strong>当前游戏</strong>下拉菜单，选择底部<strong>创建专属游戏</strong>（或直接进入 <strong>设置 -> 词库包</strong>），即可为任意日服 RPG、Galgame、SLG 等游戏新建或无损增量更新专属词库包。
+        除了内置的《蓝色星原：旅谣》词库包外，点击窗口顶部右侧的<strong>当前游戏</strong>下拉菜单，或进入 <strong>设置 -> 词库包</strong>（提供 <strong>已安装 / 在线词库 / 制作词库</strong> 三栏切换），既可直接从在线商店一键安装和更新官方词库，也能为任意日服 RPG、Galgame、SLG 等游戏新建或 AI 补全专属词库包。
       </p>
+
+      <div class="callout callout-success">
+        <div class="callout-title">在线词库商店（三方智能合并，不覆盖本地自定义）</div>
+        <p>在 <strong>在线词库</strong> 分页可浏览官方词库仓库（<code>miaoyu2233/Foxo-Packs</code>）并支持启动静默检查更新、多路镜像自动回退、一键更新全部与自定义词库源（专业模式）。更新词库时强制校验 SHA-256 并执行<strong>三方智能合并</strong>——同步官方新增与修正词条，同时无损保留你自己新增、修改、删除或停用的词条；随时也可点击「重置原版」还原官方版本。</p>
+      </div>
 
       <div class="info-grid">
         <div class="sub-card">
-          <h3>方式一：软件内 AI 自动联网制作 / 更新</h3>
-          <p>已配置阿里云百炼 Qwen 或 DeepSeek API 时，输入游戏名称即可一键多阶段联网搜索并生成专属词库包（自动识别 RPG / Galgame / SLG 等品类调整策略）。已有词库支持点击「更新词库」无损增量追加新版本词条，全程支持 Token 确认、实时用量统计与中途取消保留成果。</p>
+          <h3>方式一：软件内 AI 自动联网制作 / 补全</h3>
+          <p>已配置阿里云百炼 Qwen 或 DeepSeek API 时，输入游戏名称即可一键多阶段联网搜索并生成专属词库包（自动识别 RPG / Galgame / SLG 等品类调整策略）。已有词库支持点击「AI 补全」无损增量追加新版本词条；对官方词库执行「AI 补全」时不修改原官方文件，而是自动派生一份独立的<strong>个人创建</strong>副本，全程支持 Token 确认、实时用量统计与中途取消保留成果。</p>
         </div>
         <div class="sub-card">
           <h3>方式二：AI 编程工具制作（内置 Skill）与导入</h3>
@@ -1412,21 +1417,26 @@
     <section id="m-packs" class="section-card">
       <div class="section-header">
         <span class="step-badge">STEP 05</span>
-        <h2>游戏词库包导入与分游戏缓存</h2>
+        <h2>在线词库商店、AI 制包与分游戏缓存</h2>
       </div>
       <p>
-        Android 版与 PC 版共享三级游戏词库引擎与《蓝色星原：旅谣》v1.6.2 词库（<code>528</code> 条核心术语 + <code>1,777</code> 条直替），支持在顶部 <strong>词库</strong> 分页或主页下拉框快速管理：
+        Android 版与 PC 版共享三级游戏词库引擎与《蓝色星原：旅谣》v1.6.2 词库（<code>528</code> 条核心术语 + <code>1,777</code> 条直替），顶部 <strong>词库</strong> 页采用 <strong>已安装 / 在线词库 / 制作词库</strong> 三栏管理：
       </p>
 
       <div class="info-grid">
         <div class="sub-card">
-          <h3>切换、编辑与导入词库文件</h3>
-          <p>在顶部 <strong>词库</strong> 页可搜索与浏览当前游戏术语和直替条目，也支持一键导入自制或从电脑端传来的 <strong>JSON 词库包</strong> 及 <strong>CSV / TSV</strong> 词表，启用后立刻以 0ms 优先级直替命中。</p>
+          <h3>在线词库商店与三方智能合并</h3>
+          <p>在 <strong>在线词库</strong> 可浏览官方仓库（<code>miaoyu2233/Foxo-Packs</code>）一键下载或更新游戏词库，启动自动检测更新并显示角标提醒；支持 SHA-256 校验、三方智能合并（无损保留本地修改）、自定义词库源与一键「重置原版」。</p>
         </div>
         <div class="sub-card">
-          <h3>按游戏分区隔离的本地缓存</h3>
-          <p>SQLite WAL + 内存 LRU 缓存按当前激活的游戏词库包分区存储，不同游戏之间绝不串译。如需清空某款游戏的历史译文或释放空间，可在 <strong>设置 -> 性能识别</strong> 查看条数并按当前游戏清除。</p>
+          <h3>手机端 AI 制作 / 补全与文件导入</h3>
+          <p>配置百炼 Qwen 或 DeepSeek API 后，可在 <strong>制作词库</strong> 直接用 AI 生成新游戏词库或对已有词库执行「AI 补全」（对官方词库补全会自动派生独立的「个人创建」副本，不修改原官方词库）；同时支持一键导入 <strong>JSON 词库包</strong> 与 <strong>CSV / TSV</strong> 词表。</p>
         </div>
+      </div>
+
+      <div class="callout callout-accent">
+        <div class="callout-title">按游戏分区隔离的本地缓存</div>
+        <p>SQLite WAL + 内存 LRU 缓存按当前激活的游戏词库包分区存储，不同游戏之间绝不串译。如需清空某款游戏的历史译文或释放空间，可在 <strong>设置 -> 性能识别</strong> 查看条数并按当前游戏清除。</p>
       </div>
     </section>
 

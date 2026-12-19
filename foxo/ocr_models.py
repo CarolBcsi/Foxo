@@ -44,13 +44,26 @@ JAPAN_REC_DICT_URLS = (
 )
 
 
+_dml_available_cache = None
+
+
+def invalidate_ocr_model_cache():
+    """清除 DirectML 可用性探测缓存"""
+    global _dml_available_cache
+    _dml_available_cache = None
+
+
 def is_directml_available() -> bool:
     """检测当前环境是否支持 DirectML 显卡推理加速"""
+    global _dml_available_cache
+    if _dml_available_cache is not None:
+        return _dml_available_cache
     try:
         from onnxruntime import get_available_providers
-        return 'DmlExecutionProvider' in (get_available_providers() or ())
+        _dml_available_cache = 'DmlExecutionProvider' in (get_available_providers() or ())
     except Exception:
-        return False
+        _dml_available_cache = False
+    return _dml_available_cache
 
 
 def get_ocr_models_dir() -> str:
@@ -84,13 +97,14 @@ def get_v5_det_model_path():
 
 
 def get_japan_rec_model_paths():
-    """查找本地可用的日文增强识别模型（优先 PP-OCRv5 Mobile，回退 PP-OCRv4 日文模型），返回 (onnx_path, dict_path_or_None)"""
+    """查找本地可用的日文增强识别模型（所有目录优先 PP-OCRv5 Mobile，全缺失再回退 PP-OCRv4），返回 (onnx_path, dict_path_or_None)"""
     candidates = (
         (PPOCR_V5_REC_ONNX_NAME, PPOCR_V5_DICT_NAME),
         (JAPAN_REC_ONNX_NAME, JAPAN_REC_DICT_NAME),
     )
-    for folder in _iter_ocr_model_dirs():
-        for rec_name, dict_name in candidates:
+    dirs = list(_iter_ocr_model_dirs())
+    for rec_name, dict_name in candidates:
+        for folder in dirs:
             onnx_path = os.path.join(folder, rec_name)
             if not os.path.isfile(onnx_path):
                 continue
@@ -268,7 +282,7 @@ def _download_with_mirrors(urls, target_path, min_bytes=1, progress_cb=None, can
     raise RuntimeError(last_err or '模型下载失败')
 
 
-def download_japan_rec_model(dest_dir=None, progress_cb=None, cancel_event=None, timeout=45):
+def download_japan_rec_model(dest_dir=None, progress_cb=None, cancel_event=None, timeout=45, require_det=False):
     """下载 PP-OCRv5 日文增强识别与检测模型到指定目录，返回 (rec_onnx_path, dict_path_or_None)"""
     target_dir = dest_dir or get_ocr_models_dir()
     os.makedirs(target_dir, exist_ok=True)
@@ -318,6 +332,9 @@ def download_japan_rec_model(dest_dir=None, progress_cb=None, cancel_event=None,
         except Exception as e:
             if cancel_event is not None and cancel_event.is_set():
                 raise
+            if require_det:
+                raise RuntimeError(f'PP-OCRv5 检测模型下载失败: {e}') from e
             print(f'[OCR] PP-OCRv5 检测模型下载失败，将使用内置检测模型: {e}')
 
+    invalidate_ocr_model_cache()
     return onnx_path, final_dict_path

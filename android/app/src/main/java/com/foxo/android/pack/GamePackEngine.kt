@@ -246,6 +246,8 @@ fun indelNormalizedSimilarity(a: String, b: String, scoreCutoff: Double = 0.0): 
 
 val BUILTIN_PROTECTED_PACK_IDS: Set<String> = setOf("azur_promilia")
 val RESERVED_PACK_IDS: Set<String> = setOf("none", "__global__", "con", "prn", "aux", "nul")
+const val PACK_ORIGIN_OFFICIAL = "official"
+const val PACK_ORIGIN_PERSONAL = "personal"
 
 data class GamePackMeta(
     val id: String,
@@ -257,6 +259,8 @@ data class GamePackMeta(
     val archetype: String = "",
     val source: String = "",
     val updatedAt: String = "",
+    val origin: String = "",
+    val forkedFrom: String = "",
 )
 
 data class GamePackEntry(
@@ -275,6 +279,9 @@ data class GamePackSummary(
     val entriesCount: Int,
     val updatedAt: String = "",
     val canDelete: Boolean = false,
+    val canAiUpdate: Boolean = true,
+    val origin: String = "",
+    val isOfficial: Boolean = false,
 )
 
 data class SavedPackInfo(
@@ -741,6 +748,8 @@ class GamePack(
             if (meta.source.isNotBlank()) put("source", meta.source)
             if (meta.description.isNotBlank()) put("description", meta.description)
             if (meta.updatedAt.isNotBlank()) put("updated_at", meta.updatedAt)
+            if (meta.origin.isNotBlank()) put("origin", meta.origin)
+            if (meta.forkedFrom.isNotBlank()) put("forked_from", meta.forkedFrom)
         }
         val termsJson = JSONObject()
         for ((k, v) in terms) {
@@ -812,6 +821,8 @@ class GamePack(
                 archetype = metaObj?.optString("archetype", "") ?: "",
                 source = metaObj?.optString("source", "") ?: "",
                 updatedAt = metaObj?.optString("updated_at", "") ?: "",
+                origin = metaObj?.optString("origin", "")?.trim() ?: "",
+                forkedFrom = metaObj?.optString("forked_from", "")?.trim() ?: "",
             )
 
             val termsMap = LinkedHashMap<String, String>()
@@ -858,7 +869,9 @@ class GamePackManager private constructor(
     private val userPacksDir: File?,
 ) {
     private val lock = Any()
+    private val ioLock = Any()
     private val packs = LinkedHashMap<String, GamePack>()
+    private val builtInPacksCache = LinkedHashMap<String, GamePack>()
     private var gameDict: Map<String, String> = emptyMap()
 
     init {
@@ -866,28 +879,36 @@ class GamePackManager private constructor(
     }
 
     fun reload() {
-        val (builtInPacks, dict) = builtInLoader()
-        val merged = LinkedHashMap<String, GamePack>(builtInPacks)
-        if (userPacksDir != null && userPacksDir.isDirectory) {
-            userPacksDir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
-                ?.sortedBy { it.name }
-                ?.forEach { f ->
-                    val pid = f.nameWithoutExtension
-                    try {
-                        merged[pid] = GamePack.fromJson(pid, f.readText(Charsets.UTF_8))
-                    } catch (_: Exception) {
+        synchronized(ioLock) {
+            val (builtInPacks, dict) = builtInLoader()
+            val merged = LinkedHashMap<String, GamePack>(builtInPacks)
+            if (userPacksDir != null && userPacksDir.isDirectory) {
+                userPacksDir.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
+                    ?.sortedBy { it.name }
+                    ?.forEach { f ->
+                        val pid = f.nameWithoutExtension
+                        try {
+                            merged[pid] = GamePack.fromJson(pid, f.readText(Charsets.UTF_8))
+                        } catch (_: Exception) {
+                        }
                     }
-                }
-        }
-        synchronized(lock) {
-            packs.clear()
-            packs.putAll(merged)
-            gameDict = dict
+            }
+            synchronized(lock) {
+                builtInPacksCache.clear()
+                builtInPacksCache.putAll(builtInPacks)
+                packs.clear()
+                packs.putAll(merged)
+                gameDict = dict
+            }
         }
     }
 
     fun listPackSummaries(): List<GamePackSummary> = synchronized(lock) {
         packs.values.map { p ->
+            val canDelete = p.packId !in BUILTIN_PROTECTED_PACK_IDS && p.packId !in RESERVED_PACK_IDS
+            val canAiUpdate = p.packId !in RESERVED_PACK_IDS
+            val isOfficial = p.packId in BUILTIN_PROTECTED_PACK_IDS ||
+                p.meta.origin.equals(PACK_ORIGIN_OFFICIAL, ignoreCase = true)
             GamePackSummary(
                 id = p.packId,
                 name = p.name,
@@ -895,9 +916,44 @@ class GamePackManager private constructor(
                 termsCount = p.terms.size,
                 entriesCount = p.entries.size,
                 updatedAt = p.meta.updatedAt,
-                canDelete = p.packId !in BUILTIN_PROTECTED_PACK_IDS && p.packId !in RESERVED_PACK_IDS,
+                canDelete = canDelete,
+                canAiUpdate = canAiUpdate,
+                origin = p.meta.origin,
+                isOfficial = isOfficial,
             )
         }
+    }
+
+    fun getBuiltInPack(packId: String?): GamePack? {
+        if (packId.isNullOrBlank()) return null
+        return synchronized(lock) { builtInPacksCache[packId] }
+    }
+
+    fun getUserPacksDir(): File? = userPacksDir
+
+    fun getReferencesDir(): File? = userPacksDir?.parentFile?.let { File(it, "references") }
+
+    private fun resolveSafeJsonFile(dir: File, rawPackId: String): Pair<String, File> {
+        val pid = PackStore.validatePackId(rawPackId)
+        val dirCanonical = dir.canonicalFile
+        val outFile = File(dirCanonical, "$pid.json").canonicalFile
+        if (outFile.parentFile != dirCanonical) {
+            throw IllegalArgumentException("Pack path escapes target directory: $rawPackId")
+        }
+        return pid to outFile
+    }
+
+    fun saveReferenceJson(packId: String, rawJson: String): Boolean {
+        val refDir = getReferencesDir() ?: return false
+        refDir.mkdirs()
+        val (pid, outFile) = resolveSafeJsonFile(refDir, packId)
+        val tmpFile = File(outFile.parentFile, "$pid.json.tmp")
+        tmpFile.writeText(rawJson, Charsets.UTF_8)
+        if (!tmpFile.renameTo(outFile)) {
+            tmpFile.copyTo(outFile, overwrite = true)
+            tmpFile.delete()
+        }
+        return true
     }
 
     fun getPackIds(): Set<String> = synchronized(lock) { packs.keys.toSet() }
@@ -969,24 +1025,29 @@ class GamePackManager private constructor(
         allowLeadingStrip = allowLeadingStrip,
     )
 
-    fun saveUserPack(pack: GamePack): File? {
-        val dir = userPacksDir ?: return null
+    fun saveUserPack(pack: GamePack): File? = synchronized(ioLock) {
+        val dir = userPacksDir ?: return@synchronized null
         dir.mkdirs()
-        val outFile = File(dir, "${pack.packId}.json")
-        val tmpFile = File(dir, "${pack.packId}.json.tmp")
+        val (pid, outFile) = resolveSafeJsonFile(dir, pack.packId)
+        val tmpFile = File(outFile.parentFile, "$pid.json.tmp")
         tmpFile.writeText(pack.toJsonString(), Charsets.UTF_8)
         if (!tmpFile.renameTo(outFile)) {
             tmpFile.copyTo(outFile, overwrite = true)
             tmpFile.delete()
         }
         reload()
-        return outFile
+        outFile
     }
 
-    fun savePackData(pack: GamePack, mergeExisting: Boolean = true): SavedPackInfo {
-        var finalPack = pack
+    fun savePackData(pack: GamePack, mergeExisting: Boolean = true): SavedPackInfo = synchronized(ioLock) {
+        val safePackId = PackStore.validatePackId(pack.packId)
+        var finalPack = if (safePackId == pack.packId) {
+            pack
+        } else {
+            GamePack(safePackId, pack.meta.copy(id = safePackId), pack.terms, pack.entries)
+        }
         val dir = userPacksDir
-        val diskFile = if (dir != null) File(dir, "${pack.packId}.json") else null
+        val diskFile = if (dir != null) resolveSafeJsonFile(dir, safePackId).second else null
         if (mergeExisting) {
             val existing: GamePack? = if (diskFile != null && diskFile.isFile) {
                 try {
@@ -1011,6 +1072,8 @@ class GamePackManager private constructor(
                     archetype = newM.archetype.ifBlank { oldM.archetype },
                     source = newM.source.ifBlank { oldM.source },
                     updatedAt = today,
+                    origin = newM.origin.ifBlank { oldM.origin },
+                    forkedFrom = newM.forkedFrom.ifBlank { oldM.forkedFrom },
                 )
 
                 val mergedTerms = LinkedHashMap<String, String>(existing.terms)
@@ -1047,7 +1110,7 @@ class GamePackManager private constructor(
             }
         }
         val savedFile = saveUserPack(finalPack)
-        return SavedPackInfo(
+        SavedPackInfo(
             packId = finalPack.packId,
             file = savedFile,
             termsCount = finalPack.terms.size,
@@ -1055,44 +1118,52 @@ class GamePackManager private constructor(
         )
     }
 
-    fun deleteCustomPack(packId: String): Boolean {
-        val pid = packId.trim()
-        if (pid.isEmpty() || pid in BUILTIN_PROTECTED_PACK_IDS || pid in RESERVED_PACK_IDS) {
-            return false
+    fun deleteCustomPack(packId: String): Boolean = synchronized(ioLock) {
+        val pid = try {
+            PackStore.validatePackId(packId)
+        } catch (_: IllegalArgumentException) {
+            return@synchronized false
         }
-        val dir = userPacksDir ?: return false
-        val target = File(dir, "$pid.json")
-        if (!target.isFile) return false
+        if (pid in BUILTIN_PROTECTED_PACK_IDS || pid in RESERVED_PACK_IDS) {
+            return@synchronized false
+        }
+        val dir = userPacksDir ?: return@synchronized false
+        val target = resolveSafeJsonFile(dir, pid).second
+        if (!target.isFile) return@synchronized false
         val deleted = target.delete()
         if (deleted) {
             reload()
         }
-        return deleted
+        deleted
     }
 
-    fun importPackFromJson(rawJson: String, fallbackPackId: String = "custom_pack"): Pair<GamePack, Int> {
-        val clean = rawJson.removePrefix("\uFEFF").trim()
-        val parsed = if (clean.startsWith("[")) {
-            val arr = JSONArray(clean)
-            val entries = parseEntryArray(arr)
-            GamePack(
-                packId = fallbackPackId,
-                meta = GamePackMeta(id = fallbackPackId, name = fallbackPackId),
-                termsMap = emptyMap(),
-                entriesList = entries,
+    fun importPackFromJson(rawJson: String, fallbackPackId: String = "custom_pack"): Pair<GamePack, Int> =
+        synchronized(ioLock) {
+            val clean = rawJson.removePrefix("\uFEFF").trim()
+            val safeFallbackId = PackStore.validatePackId(
+                slugifyPackId(fallbackPackId.ifBlank { "custom_pack" })
             )
-        } else {
-            GamePack.fromJson(fallbackPackId, clean)
+            val parsed = if (clean.startsWith("[")) {
+                val arr = JSONArray(clean)
+                val entries = parseEntryArray(arr)
+                GamePack(
+                    packId = safeFallbackId,
+                    meta = GamePackMeta(id = safeFallbackId, name = safeFallbackId),
+                    termsMap = emptyMap(),
+                    entriesList = entries,
+                )
+            } else {
+                GamePack.fromJson(safeFallbackId, clean)
+            }
+            val effectiveId = PackStore.validatePackId(parsed.meta.id.ifBlank { safeFallbackId })
+            if (effectiveId in BUILTIN_PROTECTED_PACK_IDS) {
+                throw IllegalArgumentException("Cannot overwrite protected built-in pack: $effectiveId")
+            }
+            val normalizedMeta = if (parsed.meta.id == effectiveId) parsed.meta else parsed.meta.copy(id = effectiveId)
+            val normalizedPack = GamePack(effectiveId, normalizedMeta, parsed.terms, parsed.entries)
+            saveUserPack(normalizedPack)
+            normalizedPack to (normalizedPack.terms.size + normalizedPack.entries.size)
         }
-        val effectiveId = parsed.meta.id.ifBlank { fallbackPackId }
-        val normalizedPack = if (effectiveId == parsed.packId) {
-            parsed
-        } else {
-            GamePack(effectiveId, parsed.meta, parsed.terms, parsed.entries)
-        }
-        saveUserPack(normalizedPack)
-        return normalizedPack to (normalizedPack.terms.size + normalizedPack.entries.size)
-    }
 
     fun importEntriesFromCsvOrTsv(
         targetPackId: String,

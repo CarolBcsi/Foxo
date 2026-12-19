@@ -4,6 +4,8 @@
 仅抓取目标游戏窗口本体，从而在被 OBS 显示器采集录制时保持自动翻译零自捕获、零闪烁。
 """
 
+from __future__ import annotations
+
 import ctypes
 from ctypes import wintypes
 import os
@@ -89,8 +91,13 @@ def _get_raw_rects(hwnd_val: int):
 
 
 def _bgra_to_rgb(bgra: np.ndarray) -> np.ndarray:
+    channels = bgra.shape[2] if bgra.ndim == 3 else 0
     if _HAS_CV2 and cv2 is not None:
+        if channels == 3:
+            return cv2.cvtColor(bgra, cv2.COLOR_BGR2RGB)
         return cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB)
+    if channels == 3:
+        return np.ascontiguousarray(bgra[:, :, ::-1])
     return np.ascontiguousarray(bgra[:, :, 2::-1])
 
 
@@ -147,7 +154,7 @@ class _WgcWindowSession:
             cap = WindowsCapture(
                 cursor_capture=False,
                 draw_border=False,
-                minimum_update_interval=33,
+                minimum_update_interval=50,
                 window_hwnd=self.hwnd,
             )
         except Exception:
@@ -228,6 +235,7 @@ class _WgcWindowSession:
             self._closed = True
             ctrl = self._control
             self._control = None
+            self._capture = None
             self._latest_bgra = None
         if ctrl is not None:
             try:
@@ -238,12 +246,13 @@ class _WgcWindowSession:
 
 _session_lock = threading.Lock()
 _session: _WgcWindowSession | None = None
+_session_gen = 0
 _cooldown_map: dict[int, float] = {}
 _COOLDOWN_SEC = 3.0
 
 
 def _get_or_start_session(hwnd_val: int) -> _WgcWindowSession | None:
-    global _session
+    global _session, _session_gen
     if not _WGC_AVAILABLE or not _is_real_visible_window(hwnd_val):
         return None
 
@@ -255,6 +264,8 @@ def _get_or_start_session(hwnd_val: int) -> _WgcWindowSession | None:
             return _session
         old = _session
         _session = None
+        _session_gen += 1
+        my_gen = _session_gen
 
     if old is not None:
         old.stop()
@@ -265,18 +276,27 @@ def _get_or_start_session(hwnd_val: int) -> _WgcWindowSession | None:
             _cooldown_map[hwnd_val] = time.monotonic() + _COOLDOWN_SEC
         return None
 
+    stale_to_stop = None
     with _session_lock:
-        if _session is not None:
-            _session.stop()
-        _session = sess
-        _cooldown_map.pop(hwnd_val, None)
+        if _session_gen != my_gen:
+            # 启动期间发生了停止或新会话切换，放弃挂载并在锁外停止本会话
+            stale_to_stop = sess
+        else:
+            stale_to_stop = _session
+            _session = sess
+            _cooldown_map.pop(hwnd_val, None)
+    if stale_to_stop is not None:
+        stale_to_stop.stop()
+        if stale_to_stop is sess:
+            return None
     return sess
 
 
 def release_wgc_capture():
     """停止并释放全局 WGC 捕获会话"""
-    global _session
+    global _session, _session_gen
     with _session_lock:
+        _session_gen += 1
         old = _session
         _session = None
     if old is not None:

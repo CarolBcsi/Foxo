@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.6.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.6.0">
+<img src="https://img.shields.io/badge/Version-v0.7.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.7.0">
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-21833B?style=flat-square&labelColor=1D1D1F" alt="AGPL-3.0 License"></a>
 
 </div>
@@ -64,7 +64,7 @@
 - **免 Root 原地覆盖翻译**：面向 **Android 10+（`API 29+`，`arm64-v8a`）**，**无需 Root**；基于系统 `MediaProjection` 前台服务抓屏，并通过外部全屏覆盖层（`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`）完全穿透触摸与焦点，玩家可正常点击游戏内任意按钮。
 - **方形悬浮 `FO/XO` 图标手势**：支持自由拖拽并在静置后自动贴边半隐；**单击**执行单页翻译或收起当前译文，**长按**切换持续自动翻译，**双击**呼出快捷菜单。
 - **三档自动翻译性能与三种捕获模式**：自动翻译提供 **低性能 / 标准 / 高性能** 三档（默认 **高性能**，与 PC 端 `150 ms` 全屏 / `100 ms` 选区 / `500 ms` 稳态轮询节奏对齐）；支持 **全屏 / 选区 / Android 14+ 单应用** 三种捕获模式。
-- **双端共享核心引擎与内置更新**：内置 PP-OCRv5 Mobile（`ONNX Runtime`）与 `cp932` 日文字符过滤；共享 PC 端三级游戏词库包引擎（内置 `azur_promilia` `v1.6.2`，支持 JSON / CSV / TSV 导入）、分游戏隔离的 SQLite WAL + L1 LRU 缓存、11 项 OpenAI 兼容 AI 预设与离线 **本地模式**；在 **设置 -> 悬浮通用** 内置 GitHub 官方源与国内镜像源自动回退检查更新及 APK 下载安装。
+- **双端共享核心引擎、在线词库与内置更新**：内置 PP-OCRv5 Mobile（`ONNX Runtime`）与 `cp932` 日文字符过滤；共享 PC 端三级游戏词库包引擎（内置 `azur_promilia` `v1.6.2`，支持 **在线词库商店** 一键下载与三方智能合并更新、**应用内 AI 制作 / 补全词库包** 以及 JSON / CSV / TSV 导入）、分游戏隔离的 SQLite WAL + L1 LRU 缓存、11 项 OpenAI 兼容 AI 预设与离线 **本地模式**；在 **设置 -> 悬浮通用** 内置 GitHub 官方源与国内镜像源自动回退检查更新及 APK 下载安装。
 
 ### 游戏内推荐配置流程
 
@@ -110,7 +110,7 @@
 ### AI 自适应并发、极简扁平界面与录屏演示模式
 
 - **AI 高并发与实时测速弹窗**：跨屏固定确定性 System Prompt（稳定命中服务端 **Prompt Cache**），每片动态注入经单遍词边界正则筛选的相关术语并支持 `response_format=json_object` 自动回退；切页或失焦时强关在途 HTTP Socket 立即让位。主控台底部实时显示当前模型与首字延迟（`TTFT`），点击 **测试日译中效果** 即开实时测速窗展示 `TTFT`、`tok/s` 与总耗时。
-- **900x636 极简扁平单窗、双端浅暖杏主题与桌面通知**：PC 与 Android 双端统一采用柔和无灰感的 **浅暖杏** 极简扁平视觉体系——画布 `#FFF8F2`、卡片与输入底 `#FFF0E2`、选中浮层 `#FFFDF9`、悬停洗色 `#FFE7D1`、滑轨槽底 `#FCE2C9`、System Orange `#FF9500` 强调色与纯扁平 `FO / XO` 矢量字标；PC 端通过集中主题引擎 `foxo/ui/theme.py` 支持在 **浅暖杏 / 经典暖瓷** 之间免重启即时无损切换，Android 端由 `FoxoTheme.kt` 统一承载。PC 端顶部选项卡在「主页双栏工作台」与「设置面板」间带方向感滑切；自带搜索与行级动效的「选择应用窗口」弹窗；点击右上角关闭按钮自动最小化至 Windows 系统托盘继续驻留，并以自绘桌面浮动通知（`FoxoToastPopup`，无焦点、防截屏、悬停暂停倒计时、点击可恢复主窗或直达更新页）替代系统原生托盘气泡。
+- **900x636 极简扁平单窗、双端浅暖杏主题与桌面通知**：PC 与 Android 双端统一采用柔和无灰感的 **浅暖杏** 极简扁平视觉体系——画布 `#FFF8F2`、卡片与输入底 `#FFF0E2`、选中浮层 `#FFFDF9`、悬停洗色 `#FFE7D1`、滑轨槽底 `#FCE2C9`、System Orange `#FF9500` 强调色与纯扁平 `FO / XO` 矢量字标；PC 端由集中主题引擎 `foxo/ui/theme.py` 统一承载，Android 端由 `FoxoTheme.kt` 统一承载。PC 端顶部选项卡在「主页双栏工作台」与「设置面板」间带方向感滑切；自带搜索与行级动效的「选择应用窗口」弹窗；点击右上角关闭按钮自动最小化至 Windows 系统托盘继续驻留，并以自绘桌面浮动通知（`FoxoToastPopup`，无焦点、防截屏、悬停暂停倒计时、点击可恢复主窗或直达更新页）替代系统原生托盘气泡。
 - **允许录屏（演示模式）、WGC 窗口抓取与脱敏日志导出**：将设置左下角切至 **专业** 模式后解锁 **开发者** 分页，内置 **允许录屏（演示模式）** 开关（默认关闭）。开启后自动关闭覆盖层 `WDA_EXCLUDEFROMCAPTURE` 以便 OBS 等录屏软件用显示器采集直接录到译文（保留原位底色融合与动效），同时底层切换为 Windows Graphics Capture（`WGC`, `windows-capture`）仅采集目标游戏窗口本体，彻底避免录屏时自动翻译出现自捕获闪烁；关闭后立即恢复默认防截屏保护。该分页同时提供 **运行日志** 管理：自动记录运行输出与未捕获异常至本地 `logs/`（单文件上限 `2 MB` 自动滚动，支持 `3~30` 份数量上限与 `20 MB` 总容量自动淘汰最早日志），支持实时查看文件数与体积、打开日志目录、清空日志，以及一键导出脱敏 ZIP（附带 `diagnostics.json` 环境诊断并自动正则遮蔽 API Key / Bearer Token / Secret / 邮箱等凭据）。
 
 <div align="center">
@@ -178,7 +178,10 @@ Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列�
 2. **数值参数化模板 `{0}`**：自动将日文技能/装备/因子描述中的数字与百分比提取为占位符模板（支持跨语序一对一映射），数值升级也能精准匹配并回填实时数值。
 3. **2-gram 倒排模糊与截断前缀补全**：借助 `rapidfuzz` SIMD 与 512 条有界模糊 LRU 缓存加速长文本容错匹配，并可在滚动详情框只露出前半段原文时自动补全完整中文效果。
 
-已内置 **《蓝色星原：旅谣》(Azur Promilia JP)** 词库包（`data/packs/azur_promilia.json`，`v1.6.2`，含 `528` 条 AI 核心术语与 `1,777` 条技能/灵子/职业横幅/全星级装备与词条/料理/奇波特性与因子/家园天赋直替）及 `1,758` 条 BWIKI 官方中文参考库（`data/references/azur_promilia.json`）。通过顶栏 **当前游戏** 下拉选择器可一键切换词库包；在 **设置 -> 词库包** 分页中，既可打开三标签交互编辑器管理词条，也可通过 **软件内 AI（百炼 Qwen / DeepSeek 官方联网搜索）** 或 **内置 AI 编程工具 Skill（`skills/foxo-game-pack-builder/SKILL.md`）提示词复制与 JSON 文件校验导入** 双轨流程，为任意游戏（自动适配 RPG / Galgame / SLG 等品类）新建或无损增量更新专属词库包。
+已内置 **《蓝色星原：旅谣》(Azur Promilia JP)** 词库包（`data/packs/azur_promilia.json`，`v1.6.2`，含 `528` 条 AI 核心术语与 `1,777` 条技能/灵子/职业横幅/全星级装备与词条/料理/奇波特性与因子/家园天赋直替）及 `1,758` 条 BWIKI 官方中文参考库（`data/references/azur_promilia.json`）。通过顶栏 **当前游戏** 下拉选择器可一键切换词库包；PC 与 Android 双端词库页统一提供 **已安装 / 在线词库 / 制作词库** 三栏管理：
+
+- **在线词库商店（`miaoyu2233/Foxo-Packs`）**：支持启动静默检查更新与导航角标提醒、GitHub 官方源 / jsDelivr / 国内镜像自动回退及自定义词库源；下载强制校验 SHA-256 并通过 **三方智能合并** 应用官方新增与修正，同时无损保留用户本地新增、修改、删除及停用状态，并支持 **一键更新全部** 与 **重置原版**。
+- **双轨词库制作与官方词库 AI 补全派生个人副本**：既可打开三标签交互编辑器管理词条，也可通过 **软件内 AI（百炼 Qwen / DeepSeek 官方联网搜索）** 或 PC 端 **内置 AI 编程工具 Skill（`skills/foxo-game-pack-builder/SKILL.md`）提示词复制与 JSON 校验导入** 为任意游戏（自动适配 RPG / Galgame / SLG 等品类）新建或增量补全词库包。对内置或官方词库执行 **AI 补全** 时不改动原官方文件，而是自动派生独立个人副本（标注为「个人创建」），原官方词库继续保持纯净以接收后续在线更新。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -191,7 +194,7 @@ Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列�
 
 | 视觉维度 | 规范取值 | 实现位置 |
 | :--- | :--- | :--- |
-| **表面体系** | 浅暖杏纯平画布 `#FFF8F2` · 分组卡片/输入底 `#FFF0E2` · 选中浮层 `#FFFDF9` · 悬停洗色 `#FFE7D1` · 分段滑轨槽底 `#FCE2C9`（PC 支持 `浅暖杏 / 经典暖瓷` 即时切换） | `foxo/ui/theme.py` & `FoxoTheme.kt` |
+| **表面体系** | 浅暖杏纯平画布 `#FFF8F2` · 分组卡片/输入底 `#FFF0E2` · 选中浮层 `#FFFDF9` · 悬停洗色 `#FFE7D1` · 分段滑轨槽底 `#FCE2C9` | `foxo/ui/theme.py` & `FoxoTheme.kt` |
 | **描边与文字** | 细描边 `#F7DEC8` / `#F0CFAF` · 主字墨黑 `#1D1D1F` · 次字 `#57534E` · 辅助 `#857467` | `foxo/ui/theme.py` & `FoxoTheme.kt` |
 | **品牌强调色** | System Orange `#FF9500` / `#C46A00`，浅胶囊底 `#FFEAD4`，纯扁平圆角 `FO / XO` 矢量字标 | `foxo/ui/theme.py` / `foxo/logo.py` / `FoxoLogo.kt` |
 | **字体排印** | 免版权开源字体 `Noto Sans SC`（`SIL OFL 1.1`），Medium 500 / Bold 700，`PreferNoHinting` + 灰度平滑抗锯齿 | `foxo/ui/widgets.py` (`ui_font`) |
@@ -220,17 +223,20 @@ Foxo/
 │   ├── ocr_models.py            # DirectML FP16/FP32 检测与 PP-OCRv5 模型解析与镜像下载
 │   ├── color_sampler.py         # 原位边缘底色中位数采样、内角补采与 WCAG 高对比字色计算
 │   ├── game_pack.py             # rapidfuzz 加速三级词库直替引擎、截断补全与参考库加载
-│   ├── pack_builder.py          # 专属游戏词库双轨制作与无损增量更新（内置百炼/DeepSeek 联网 + 外部 AI 导入）
+│   ├── pack_store.py            # 独立在线词库商店、多路源回退、SHA-256 校验与三方智能合并
+│   ├── pack_builder.py          # 专属游戏词库双轨制作、官方词库 AI 补全派生个人副本与无损增量更新
+│   ├── text_filter.py           # OCR 文本清洗、语言判定、噪点/回显拦截与 rapidfuzz 相似度工具
+│   ├── ocr_layout.py            # OCR 横栏拆框、同行碎片与段落合并、列对齐推断与跨帧锚定
 │   ├── translation.py           # 多源翻译、静态+动态词表、TTFT 自适应并发与 Socket 强关取消
 │   ├── translate_cache.py       # 按游戏分区隔离的 L1 内存 LRU + SQLite WAL 持久化缓存与 VACUUM 回收
-│   ├── worker.py                # 后台流水线（FP16 6 桶推理 / 框级脏区跳过 / 噪点净化 / 单页模式）
+│   ├── worker.py                # 后台流水线（FP16 6 桶推理 / 框级脏区跳过 / 增量调度 / 单页模式）
 │   ├── state.py                 # 跨帧稳定态与锚定记录容器
 │   ├── logger.py                # 本地运行日志落盘、滚动淘汰与密钥脱敏导出
 │   ├── updater.py               # GitHub 官方源与镜像源检测更新与自替换重启
 │   ├── i18n.py                  # 中英双语界面键值表
 │   ├── logo.py                  # 纯扁平圆角方框 FO/XO 矢量图标生成
 │   └── ui/
-│       ├── theme.py             # 集中主题引擎（浅暖杏 / 经典暖瓷 免重启即时无损切换）
+│       ├── theme.py             # 集中主题引擎（统一浅暖杏配色）
 │       ├── motion.py            # 60fps 动效引擎、双向平滑滚动条、浮动指示器与页面方向滑切
 │       ├── widgets.py           # 纯 QPainter 自绘组件库、顶栏游戏选择器与桌面浮动通知 FoxoToastPopup
 │       ├── settings_window.py   # 900x636 单窗工作台、内嵌设置页（含词库包/开发者页）、窗口搜索选择器与托盘联动
@@ -242,9 +248,11 @@ Foxo/
 │   ├── app/build.gradle.kts     # Gradle 构建配置（同步 foxo/__init__.py 版本号与共享 data/models 资产）
 │   └── app/src/
 │       ├── main/java/com/foxo/android/
+│       │   ├── AppContainer.kt  # 进程级共享依赖容器（配置/缓存/词库/翻译器/更新器单实例）
+│       │   ├── FoxoViewModel.kt # 主界面状态与后台词库/同步/更新协程生命周期管理
 │       │   ├── config/          # 持久化配置、性能三档（低/标准/高）与 11 项 AI 预设
 │       │   ├── ocr/             # PP-OCRv5 Mobile (ONNX Runtime)、cp932 CTC 过滤与边缘取色
-│       │   ├── pack/            # 共享三级游戏词库包引擎（支持 JSON/CSV/TSV 导入）
+│       │   ├── pack/            # 共享三级游戏词库引擎、在线词库商店（三方合并）与 AI 词库制作
 │       │   ├── cache/           # 分游戏隔离 SQLite WAL + L1 LRU 缓存
 │       │   ├── translation/     # OpenAI 兼容流式/非流式 AI 翻译与本地离线直替
 │       │   ├── pipeline/        # 后台抓屏-OCR-翻译流水线与悬浮状态机契约

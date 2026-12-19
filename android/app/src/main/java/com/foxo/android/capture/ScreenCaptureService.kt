@@ -16,9 +16,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import com.foxo.android.FoxoApplication
 import com.foxo.android.MainActivity
 import com.foxo.android.R
-import com.foxo.android.cache.SqliteTranslateCacheBackend
 import com.foxo.android.cache.TranslateCacheStore
 import com.foxo.android.config.CaptureMode
 import com.foxo.android.config.FoxoConfigStore
@@ -127,6 +127,10 @@ class ScreenCaptureService : Service() {
             }
         }
 
+        override fun onSetCaptureSuppressed(suppressed: Boolean) {
+            overlayManager?.setTemporarilySuppressedForCapture(suppressed)
+        }
+
         override fun onMetricsUpdated(ttftMs: Int?, totalMs: Int?, itemCount: Int) {
             FoxoServiceBridge.updateSnapshot {
                 it.copy(
@@ -148,11 +152,12 @@ class ScreenCaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel(this)
-        configStore = FoxoConfigStore(this)
+        val container = FoxoApplication.appContainer(this)
+        configStore = container.configStore
         currentSettings = configStore.load()
-        gamePackManager = GamePackManager.fromContext(this)
-        cacheStore = TranslateCacheStore(SqliteTranslateCacheBackend(this))
-        aiTranslator = AiTranslator()
+        gamePackManager = container.gamePackManager
+        cacheStore = container.cacheStore
+        aiTranslator = container.aiTranslator
         lastConfigOrientation = resources.configuration.orientation
         FoxoServiceBridge.bindService(this)
         FoxoServiceBridge.updateSnapshot {
@@ -194,8 +199,9 @@ class ScreenCaptureService : Service() {
                     return START_NOT_STICKY
                 }
 
-                startProjectionSession(resultCode, resultData)
-                return START_STICKY
+                val isSingleAppConsent = intent.getBooleanExtra(EXTRA_PROJECTION_SINGLE_APP, false)
+                startProjectionSession(resultCode, resultData, isSingleAppConsent)
+                return START_NOT_STICKY
             }
             else -> {
                 // Do not enter FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION without user consent.
@@ -207,8 +213,16 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun startProjectionSession(resultCode: Int, resultData: Intent) {
+    private var projectionIsSingleApp: Boolean = false
+
+    private fun startProjectionSession(
+        resultCode: Int,
+        resultData: Intent,
+        isSingleAppConsent: Boolean = false,
+    ) {
         currentSettings = configStore.load()
+        projectionIsSingleApp = isSingleAppConsent &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
         // Enter FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION immediately before getMediaProjection().
         val notification = buildNotification()
@@ -255,16 +269,19 @@ class ScreenCaptureService : Service() {
             return
         }
 
+        var createdCapturer: MediaProjectionCapturer? = null
         val newCapturer = try {
             MediaProjectionCapturer(
                 context = this,
                 mediaProjection = projection,
                 onProjectionStopped = {
                     runOnMain {
-                        stopServiceCleanly()
+                        if (capturer === createdCapturer) {
+                            stopServiceCleanly()
+                        }
                     }
                 },
-            )
+            ).also { createdCapturer = it }
         } catch (e: Exception) {
             try {
                 projection.stop()
@@ -297,6 +314,7 @@ class ScreenCaptureService : Service() {
             aiTranslator = aiTranslator,
             callbacks = pipelineCallbacks,
             initialSettings = currentSettings,
+            projectionIsSingleApp = projectionIsSingleApp,
         )
         newPipeline.setUserOverlayHidden(overlayHidden)
         pipeline = newPipeline
@@ -431,12 +449,22 @@ class ScreenCaptureService : Service() {
             pipeline?.updateSettings(updated)
             overlayManager?.updateSettings(updated)
             FoxoServiceBridge.updateSnapshot {
-                it.copy(activeMode = effectiveMode)
+                it.copy(
+                    activeMode = effectiveMode,
+                    configRevision = it.configRevision + 1L,
+                )
             }
             val label = when (effectiveMode) {
                 CaptureMode.FULLSCREEN -> localizedText(zh = "已切换为全屏模式", en = "Switched to Fullscreen mode")
                 CaptureMode.REGION -> localizedText(zh = "已切换为选区模式", en = "Switched to Region mode")
-                CaptureMode.SINGLE_APP -> localizedText(zh = "已切换为单应用模式", en = "Switched to Single App mode")
+                CaptureMode.SINGLE_APP -> if (projectionIsSingleApp) {
+                    localizedText(zh = "已切换为单应用模式", en = "Switched to Single App mode")
+                } else {
+                    localizedText(
+                        zh = "已设为单应用模式（重新启动服务后生效独立捕获，当前继续防自捕获）",
+                        en = "Set to Single App (restart service for isolated capture; anti-self-capture stays active)",
+                    )
+                }
             }
             overlayManager?.showStatusToast(label)
         }
@@ -459,7 +487,10 @@ class ScreenCaptureService : Service() {
                     pipeline?.updateSettings(updated)
                     overlayManager?.updateSettings(updated)
                     FoxoServiceBridge.updateSnapshot {
-                        it.copy(activeMode = CaptureMode.REGION)
+                        it.copy(
+                            activeMode = CaptureMode.REGION,
+                            configRevision = it.configRevision + 1L,
+                        )
                     }
                     overlayManager?.showStatusToast(
                         localizedText(zh = "已更新翻译选区", en = "Translation region updated")
@@ -511,8 +542,9 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         teardownSessionComponents()
-        FoxoServiceBridge.bindService(null)
+        FoxoServiceBridge.unbindService(this)
         FoxoServiceBridge.updateSnapshot {
             it.copy(
                 serviceRunning = false,
@@ -524,23 +556,38 @@ class ScreenCaptureService : Service() {
     }
 
     private fun teardownSessionComponents() {
-        try {
-            pipeline?.close()
-        } catch (_: Exception) {
-        }
+        val oldPipeline = pipeline
         pipeline = null
-
-        try {
-            capturer?.release()
-        } catch (_: Exception) {
-        }
+        val oldCapturer = capturer
         capturer = null
+        val oldOverlay = overlayManager
+        overlayManager = null
 
         try {
-            overlayManager?.detachAll()
+            oldOverlay?.detachAll()
         } catch (_: Exception) {
         }
-        overlayManager = null
+
+        if (oldPipeline != null || oldCapturer != null) {
+            val cleanupTask = Runnable {
+                try {
+                    oldPipeline?.close()
+                } catch (_: Exception) {
+                }
+                try {
+                    oldCapturer?.release()
+                } catch (_: Exception) {
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                Thread(cleanupTask, "foxo-session-teardown").apply {
+                    isDaemon = true
+                    start()
+                }
+            } else {
+                cleanupTask.run()
+            }
+        }
     }
 
     private fun localizedText(zh: String, en: String): String {
@@ -573,6 +620,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "com.foxo.android.action.STOP_CAPTURE"
         const val EXTRA_RESULT_CODE = "com.foxo.android.extra.RESULT_CODE"
         const val EXTRA_RESULT_DATA = "com.foxo.android.extra.RESULT_DATA"
+        const val EXTRA_PROJECTION_SINGLE_APP = "com.foxo.android.extra.PROJECTION_SINGLE_APP"
 
         fun createProjectionIntent(context: Context, mode: CaptureMode): Intent {
             val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -587,11 +635,18 @@ class ScreenCaptureService : Service() {
             }
         }
 
-        fun startWithProjection(context: Context, resultCode: Int, data: Intent) {
+        fun startWithProjection(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            isSingleApp: Boolean = false,
+        ) {
+            if (resultCode != Activity.RESULT_OK) return
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_RESULT_CODE, resultCode)
                 putExtra(EXTRA_RESULT_DATA, data)
+                putExtra(EXTRA_PROJECTION_SINGLE_APP, isSingleApp)
             }
             context.startForegroundService(intent)
         }

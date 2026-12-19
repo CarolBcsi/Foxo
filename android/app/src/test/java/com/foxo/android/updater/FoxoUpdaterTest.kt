@@ -136,4 +136,25 @@ class FoxoUpdaterTest {
         corrupt.writeText("not a zip archive")
         assertFalse(FoxoUpdater.verifyApkZipIntegrity(corrupt))
     }
+
+    @Test
+    fun sanitizeHttpUrlAndSignatureMatchingRejectUntrustedInputs() {
+        assertEquals("", FoxoUpdater.sanitizeHttpUrl("intent://evil/#Intent;end"))
+        assertEquals("", FoxoUpdater.sanitizeHttpUrl("file:///sdcard/evil.apk"))
+        assertEquals("https://fallback.example", FoxoUpdater.sanitizeHttpUrl("javascript:alert(1)", "https://fallback.example"))
+        assertEquals("https://github.com/miaoyu2233/Foxo", FoxoUpdater.sanitizeHttpUrl("https://github.com/miaoyu2233/Foxo"))
+
+        assertTrue(FoxoUpdater.signaturesMatch(setOf("aabbcc"), setOf("aabbcc")))
+        assertFalse(FoxoUpdater.signaturesMatch(setOf("aabbcc"), setOf("ddeeff")))
+        assertFalse(FoxoUpdater.signaturesMatch(emptySet(), setOf("aabbcc")))
+        assertFalse(FoxoUpdater.signaturesMatch(setOf("aabbcc"), emptySet()))
+    }
+
+    @Test
+    fun defaultLocalReleaseNotesUsesVersionParameter() {
+        val zhNotes = FoxoUpdater.defaultLocalReleaseNotes(zh = true, versionName = "v0.7.1")
+        val enNotes = FoxoUpdater.defaultLocalReleaseNotes(zh = false, versionName = "0.7.1")
+        assertTrue(zhNotes.startsWith("Foxo v0.7.1："))
+        assertTrue(enNotes.startsWith("Foxo v0.7.1:"))
+    }
 }

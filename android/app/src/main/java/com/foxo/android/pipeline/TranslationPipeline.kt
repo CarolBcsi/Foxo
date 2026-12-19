@@ -3,6 +3,7 @@ package com.foxo.android.pipeline
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Looper
 import com.foxo.android.cache.TranslateCacheStore
 import com.foxo.android.capture.FrameDiffDetector
 import com.foxo.android.capture.FrameHash
@@ -24,8 +25,10 @@ import com.foxo.android.translation.CancelToken
 import com.foxo.android.translation.GlossaryScanner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -49,6 +52,9 @@ interface PipelineCallbacks {
     fun onOverlayItemsReady(items: List<OverlayRenderItem>, settings: FoxoSettings)
     fun onClearOverlay()
     fun onSetOverlayVisible(visible: Boolean)
+    fun onSetCaptureSuppressed(suppressed: Boolean) {
+        onSetOverlayVisible(!suppressed)
+    }
     fun onMetricsUpdated(ttftMs: Int?, totalMs: Int?, itemCount: Int)
     fun onError(message: String)
 }
@@ -61,6 +67,7 @@ class TranslationPipeline(
     private val aiTranslator: AiTranslator,
     private val callbacks: PipelineCallbacks,
     initialSettings: FoxoSettings,
+    private val projectionIsSingleApp: Boolean = false,
 ) : AutoCloseable {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -68,8 +75,11 @@ class TranslationPipeline(
     private var activeJob: Job? = null
     private val activeCancelToken = AtomicReference<CancelToken?>(null)
     private val sessionGeneration = AtomicLong(0L)
+    private val emitSequence = AtomicLong(0L)
+    private var appliedEmitSequence = 0L
 
     private val engineLock = Any()
+    private var engineClosed = false
     private var ocrEngine: PpOcrV5Engine? = null
     private var ocrEngineThreads: Int = Int.MIN_VALUE
 
@@ -133,7 +143,7 @@ class TranslationPipeline(
 
     fun triggerSinglePage() {
         cancelRunningJob()
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 setFloatingState(FloatingState.TRANSLATING)
                 val settings = currentSettings
@@ -162,12 +172,13 @@ class TranslationPipeline(
         synchronized(jobLock) {
             activeJob = job
         }
+        job.start()
     }
 
     fun startAutoTranslate() {
         cancelRunningJob()
         lastMonitorHash = null
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             setFloatingState(FloatingState.AUTO_RUNNING)
             var staticStreak = 0
             try {
@@ -180,14 +191,25 @@ class TranslationPipeline(
                     } else {
                         tier.fullscreenIntervalMs
                     }
-                    val needsHide = needsAntiSelfCaptureHide(mode, settings.regionOverlayAbove)
+                    val needsHide = needsAntiSelfCaptureHide(
+                        mode = mode,
+                        regionOverlayAbove = settings.regionOverlayAbove,
+                        projectionIsSingleApp = projectionIsSingleApp,
+                    )
 
+                    val hasPrevHash = lastMonitorHash != null
                     val probeFull = capturer.captureLatestBitmap(
-                        requireFresh = false,
-                        timeoutMs = if (lastMonitorHash == null) 150L else 50L,
+                        requireFresh = hasPrevHash,
+                        timeoutMs = if (!hasPrevHash) 150L else 50L,
                     )
                     if (probeFull == null) {
-                        delay(activeIntervalMs)
+                        if (hasPrevHash) {
+                            staticStreak = (staticStreak + 1).coerceAtMost(100)
+                            val sleepMs = if (staticStreak >= 2) tier.stableIntervalMs else activeIntervalMs
+                            delay(sleepMs)
+                        } else {
+                            delay(activeIntervalMs)
+                        }
                         continue
                     }
 
@@ -261,6 +283,7 @@ class TranslationPipeline(
         synchronized(jobLock) {
             activeJob = job
         }
+        job.start()
     }
 
     fun stopAndClear() {
@@ -291,7 +314,11 @@ class TranslationPipeline(
         isAutoMode: Boolean,
         cleanHashOut: (FrameHash) -> Unit,
     ): Int {
-        val needsHide = needsAntiSelfCaptureHide(settings.captureMode, settings.regionOverlayAbove)
+        val needsHide = needsAntiSelfCaptureHide(
+            mode = settings.captureMode,
+            regionOverlayAbove = settings.regionOverlayAbove,
+            projectionIsSingleApp = projectionIsSingleApp,
+        )
         val fullBitmap = if (needsHide && !userOverlayHidden && currentOverlayItems.isNotEmpty()) {
             captureCleanFrameWithHide()
         } else {
@@ -307,17 +334,15 @@ class TranslationPipeline(
 
     private suspend fun captureCleanFrameWithHide(): Bitmap? {
         withContext(Dispatchers.Main) {
-            callbacks.onSetOverlayVisible(false)
+            callbacks.onSetCaptureSuppressed(true)
         }
         return try {
             capturer.drainPendingFrames()
             delay(ANTI_SELF_CAPTURE_HIDE_DELAY_MS)
             capturer.captureLatestBitmap(requireFresh = true, timeoutMs = 180L)
         } finally {
-            if (!userOverlayHidden) {
-                withContext(Dispatchers.Main) {
-                    callbacks.onSetOverlayVisible(true)
-                }
+            withContext(Dispatchers.Main + NonCancellable) {
+                callbacks.onSetCaptureSuppressed(false)
             }
         }
     }
@@ -338,24 +363,28 @@ class TranslationPipeline(
         try {
             val workW = workBitmap.width
             val workH = workBitmap.height
-            val workPixels = IntArray(workW * workH)
-            workBitmap.getPixels(workPixels, 0, workW, 0, 0, workW, workH)
-            val cleanHash = FrameDiffDetector.computeHash(workPixels, workW, workH)
+            val cleanHash = computeWorkHash(workBitmap)
             cleanHashOut(cleanHash)
 
             val engine = ensureOcrEngine(settings.performanceTier) ?: return 0
-            val maxW = if (settings.captureMode == CaptureMode.REGION) {
+            val isRegion = settings.captureMode == CaptureMode.REGION
+            val maxW = if (isRegion) {
                 settings.performanceTier.ocrMaxWidthRegion
             } else {
                 settings.performanceTier.ocrMaxWidthFull
             }
-            val unclip = if (settings.captureMode == CaptureMode.REGION) 1.4f else 1.5f
+            val unclip = if (isRegion) 1.4f else 1.5f
+            val boxThresh = if (isRegion) 0.60f else 0.55f
+            val textScoreThresh = if (isRegion) 0.48f else 0.45f
             val rawBoxes = engine.detectAndRecognize(
                 bitmap = workBitmap,
                 maxWidth = maxW,
                 unclipRatio = unclip,
+                boxThresh = boxThresh,
+                textScoreThresh = textScoreThresh,
                 srcLang = settings.srcLang,
             )
+            if (sessionGeneration.get() != myGen || !kotlin.coroutines.coroutineContext.isActive) return 0
 
             val processedWorkBoxes = postProcessBoxes(rawBoxes, settings)
             if (processedWorkBoxes.isEmpty()) {
@@ -368,13 +397,15 @@ class TranslationPipeline(
                 return 0
             }
 
-            // Sample adaptive colors once from workPixels before shifting crop boxes to full screen.
-            val styles: List<BoxColorStyle> = processedWorkBoxes.map { box ->
-                if (settings.adaptiveOverlayColor) {
+            // Sample adaptive colors only when enabled and boxes exist to avoid full-screen IntArray allocation on empty frames.
+            val styles: List<BoxColorStyle> = if (settings.adaptiveOverlayColor) {
+                val workPixels = IntArray(workW * workH)
+                workBitmap.getPixels(workPixels, 0, workW, 0, 0, workW, workH)
+                processedWorkBoxes.map { box ->
                     ColorSampler.sampleBoxStyle(workPixels, workW, workH, box)
-                } else {
-                    DEFAULT_DARK_STYLE
                 }
+            } else {
+                List(processedWorkBoxes.size) { DEFAULT_DARK_STYLE }
             }
 
             // Map crop-local boxes to full-screen coordinates, then anchor against previous frame.
@@ -445,6 +476,7 @@ class TranslationPipeline(
 
             suspend fun emitCurrentItems() {
                 if (sessionGeneration.get() != myGen) return
+                val seq = emitSequence.incrementAndGet()
                 val built = buildRenderItems(
                     boxes = anchoredBoxes,
                     styles = styles,
@@ -454,9 +486,11 @@ class TranslationPipeline(
                     screenHeightPx = fullH.toFloat(),
                 )
                 if (sessionGeneration.get() != myGen) return
-                currentOverlayItems = built
                 withContext(Dispatchers.Main) {
                     if (sessionGeneration.get() != myGen) return@withContext
+                    if (seq < appliedEmitSequence) return@withContext
+                    appliedEmitSequence = seq
+                    currentOverlayItems = built
                     if (built.isEmpty()) {
                         callbacks.onClearOverlay()
                     } else {
@@ -522,7 +556,11 @@ class TranslationPipeline(
                 longTextLen = strategy.longTextLen,
             )
 
-            val needsHide = needsAntiSelfCaptureHide(settings.captureMode, settings.regionOverlayAbove)
+            val needsHide = needsAntiSelfCaptureHide(
+                mode = settings.captureMode,
+                regionOverlayAbove = settings.regionOverlayAbove,
+                projectionIsSingleApp = projectionIsSingleApp,
+            )
             val pageWatcher: Job? = if (isAutoMode) {
                 scope.launch {
                     val watchInterval = max(180L, settings.performanceTier.fullscreenIntervalMs)
@@ -580,6 +618,16 @@ class TranslationPipeline(
                                     onItem = { missIdx, translated ->
                                         if (cancelToken.isCancelled()) return@translateChunk
                                         val boxIdx = aiMissIndices.getOrNull(missIdx) ?: return@translateChunk
+                                        val origSrc = anchoredBoxes[boxIdx].text
+                                        if (OcrPostProcessor.isUntranslatedEcho(
+                                                origSrc,
+                                                translated,
+                                                settings.srcLang,
+                                                settings.destLang,
+                                            )
+                                        ) {
+                                            return@translateChunk
+                                        }
                                         resolvedMap[boxIdx] = translated
                                         val now = System.currentTimeMillis()
                                         val shouldEmit = synchronized(emitDebounceLock) {
@@ -606,8 +654,18 @@ class TranslationPipeline(
                                     synchronized(writeLock) {
                                         for ((missIdx, translated) in res.translations) {
                                             val boxIdx = aiMissIndices.getOrNull(missIdx) ?: continue
+                                            val origSrc = anchoredBoxes[boxIdx].text
+                                            if (OcrPostProcessor.isUntranslatedEcho(
+                                                    origSrc,
+                                                    translated,
+                                                    settings.srcLang,
+                                                    settings.destLang,
+                                                )
+                                            ) {
+                                                continue
+                                            }
                                             resolvedMap[boxIdx] = translated
-                                            cacheWriteOrig.add(anchoredBoxes[boxIdx].text)
+                                            cacheWriteOrig.add(origSrc)
                                             cacheWriteTrans.add(translated)
                                         }
                                     }
@@ -667,7 +725,16 @@ class TranslationPipeline(
 
     private fun postProcessBoxes(rawBoxes: List<OcrBox>, settings: FoxoSettings): List<OcrBox> {
         if (rawBoxes.isEmpty()) return emptyList()
-        val mergedRows = OcrPostProcessor.mergeSameRowFragments(rawBoxes)
+        val mergedRows = OcrPostProcessor.mergeSameRowFragments(
+            items = rawBoxes,
+            isGlossaryHit = { cand ->
+                gamePackManager.lookupGlossaryFast(
+                    text = cand,
+                    activePackId = settings.activeGamePack,
+                    allowLeadingStrip = false,
+                ) != null
+            },
+        )
         val cleaned = ArrayList<OcrBox>(mergedRows.size)
         for (box in mergedRows) {
             val fastHit = gamePackManager.lookupGlossaryFast(
@@ -732,6 +799,12 @@ class TranslationPipeline(
             val translated = resolvedMap[i]?.trim()
             if (translated.isNullOrEmpty()) continue
             val b = boxes[i]
+            if (OcrPostProcessor.isUntranslatedEcho(b.text, translated, settings.srcLang, settings.destLang)) {
+                continue
+            }
+            if (OcrPostProcessor.isRedundantIdenticalTranslation(b.text, translated, settings.srcLang, settings.destLang)) {
+                continue
+            }
             val style = styles.getOrElse(i) { DEFAULT_DARK_STYLE }
             rawItems.add(
                 OverlayRenderItem(
@@ -761,6 +834,7 @@ class TranslationPipeline(
 
     private fun ensureOcrEngine(tier: PerformanceTier): PpOcrV5Engine? {
         synchronized(engineLock) {
+            if (engineClosed) return null
             val existing = ocrEngine
             if (existing != null && ocrEngineThreads == tier.maxOrtThreads) {
                 return existing
@@ -807,11 +881,7 @@ class TranslationPipeline(
     }
 
     private fun computeWorkHash(bitmap: Bitmap): FrameHash {
-        val w = bitmap.width
-        val h = bitmap.height
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        return FrameDiffDetector.computeHash(pixels, w, h)
+        return FrameDiffDetector.computeHash(bitmap)
     }
 
     private data class CropBounds(
@@ -868,12 +938,31 @@ class TranslationPipeline(
     override fun close() {
         cancelRunningJob()
         scope.cancel()
-        synchronized(engineLock) {
+        val engineToClose = synchronized(engineLock) {
+            engineClosed = true
+            val prev = ocrEngine
+            ocrEngine = null
+            prev
+        }
+        if (engineToClose == null) return
+        val closeEngineTask = Runnable {
             try {
-                ocrEngine?.close()
+                engineToClose.close()
             } catch (_: Exception) {
             }
-            ocrEngine = null
+        }
+        val onMain = try {
+            Looper.myLooper() == Looper.getMainLooper()
+        } catch (_: Exception) {
+            false
+        }
+        if (onMain) {
+            Thread(closeEngineTask, "foxo-ocr-close").apply {
+                isDaemon = true
+                start()
+            }
+        } else {
+            closeEngineTask.run()
         }
     }
 
@@ -893,8 +982,12 @@ class TranslationPipeline(
             mode: CaptureMode,
             regionOverlayAbove: Boolean,
             sdkInt: Int = Build.VERSION.SDK_INT,
+            projectionIsSingleApp: Boolean = true,
         ): Boolean {
-            if (mode == CaptureMode.SINGLE_APP && sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            if (mode == CaptureMode.SINGLE_APP &&
+                projectionIsSingleApp &&
+                sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            ) {
                 return false
             }
             if (mode == CaptureMode.REGION && regionOverlayAbove) {
@@ -949,8 +1042,16 @@ class TranslationPipeline(
 
                 for (j in previous.indices) {
                     if (used[j]) continue
-                    if (prevNorms[j] != curNorm || prevDigits[j] != curDigits) continue
+                    if (prevDigits[j] != curDigits) continue
+                    val prevNorm = prevNorms[j]
+                    val textMatched = prevNorm == curNorm || (
+                        curNorm.length >= 4 && prevNorm.length >= 4 &&
+                            normalizedSimilarity(prevNorm, curNorm) >= 0.85
+                        )
+                    if (!textMatched) continue
                     val prev = previous[j]
+                    // Prevent a narrow sub-box from stealing a much wider merged previous box.
+                    if (prev.width > cur.width * 1.65f) continue
                     val dxCenter = abs(cur.cx - prev.cx)
                     val dyCenter = abs(cur.cy - prev.cy)
                     val dxLeft = abs(cur.x1 - prev.x1)
@@ -995,6 +1096,33 @@ class TranslationPipeline(
                 }
             }
             return sb.toString()
+        }
+
+        private fun normalizedSimilarity(a: String, b: String): Double {
+            if (a == b) return 1.0
+            val m = a.length
+            val n = b.length
+            if (m == 0 || n == 0) return 0.0
+            if (abs(m - n) > max(m, n) * 0.25) return 0.0
+            var prev = IntArray(n + 1) { it }
+            var cur = IntArray(n + 1)
+            for (i in 1..m) {
+                cur[0] = i
+                val ca = a[i - 1]
+                for (j in 1..n) {
+                    val cost = if (ca == b[j - 1]) 0 else 1
+                    cur[j] = minOf(
+                        prev[j] + 1,
+                        cur[j - 1] + 1,
+                        prev[j - 1] + cost,
+                    )
+                }
+                val tmp = prev
+                prev = cur
+                cur = tmp
+            }
+            val dist = prev[n]
+            return 1.0 - dist.toDouble() / max(m, n).toDouble()
         }
     }
 }

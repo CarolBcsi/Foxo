@@ -411,6 +411,53 @@ class TestClipboardTranslationUI(unittest.TestCase):
         finally:
             toast.close()
 
+    def test_clipboard_http_response_stays_registered_during_body_read(self):
+        import threading
+        from foxo import translation as trans_mod
+
+        cfg = {
+            'translation_mode': 'online',
+            'translation_source': 'ai',
+            'ai_use_glossary': False,
+            'ai_disable_thinking': True,
+            'clipboard_tone': 'polite',
+            'clipboard_src_lang': 'zh-CN',
+            'clipboard_dest_lang': 'ja',
+            'ai': {
+                'base_url': 'https://api.deepseek.com/v1',
+                'api_key': 'sk-test-key',
+                'model': 'deepseek-flash',
+            },
+        }
+        cancel_evt = threading.Event()
+        seen_stream_flag = []
+        registered_during_json = []
+
+        class _TrackingResp:
+            status_code = 200
+
+            def json(self_resp):
+                with trans_mod._active_responses_lock:
+                    bucket = trans_mod._active_responses.get(id(cancel_evt), set())
+                    registered_during_json.append(self_resp in bucket)
+                return {'choices': [{'message': {'content': 'ありがとう！'}, 'finish_reason': 'stop'}]}
+
+            def close(self_resp):
+                pass
+
+        def _fake_post(url, json=None, headers=None, timeout=None, stream=False):
+            seen_stream_flag.append(stream)
+            return _TrackingResp()
+
+        with patch.object(clip_mod._session, 'post', side_effect=_fake_post):
+            res = clip_mod.translate_clipboard_text('谢谢啦', cfg=cfg, cancel_event=cancel_evt)
+
+        self.assertTrue(res['ok'])
+        self.assertEqual(seen_stream_flag, [True])
+        self.assertEqual(registered_during_json, [True])
+        with trans_mod._active_responses_lock:
+            self.assertNotIn(id(cancel_evt), trans_mod._active_responses)
+
 
 if __name__ == '__main__':
     unittest.main()

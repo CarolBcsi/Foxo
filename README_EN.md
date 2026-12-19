@@ -12,7 +12,7 @@
 <img src="https://img.shields.io/badge/Python-3.9%2B-57534E?style=flat-square&labelColor=1D1D1F" alt="Python 3.9+">
 <img src="https://img.shields.io/badge/UI-PySide6%20%C2%B7%2060fps%20Flat%20UI-FF9500?style=flat-square&labelColor=1D1D1F" alt="PySide6 60fps Flat UI">
 <img src="https://img.shields.io/badge/OCR-DirectML%20FP16%20%2F%20WinRT-57534E?style=flat-square&labelColor=1D1D1F" alt="DirectML FP16 and WinRT OCR">
-<img src="https://img.shields.io/badge/Version-v0.6.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.6.0">
+<img src="https://img.shields.io/badge/Version-v0.7.0-C46A00?style=flat-square&labelColor=1D1D1F" alt="Version v0.7.0">
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-21833B?style=flat-square&labelColor=1D1D1F" alt="AGPL-3.0 License"></a>
 
 </div>
@@ -73,7 +73,7 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 ### Adaptive Streaming AI, Flat Single-Window UI & Recording Demo Mode
 
 - **Adaptive AI Concurrency & Live Benchmark**: Deterministic cross-screen System Prompt prefixes maximize server **Prompt Cache** hits while per-chunk single-pass regex injects only relevant terms, with automatic `response_format=json_object` fallback and in-flight HTTP socket preemption on scene cuts. Click **Test JP -> ZH** to benchmark live `TTFT`, `tok/s`, and duration.
-- **Flat `900x636` Single-Window UI, Cross-Platform Light Apricot Theme & Desktop Toasts**: Both PC and Android share the soft zero-gray **Light Apricot** flat design system—canvas `#FFF8F2`, card/input `#FFF0E2`, elevated/selected `#FFFDF9`, hover `#FFE7D1`, segmented track `#FCE2C9`, System Orange `#FF9500` accents, and the flat `FO / XO` vector mark. PC's centralized `foxo/ui/theme.py` engine supports instant, lossless switching between **Light Apricot / Classic Porcelain** without restart, while Android unifies the palette via `FoxoTheme.kt`. Top tabs slide smoothly between the Home workbench and Settings; includes a searchable flat Window Picker, minimizes to the Windows system tray on close, and replaces native OS tray balloons with custom non-activating, capture-excluded `FoxoToastPopup` cards (pause-on-hover countdown, click to restore or open updates).
+- **Flat `900x636` Single-Window UI, Cross-Platform Light Apricot Theme & Desktop Toasts**: Both PC and Android share the soft zero-gray **Light Apricot** flat design system—canvas `#FFF8F2`, card/input `#FFF0E2`, elevated/selected `#FFFDF9`, hover `#FFE7D1`, segmented track `#FCE2C9`, System Orange `#FF9500` accents, and the flat `FO / XO` vector mark, unified via `foxo/ui/theme.py` on PC and `FoxoTheme.kt` on Android. Top tabs slide smoothly between the Home workbench and Settings; includes a searchable flat Window Picker, minimizes to the Windows system tray on close, and replaces native OS tray balloons with custom non-activating, capture-excluded `FoxoToastPopup` cards (pause-on-hover countdown, click to restore or open updates).
 - **Allow Screen Recording (Demo Mode) via WGC & Sanitized Logs**: Switching Settings to **Pro** mode unlocks the **Developer** tab with **Allow Screen Recording (Demo Mode)** (off by default). When enabled, Foxo disables `WDA_EXCLUDEFROMCAPTURE` on the overlay so OBS Display Capture can record translations (preserving adaptive blending and animations), while switching capture to Windows Graphics Capture (`WGC`, `windows-capture`) per-window capture to prevent self-capture flicker; turning it off immediately restores default capture exclusion. The tab also manages rotating local diagnostic logs (`logs/`, 2 MB per file, configurable 3–30 files / 20 MB total cap, auto-capturing stdout/stderr and uncaught exceptions) with one-click sanitized ZIP export (`diagnostics.json` + automatic redaction of API keys, Bearer tokens, secrets, and emails), open-folder, and clear-logs controls.
 
 <div align="center">
@@ -141,7 +141,7 @@ python -m foxo
 - **No-Root In-Place Overlay**: Targets **Android 10+ (`API 29+`, `arm64-v8a`)** with **No Root required**; captures the screen via a system `MediaProjection` foreground service and renders an external click-through overlay (`FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE`) so players can tap game controls normally.
 - **Floating Square `FO/XO` Icon Gestures**: Drag freely anywhere with automatic idle edge-snap dimming; **Tap** for single-page translate / toggle off, **Long press** to toggle continuous auto translation, and **Double tap** to open the quick menu.
 - **Three Performance Tiers & Three Capture Modes**: Auto translation provides **Low / Standard / High** performance tiers (default **High**, matching PC's `150 ms` fullscreen / `100 ms` region / `500 ms` stable cadence) and **Fullscreen / Region / Android 14+ Single App** capture modes.
-- **Shared Core Engines & In-App Updater**: Bundles PP-OCRv5 Mobile (`ONNX Runtime`) with `cp932` filtering, the shared 3-tier game pack engine (`azur_promilia` `v1.6.2`, JSON / CSV / TSV import), partitioned SQLite WAL + L1 LRU cache, 11 OpenAI-compatible AI presets + offline **Local** pack mode, and an in-app GitHub/mirror update checker & APK downloader/installer under **Settings -> Floating & General** (`设置 -> 悬浮通用`).
+- **Shared Core Engines, Online Pack Store & In-App Updater**: Bundles PP-OCRv5 Mobile (`ONNX Runtime`) with `cp932` filtering, the shared 3-tier game pack engine (`azur_promilia` `v1.6.2`, **Online Pack Store** with 3-way smart merge & reset-official, **in-app AI pack creation / completion**, and JSON / CSV / TSV import), partitioned SQLite WAL + L1 LRU cache, 11 OpenAI-compatible AI presets + offline **Local** pack mode, and an in-app GitHub/mirror update checker & APK downloader/installer under **Settings -> Floating & General** (`设置 -> 悬浮通用`).
 
 ### Recommended In-Game Setup
 
@@ -199,7 +199,10 @@ To resolve skill upgrades, gear affixes, truncated scroll-box text, and minor OC
 2. **Numeric Parameter Templates (`{0}`)**: Extracts numbers and percentages into placeholders with order-independent slot mapping so upgraded skills/items match and refill live values.
 3. **2-Gram Fuzzy & Truncated Prefix Completion**: Inverted 2-gram index powered by `rapidfuzz` SIMD + a bounded 512-entry fuzzy LRU cache, plus prefix completion for scroll-clipped descriptions.
 
-Includes the built-in **Azur Promilia (JP)** pack (`data/packs/azur_promilia.json`, `v1.6.2`, `528` AI core terms + `1,777` skill/anima/class-banner/gear/dish/kibo/home-talent direct replacements) paired with a `1,758`-entry official BWIKI reference library (`data/references/azur_promilia.json`). Switch active packs instantly from the top-bar **Current Game** dropdown, or open **Settings -> Game Packs** to edit entries and create or losslessly update custom packs for any game genre (RPG / Galgame / SLG / general) via built-in Bailian Qwen / DeepSeek web search or the bundled AI coding tool Skill (`skills/foxo-game-pack-builder/SKILL.md`) with JSON file validation import.
+Includes the built-in **Azur Promilia (JP)** pack (`data/packs/azur_promilia.json`, `v1.6.2`, `528` AI core terms + `1,777` skill/anima/class-banner/gear/dish/kibo/home-talent direct replacements) paired with a `1,758`-entry official BWIKI reference library (`data/references/azur_promilia.json`). Switch active packs instantly from the top-bar **Current Game** dropdown, or manage packs across the unified **Installed / Online Packs / Create Pack** tabs on both PC and Android:
+
+- **Online Game Pack Store (`miaoyu2233/Foxo-Packs`)**: Supports silent startup update checks with badge alerts, automatic fallback across GitHub Raw / jsDelivr / mirrors plus custom pack sources, strict SHA-256 verification, and **3-way smart merging** that applies official additions and fixes while preserving all local user edits, additions, deletions, and disabled entries—plus **Update All** and one-click **Reset Official**.
+- **Dual-Track Pack Authoring & Official Pack Personal Fork**: Edit entries interactively in the 3-tab editor, or create and incrementally update custom packs for any genre (RPG / Galgame / SLG / general) via built-in Bailian Qwen / DeepSeek web search or the bundled PC AI coding tool Skill (`skills/foxo-game-pack-builder/SKILL.md`) with validated JSON import. Running **AI Complete** on an official or built-in pack leaves the original official file untouched and creates an independent **Personal** fork, so the official pack remains clean for future online updates.
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -212,7 +215,7 @@ Includes the built-in **Azur Promilia (JP)** pack (`data/packs/azur_promilia.jso
 
 | Token Layer | Values | Source |
 | :--- | :--- | :--- |
-| **Surfaces** | Light Apricot flat canvas `#FFF8F2` · card/input `#FFF0E2` · elevated/selected `#FFFDF9` · hover `#FFE7D1` · segmented track `#FCE2C9` (PC supports instant `Light Apricot / Classic Porcelain` switching) | `foxo/ui/theme.py` & `FoxoTheme.kt` |
+| **Surfaces** | Light Apricot flat canvas `#FFF8F2` · card/input `#FFF0E2` · elevated/selected `#FFFDF9` · hover `#FFE7D1` · segmented track `#FCE2C9` | `foxo/ui/theme.py` & `FoxoTheme.kt` |
 | **Borders & Ink** | Hairlines `#F7DEC8` / `#F0CFAF` · ink `#1D1D1F` / `#57534E` / `#857467` | `foxo/ui/theme.py` & `FoxoTheme.kt` |
 | **Brand Accent** | System Orange `#FF9500` / `#C46A00`, soft pill `#FFEAD4`, flat `FO / XO` vector mark | `foxo/ui/theme.py`, `foxo/logo.py` & `FoxoLogo.kt` |
 | **Typography** | Royalty-free `Noto Sans SC` (`SIL OFL 1.1`), Medium 500 / Bold 700, `PreferNoHinting` + grayscale AA | `foxo/ui/widgets.py` (`ui_font`) |
@@ -241,17 +244,20 @@ Foxo/
 │   ├── ocr_models.py            # DirectML FP16/FP32 detection & PP-OCRv5 mirror downloader
 │   ├── color_sampler.py         # Perimeter median bg sampling, inner-corner sample & WCAG ink
 │   ├── game_pack.py             # rapidfuzz 3-tier game pack engine, prefix completion & reference loader
-│   ├── pack_builder.py          # Dual-track custom game pack builder & lossless incremental updater
+│   ├── pack_store.py            # Online pack store, multi-mirror fallback, SHA-256 check & 3-way merge
+│   ├── pack_builder.py          # Dual-track custom pack builder, official-pack personal fork & AI updater
+│   ├── text_filter.py           # OCR text cleaning, language/noise/echo filters & rapidfuzz similarity
+│   ├── ocr_layout.py            # Horizontal box split, row/paragraph merge, alignment & frame anchoring
 │   ├── translation.py           # Providers, static+dynamic glossary, TTFT-adaptive AI & Socket cancel
 │   ├── translate_cache.py       # Per-game isolated L1 memory LRU + SQLite WAL persistent cache & VACUUM
-│   ├── worker.py                # Async pipeline (FP16 6-bucket / box reuse / noise clean / single-shot)
+│   ├── worker.py                # Async pipeline (FP16 6-bucket / box reuse / scheduling / single-shot)
 │   ├── state.py                 # Cross-frame state container
 │   ├── logger.py                # Local rotating diagnostic logs & sanitized export
 │   ├── updater.py               # GitHub release & mirror update checker / installer
 │   ├── i18n.py                  # Bilingual UI string dictionary
 │   ├── logo.py                  # Flat rounded-square FO/XO vector logo renderer
 │   └── ui/
-│       ├── theme.py             # Centralized theme engine (instant Light Apricot / Classic Porcelain switching)
+│       ├── theme.py             # Centralized theme engine (unified Light Apricot palette)
 │       ├── motion.py            # 60fps easing, dual-axis smooth scrollbars, indicators & transitions
 │       ├── widgets.py           # Pure QPainter controls, top-bar GamePackDropdownButton & FoxoToastPopup
 │       ├── settings_window.py   # 900x636 single-window workbench, settings (incl. Packs/Developer), picker & tray
@@ -263,9 +269,11 @@ Foxo/
 │   ├── app/build.gradle.kts     # Gradle build config (syncs version from foxo/__init__.py & shared data/models)
 │   └── app/src/
 │       ├── main/java/com/foxo/android/
+│       │   ├── AppContainer.kt  # Process-scoped dependency container (config/cache/packs/translator/updater)
+│       │   ├── FoxoViewModel.kt # Configuration-surviving UI state & pack/sync/update coroutine coordinator
 │       │   ├── config/          # Persistent settings, 3 performance tiers (Low/Standard/High) & 11 AI presets
 │       │   ├── ocr/             # PP-OCRv5 Mobile (ONNX Runtime), cp932 CTC filter & perimeter color sampler
-│       │   ├── pack/            # Shared 3-tier game pack engine (with JSON/CSV/TSV import)
+│       │   ├── pack/            # Shared 3-tier pack engine, Online Pack Store (3-way merge) & AI PackBuilder
 │       │   ├── cache/           # Per-game isolated SQLite WAL + L1 LRU cache
 │       │   ├── translation/     # OpenAI-compatible streaming/non-streaming AI & offline Local pack mode
 │       │   ├── pipeline/        # Background capture-OCR-translate pipeline & floating state contract

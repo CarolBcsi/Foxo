@@ -19,13 +19,17 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,24 +47,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import com.foxo.android.cache.SqliteTranslateCacheBackend
-import com.foxo.android.cache.TranslateCacheStore
 import com.foxo.android.capture.ScreenCaptureService
 import com.foxo.android.config.CaptureMode
-import com.foxo.android.config.FoxoConfigStore
-import com.foxo.android.config.FoxoSettings
 import com.foxo.android.config.TranslationMode
-import com.foxo.android.pack.GamePack
-import com.foxo.android.pack.GamePackManager
-import com.foxo.android.pack.GamePackSummary
-import com.foxo.android.pack.PackBuildStage
-import com.foxo.android.pack.PackBuildUsage
-import com.foxo.android.pack.PackBuilder
+import com.foxo.android.pack.PackSyncMode
+import com.foxo.android.pack.slugifyPackId
 import com.foxo.android.pipeline.FoxoServiceBridge
-import com.foxo.android.translation.AiTranslator
-import com.foxo.android.translation.CancelToken
-import com.foxo.android.ui.FoxoStrings
+import com.foxo.android.ui.design.FoxoBadgePill
 import com.foxo.android.ui.design.FoxoColors
 import com.foxo.android.ui.design.FoxoDialog
 import com.foxo.android.ui.design.FoxoHorizontalDivider
@@ -67,53 +64,29 @@ import com.foxo.android.ui.design.FoxoPageTransition
 import com.foxo.android.ui.design.FoxoPulseStatusDot
 import com.foxo.android.ui.design.FoxoTheme
 import com.foxo.android.ui.design.FoxoToast
-import com.foxo.android.ui.design.FoxoToastMessage
 import com.foxo.android.ui.design.FoxoToastTone
 import com.foxo.android.ui.design.FoxoTopTabBar
 import com.foxo.android.ui.foxoStrings
 import com.foxo.android.ui.screens.HomeScreen
 import com.foxo.android.ui.screens.OnboardingWizard
-import com.foxo.android.ui.screens.PackBuildStatusTone
-import com.foxo.android.ui.screens.PackBuilderDialogState
-import com.foxo.android.ui.screens.PackBuilderUiState
 import com.foxo.android.ui.screens.PacksScreen
 import com.foxo.android.ui.screens.PermissionSnapshot
 import com.foxo.android.ui.screens.SettingsScreen
 import com.foxo.android.updater.FoxoUpdater
-import com.foxo.android.updater.UpdateStatus
-import com.foxo.android.updater.UpdateUiState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
-
-private enum class MainTab(val key: String) {
-    HOME("home"),
-    SETTINGS("settings"),
-    PACKS("packs"),
-}
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var configStore: FoxoConfigStore
-    @Volatile
-    private var gamePackManager: GamePackManager? = null
-    private lateinit var cacheStore: TranslateCacheStore
-    private lateinit var aiTranslator: AiTranslator
-    private val updater = FoxoUpdater()
-    private val packBuilder = PackBuilder()
-    private val updateCancelFlag = AtomicBoolean(false)
-    private var updateJob: Job? = null
-    private var packBuildJob: Job? = null
-    private var packBuildCancelToken: CancelToken? = null
-    private var pendingInstallApk: File? = null
+    private val viewModel: FoxoViewModel by lazy {
+        ViewModelProvider(this, FoxoViewModel.factory(this))[FoxoViewModel::class.java]
+    }
+    private var pendingProjectionSingleApp: Boolean = false
 
-    private var settingsState by mutableStateOf(FoxoSettings())
-    private var packsState by mutableStateOf<List<GamePackSummary>>(emptyList())
     private var permissionsState by mutableStateOf(
         PermissionSnapshot(
             overlayGranted = false,
@@ -121,14 +94,6 @@ class MainActivity : ComponentActivity() {
             batteryOptimizationIgnored = false,
         )
     )
-    private var activeTab by mutableStateOf(MainTab.HOME)
-    private var settingsSubTabRequest by mutableStateOf<Pair<String, Long>?>(null)
-    private var showOnboarding by mutableStateOf(false)
-    private var toastMessage by mutableStateOf<FoxoToastMessage?>(null)
-    private var lastCrashLog by mutableStateOf<String?>(null)
-    private var updateUiState by mutableStateOf(UpdateUiState())
-    private var packBuilderUiState by mutableStateOf(PackBuilderUiState())
-    private var packDialogState by mutableStateOf<PackBuilderDialogState?>(null)
 
     private lateinit var projectionLauncher: ActivityResultLauncher<Intent>
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
@@ -140,37 +105,32 @@ class MainActivity : ComponentActivity() {
         FoxoCrashHandler.install(this)
         runCatching { enableEdgeToEdge() }
 
-        configStore = FoxoConfigStore(this)
-        cacheStore = TranslateCacheStore(SqliteTranslateCacheBackend(this))
-        aiTranslator = AiTranslator()
-
-        settingsState = configStore.load()
+        val vm = viewModel
         permissionsState = readPermissionSnapshot()
-        showOnboarding = !settingsState.onboardingCompleted
-        lastCrashLog = FoxoCrashHandler.readLastCrash(this)
-
         registerActivityLaunchers()
-        refreshGamePacksAsync()
-        if (settingsState.autoCheckUpdate && lastCrashLog == null) {
-            lifecycleScope.launch {
-                delay(1500L)
-                if (updateUiState.status == UpdateStatus.IDLE) {
-                    triggerCheckUpdates(silent = true)
-                }
-            }
-        }
 
         setContent {
-            val runtime by FoxoServiceBridge.stateFlow.collectAsState()
-            val settings = settingsState
+            val settings = vm.settingsState
             val strings = foxoStrings(settings.language)
+            val serviceSyncFlow = remember {
+                FoxoServiceBridge.stateFlow
+                    .map { Triple(it.activeMode, it.serviceRunning, it.configRevision) }
+                    .distinctUntilChanged()
+            }
+            val serviceSyncKey by serviceSyncFlow.collectAsState(
+                initial = Triple(settings.captureMode, false, 0L),
+            )
+            val serviceRunning = serviceSyncKey.second
 
-            LaunchedEffect(runtime.activeMode, runtime.serviceRunning) {
-                val persisted = configStore.load()
-                if (persisted.captureMode != settingsState.captureMode ||
-                    persisted.regionRect != settingsState.regionRect
-                ) {
-                    settingsState = persisted
+            LaunchedEffect(serviceSyncKey) {
+                vm.syncServicePersistedSettings()
+            }
+
+            LaunchedEffect(vm.pendingInstallApkEvent) {
+                val apkFile = vm.pendingInstallApkEvent
+                if (apkFile != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    vm.consumePendingInstallApk()
+                    launchApkInstaller(apkFile)
                 }
             }
 
@@ -180,7 +140,7 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .safeDrawingPadding(),
                 ) {
-                    if (showOnboarding) {
+                    if (vm.showOnboarding) {
                         OnboardingWizard(
                             settings = settings,
                             permissions = permissionsState,
@@ -188,11 +148,8 @@ class MainActivity : ComponentActivity() {
                             onRequestOverlayPermission = { openOverlayPermissionSettings() },
                             onRequestNotificationPermission = { requestNotificationPermission() },
                             onRequestBatteryOptimization = { openBatteryOptimizationSettings() },
-                            onUpdateSettings = { updated -> persistAndSyncSettings(updated) },
-                            onFinish = {
-                                persistAndSyncSettings(settingsState.copy(onboardingCompleted = true))
-                                showOnboarding = false
-                            },
+                            onUpdateSettings = { updated -> vm.persistAndSyncSettings(updated) },
+                            onFinish = { vm.completeOnboarding() },
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -203,136 +160,147 @@ class MainActivity : ComponentActivity() {
                                     MainTab.SETTINGS.key to strings.tabSettings,
                                     MainTab.PACKS.key to strings.tabPacks,
                                 ),
-                                selectedKey = activeTab.key,
+                                selectedKey = vm.activeTab.key,
                                 onSelect = { key ->
-                                    MainTab.entries.firstOrNull { it.key == key }?.let { activeTab = it }
+                                    MainTab.entries.firstOrNull { it.key == key }?.let { vm.selectTab(it) }
                                 },
                                 trailingContent = {
-                                    FoxoPulseStatusDot(active = runtime.serviceRunning)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (vm.onlinePacksUiState.updates.isNotEmpty()) {
+                                            FoxoBadgePill(
+                                                text = "${vm.onlinePacksUiState.updates.size}",
+                                                bgColor = FoxoColors.AccentBg,
+                                                textColor = FoxoColors.AccentDark,
+                                                borderColor = FoxoColors.AccentBadgeBorder,
+                                            )
+                                        }
+                                        FoxoPulseStatusDot(active = serviceRunning)
+                                    }
                                 },
                             )
                             FoxoHorizontalDivider()
 
                             FoxoPageTransition(
-                                targetState = activeTab,
+                                targetState = vm.activeTab,
                                 directionOf = { initial, target -> target.ordinal - initial.ordinal },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f),
                             ) { tab ->
                                 when (tab) {
-                                    MainTab.HOME -> HomeScreen(
-                                        settings = settings,
-                                        runtime = runtime,
-                                        permissions = permissionsState,
-                                        packs = packsState,
-                                        strings = strings,
-                                        onSelectCaptureMode = { mode ->
-                                            val updated = settings.copy(captureMode = mode)
-                                            persistAndSyncSettings(updated)
-                                            if (runtime.serviceRunning) {
-                                                FoxoServiceBridge.requestSwitchCaptureMode(mode)
-                                            }
-                                        },
-                                        onOpenRegionSelector = {
-                                            if (runtime.serviceRunning) {
-                                                FoxoServiceBridge.requestOpenRegionSelector()
-                                            } else {
-                                                showToast(strings.regionSelectorNeedService, FoxoToastTone.INFO)
-                                            }
-                                        },
-                                        onStartService = { handleStartFloatingService() },
-                                        onStopService = {
-                                            FoxoServiceBridge.requestStopService(this@MainActivity)
-                                            showToast(strings.toastServiceStopped, FoxoToastTone.INFO)
-                                        },
-                                        onSinglePageNow = {
-                                            FoxoServiceBridge.requestSinglePageTranslate()
-                                            showToast(strings.toastSinglePageTriggered, FoxoToastTone.INFO)
-                                        },
-                                        onOpenPermissions = { showOnboarding = true },
-                                        onUpdateSettings = { updated -> persistAndSyncSettings(updated) },
-                                    )
+                                    MainTab.HOME -> {
+                                        val homeRuntime by FoxoServiceBridge.stateFlow.collectAsState()
+                                        HomeScreen(
+                                            settings = settings,
+                                            runtime = homeRuntime,
+                                            permissions = permissionsState,
+                                            packs = vm.packsState,
+                                            strings = strings,
+                                            onSelectCaptureMode = { mode ->
+                                                if (mode == CaptureMode.SINGLE_APP &&
+                                                    Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                                                    FoxoServiceBridge.stateFlow.value.serviceRunning
+                                                ) {
+                                                    vm.showToast(strings.toastAndroid14Fallback, FoxoToastTone.INFO)
+                                                } else {
+                                                    val updated = settings.copy(captureMode = mode)
+                                                    vm.persistAndSyncSettings(updated)
+                                                    if (FoxoServiceBridge.stateFlow.value.serviceRunning) {
+                                                        FoxoServiceBridge.requestSwitchCaptureMode(mode)
+                                                    }
+                                                }
+                                            },
+                                            onOpenRegionSelector = {
+                                                if (FoxoServiceBridge.stateFlow.value.serviceRunning) {
+                                                    FoxoServiceBridge.requestOpenRegionSelector()
+                                                } else {
+                                                    vm.showToast(strings.regionSelectorNeedService, FoxoToastTone.INFO)
+                                                }
+                                            },
+                                            onStartService = { handleStartFloatingService() },
+                                            onStopService = {
+                                                FoxoServiceBridge.requestStopService(this@MainActivity)
+                                                vm.showToast(strings.toastServiceStopped, FoxoToastTone.INFO)
+                                            },
+                                            onSinglePageNow = {
+                                                FoxoServiceBridge.requestSinglePageTranslate()
+                                                vm.showToast(strings.toastSinglePageTriggered, FoxoToastTone.INFO)
+                                            },
+                                            onOpenPermissions = { vm.updateShowOnboarding(true) },
+                                            onUpdateSettings = { updated -> vm.persistAndSyncSettings(updated) },
+                                        )
+                                    }
                                     MainTab.SETTINGS -> SettingsScreen(
                                         settings = settings,
-                                        cacheStore = cacheStore,
-                                        aiTranslator = aiTranslator,
-                                        updateState = updateUiState,
+                                        cacheStore = vm.cacheStore,
+                                        aiTranslator = vm.aiTranslator,
+                                        updateState = vm.updateUiState,
                                         strings = strings,
-                                        onUpdateSettings = { updated -> persistAndSyncSettings(updated) },
-                                        onReopenOnboarding = { showOnboarding = true },
-                                        onCheckUpdate = { triggerCheckUpdates(silent = false) },
-                                        onDownloadOrInstallUpdate = { triggerDownloadOrInstallUpdate() },
-                                        onCancelUpdateDownload = { cancelUpdateDownload() },
+                                        onUpdateSettings = { updated -> vm.persistAndSyncSettings(updated) },
+                                        onReopenOnboarding = { vm.updateShowOnboarding(true) },
+                                        onCheckUpdate = { vm.triggerCheckUpdates(silent = false) },
+                                        onDownloadOrInstallUpdate = { vm.triggerDownloadOrInstallUpdate() },
+                                        onCancelUpdateDownload = { vm.cancelUpdateDownload() },
                                         onOpenReleasePage = { url -> openExternalUrl(url) },
-                                        onShowToast = { msg, tone -> showToast(msg, tone) },
-                                        targetSubTabRequest = settingsSubTabRequest,
+                                        onShowToast = { msg, tone -> vm.showToast(msg, tone) },
+                                        targetSubTabRequest = vm.settingsSubTabRequest,
                                     )
                                     MainTab.PACKS -> PacksScreen(
-                                        packs = packsState,
+                                        packs = vm.packsState,
                                         activePackId = settings.activeGamePack,
                                         settings = settings,
-                                        buildState = packBuilderUiState,
-                                        dialogState = packDialogState,
+                                        buildState = vm.packBuilderUiState,
+                                        onlineState = vm.onlinePacksUiState,
+                                        dialogState = vm.packDialogState,
                                         strings = strings,
-                                        onSelectPack = { packId ->
-                                            packDialogState = null
-                                            persistAndSyncSettings(settings.copy(activeGamePack = packId))
-                                            if (packId == "none") {
-                                                showToast(strings.packDisabledToast, FoxoToastTone.INFO)
-                                            } else {
-                                                val name = packsState.firstOrNull { it.id == packId }?.name ?: packId
-                                                showToast("${strings.packActivatedToast}: $name", FoxoToastTone.SUCCESS)
-                                            }
-                                        },
+                                        onSelectPack = { packId -> vm.selectPack(packId) },
                                         onImportJson = {
                                             importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                         },
                                         onImportCsvTsv = {
                                             if (settings.activeGamePack.isBlank() || settings.activeGamePack == "none") {
-                                                showToast(strings.packCsvNoTargetToast, FoxoToastTone.ERROR)
+                                                vm.showToast(strings.packCsvNoTargetToast, FoxoToastTone.ERROR)
                                             } else {
                                                 importCsvTsvLauncher.launch(
                                                     arrayOf("text/csv", "text/tab-separated-values", "text/plain", "*/*")
                                                 )
                                             }
                                         },
-                                        onGameNameChange = { v ->
-                                            packBuilderUiState = packBuilderUiState.copy(gameName = v)
-                                        },
-                                        onReferenceTextChange = { v ->
-                                            packBuilderUiState = packBuilderUiState.copy(referenceText = v)
-                                        },
-                                        onEnableSearchChange = { v ->
-                                            packBuilderUiState = packBuilderUiState.copy(enableSearch = v)
-                                        },
-                                        onGoConfigureProvider = {
-                                            settingsSubTabRequest = "translation" to System.nanoTime()
-                                            activeTab = MainTab.SETTINGS
-                                        },
-                                        onRequestStartBuild = { requestStartPackBuild() },
+                                        onGameNameChange = { v -> vm.updatePackBuilderGameName(v) },
+                                        onReferenceTextChange = { v -> vm.updatePackBuilderReferenceText(v) },
+                                        onEnableSearchChange = { v -> vm.updatePackBuilderEnableSearch(v) },
+                                        onGoConfigureProvider = { vm.openSettingsTranslationTab() },
+                                        onRequestStartBuild = { vm.requestStartPackBuild() },
                                         onConfirmStartBuild = { gameName, enableSearch ->
-                                            packDialogState = null
-                                            startPackBuild(gameName, enableSearch)
+                                            vm.startPackBuild(gameName, enableSearch)
                                         },
-                                        onCancelBuild = { cancelPackBuild() },
-                                        onRequestUpdatePack = { pack -> requestUpdatePack(pack) },
+                                        onCancelBuild = { vm.cancelPackBuild() },
+                                        onRequestUpdatePack = { pack -> vm.requestUpdatePack(pack) },
                                         onConfirmStartUpdate = { packId, packName, enableSearch ->
-                                            packDialogState = null
-                                            startPackUpdate(packId, packName, enableSearch)
+                                            vm.startPackUpdate(packId, packName, enableSearch)
                                         },
-                                        onRequestDeletePack = { pack ->
-                                            packDialogState = PackBuilderDialogState.ConfirmDelete(pack.id, pack.name)
+                                        onRequestDeletePack = { pack -> vm.requestDeletePack(pack) },
+                                        onConfirmDeletePack = { packId -> vm.deleteCustomPack(packId) },
+                                        onConfirmSavePartial = { partial -> vm.savePartialPack(partial) },
+                                        onCheckOnlineCatalog = { vm.triggerCheckPackCatalog(silent = false) },
+                                        onSyncOnlinePack = { item, mode ->
+                                            vm.startOnlinePackSync(listOf(item to mode))
                                         },
-                                        onConfirmDeletePack = { packId ->
-                                            packDialogState = null
-                                            deleteCustomPack(packId)
+                                        onUpdateAllOnlinePacks = {
+                                            val list = vm.onlinePacksUiState.updates.values
+                                                .map { it to PackSyncMode.SMART_MERGE }
+                                            if (list.isNotEmpty()) vm.startOnlinePackSync(list)
                                         },
-                                        onConfirmSavePartial = { partial ->
-                                            packDialogState = null
-                                            savePartialPack(partial)
+                                        onRequestResetOfficial = { item -> vm.requestResetOfficial(item) },
+                                        onConfirmResetOfficial = { item ->
+                                            vm.startOnlinePackSync(listOf(item to PackSyncMode.RESET_OFFICIAL))
                                         },
-                                        onDismissDialog = { packDialogState = null },
+                                        onSavePackRepoSource = { raw -> vm.saveCustomPackRepoSource(raw) },
+                                        onResetPackRepoSource = { vm.resetCustomPackRepoSource() },
+                                        onDismissDialog = { vm.dismissPackDialog() },
                                     )
                                 }
                             }
@@ -340,12 +308,12 @@ class MainActivity : ComponentActivity() {
                     }
 
                     FoxoToast(
-                        message = toastMessage,
-                        onDismiss = { toastMessage = null },
+                        message = vm.toastMessage,
+                        onDismiss = { vm.dismissToast() },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
 
-                    val activeCrashLog = lastCrashLog
+                    val activeCrashLog = vm.lastCrashLog
                     if (activeCrashLog != null) {
                         FoxoDialog(
                             visible = true,
@@ -356,14 +324,10 @@ class MainActivity : ComponentActivity() {
                             onConfirm = {
                                 val cm = getSystemService(ClipboardManager::class.java)
                                 cm?.setPrimaryClip(ClipData.newPlainText("FoxoCrashLog", activeCrashLog))
-                                FoxoCrashHandler.clearLastCrash(this@MainActivity)
-                                lastCrashLog = null
-                                showToast(strings.toastCrashLogCopied, FoxoToastTone.SUCCESS)
+                                vm.clearCrashLog()
+                                vm.showToast(strings.toastCrashLogCopied, FoxoToastTone.SUCCESS)
                             },
-                            onDismiss = {
-                                FoxoCrashHandler.clearLastCrash(this@MainActivity)
-                                lastCrashLog = null
-                            },
+                            onDismiss = { vm.clearCrashLog() },
                         ) {
                             val crashBoxShape = RoundedCornerShape(10.dp)
                             Box(
@@ -394,496 +358,67 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         permissionsState = readPermissionSnapshot()
-        settingsState = configStore.load()
-        refreshGamePacksAsync()
-        val deferredApk = pendingInstallApk
+        viewModel.reloadSettingsFromDisk()
+        viewModel.refreshGamePacksAsync()
+        val pendingEvent = viewModel.pendingInstallApkEvent
+        if (pendingEvent != null && pendingEvent.isFile) {
+            viewModel.consumePendingInstallApk()
+            launchApkInstaller(pendingEvent)
+            return
+        }
+        val deferredApk = viewModel.deferredPermissionApk
         if (deferredApk != null && deferredApk.isFile) {
-            val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
-                runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+            val canInstall = runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
             if (canInstall) {
-                pendingInstallApk = null
+                viewModel.deferredPermissionApk = null
                 launchApkInstaller(deferredApk)
             }
         }
     }
 
-    override fun onDestroy() {
-        packBuildCancelToken?.cancel()
-        packBuildJob?.cancel()
-        super.onDestroy()
-    }
-
-    private fun requestStartPackBuild() {
-        val pb = foxoStrings(settingsState.language).packBuilder
-        if (packBuilderUiState.isRunning) {
-            showToast(pb.packTaskBusyToast, FoxoToastTone.INFO)
-            return
-        }
-        val gname = packBuilderUiState.gameName.trim()
-        if (gname.isEmpty()) {
-            showToast(pb.packNeedGameNameToast, FoxoToastTone.ERROR)
-            return
-        }
-        val prov = PackBuilder.resolveProvider(settingsState)
-        if (!prov.supported) {
-            packDialogState = PackBuilderDialogState.ProviderUnsupported(prov.reason)
-            return
-        }
-        packDialogState = PackBuilderDialogState.ConfirmBuild(
-            gameName = gname,
-            provider = prov,
-            enableSearch = packBuilderUiState.enableSearch,
-        )
-    }
-
-    private fun requestUpdatePack(pack: GamePackSummary) {
-        val pb = foxoStrings(settingsState.language).packBuilder
-        if (packBuilderUiState.isRunning) {
-            showToast(pb.packTaskBusyToast, FoxoToastTone.INFO)
-            return
-        }
-        packBuilderUiState = packBuilderUiState.copy(gameName = pack.name)
-        val prov = PackBuilder.resolveProvider(settingsState)
-        if (!prov.supported) {
-            packDialogState = PackBuilderDialogState.ProviderUnsupported(prov.reason)
-            return
-        }
-        packDialogState = PackBuilderDialogState.ConfirmUpdate(
-            packId = pack.id,
-            packName = pack.name,
-            updatedAt = pack.updatedAt,
-            provider = prov,
-            enableSearch = packBuilderUiState.enableSearch,
-        )
-    }
-
-    private fun startPackBuild(gameName: String, enableSearch: Boolean) {
-        if (packBuilderUiState.isRunning) return
-        val snapshotSettings = settingsState
-        val strings = foxoStrings(snapshotSettings.language)
-        val pb = strings.packBuilder
-        val refText = packBuilderUiState.referenceText
-        val token = CancelToken()
-        packBuildCancelToken = token
-        packBuildJob?.cancel()
-        packBuilderUiState = packBuilderUiState.copy(
-            isRunning = true,
-            isUpdate = false,
-            progressPercent = 8,
-            statusText = String.format(Locale.US, pb.packPreparingBuildFmt, gameName),
-            statusTone = PackBuildStatusTone.NEUTRAL,
-            usage = PackBuildUsage(),
-        )
-        packBuildJob = lifecycleScope.launch {
-            try {
-                val res = withContext(Dispatchers.IO) {
-                    val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
-                        gamePackManager = it
-                    }
-                    packBuilder.buildGamePackWithAi(
-                        gameName = gameName,
-                        settings = snapshotSettings,
-                        gamePackManager = mgr,
-                        tier = "standard",
-                        enableSearch = enableSearch,
-                        referenceText = refText,
-                        mergeExisting = true,
-                        cancelToken = token,
-                        onProgress = { step, total, stage, stageGame, usage ->
-                            val stageText = formatStageText(strings, stage, stageGame)
-                            val pct = (((step - 0.35f) / total.coerceAtLeast(1)) * 100f)
-                                .toInt()
-                                .coerceIn(10, 95)
-                            runOnUiThread {
-                                if (packBuildCancelToken === token) {
-                                    packBuilderUiState = packBuilderUiState.copy(
-                                        progressPercent = pct,
-                                        statusText = "[$step/$total] $stageText",
-                                        statusTone = PackBuildStatusTone.NEUTRAL,
-                                        usage = usage,
-                                    )
-                                }
-                            }
-                        },
-                    )
-                }
-                handlePackBuildFinished(res, strings)
-            } catch (e: Exception) {
-                val msg = e.message?.trim().orEmpty().ifBlank { e.javaClass.simpleName }
-                handlePackBuildFailed(msg, strings)
-            }
-        }
-    }
-
-    private fun startPackUpdate(packId: String, packName: String, enableSearch: Boolean) {
-        if (packBuilderUiState.isRunning) return
-        val snapshotSettings = settingsState
-        val strings = foxoStrings(snapshotSettings.language)
-        val pb = strings.packBuilder
-        val refText = packBuilderUiState.referenceText
-        val token = CancelToken()
-        packBuildCancelToken = token
-        packBuildJob?.cancel()
-        packBuilderUiState = packBuilderUiState.copy(
-            isRunning = true,
-            isUpdate = true,
-            progressPercent = 8,
-            statusText = String.format(Locale.US, pb.packPreparingUpdateFmt, packName),
-            statusTone = PackBuildStatusTone.NEUTRAL,
-            usage = PackBuildUsage(),
-        )
-        packBuildJob = lifecycleScope.launch {
-            try {
-                val res = withContext(Dispatchers.IO) {
-                    val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
-                        gamePackManager = it
-                    }
-                    packBuilder.updateGamePackWithAi(
-                        packId = packId,
-                        settings = snapshotSettings,
-                        gamePackManager = mgr,
-                        enableSearch = enableSearch,
-                        referenceText = refText,
-                        cancelToken = token,
-                        onProgress = { step, total, stage, stageGame, usage ->
-                            val stageText = formatStageText(strings, stage, stageGame)
-                            val pct = (((step - 0.35f) / total.coerceAtLeast(1)) * 100f)
-                                .toInt()
-                                .coerceIn(10, 95)
-                            runOnUiThread {
-                                if (packBuildCancelToken === token) {
-                                    packBuilderUiState = packBuilderUiState.copy(
-                                        progressPercent = pct,
-                                        statusText = "[$step/$total] $stageText",
-                                        statusTone = PackBuildStatusTone.NEUTRAL,
-                                        usage = usage,
-                                    )
-                                }
-                            }
-                        },
-                    )
-                }
-                handlePackBuildFinished(res, strings)
-            } catch (e: Exception) {
-                val msg = e.message?.trim().orEmpty().ifBlank { e.javaClass.simpleName }
-                handlePackBuildFailed(msg, strings)
-            }
-        }
-    }
-
-    private fun cancelPackBuild() {
-        val pb = foxoStrings(settingsState.language).packBuilder
-        packBuildCancelToken?.cancel()
-        packBuilderUiState = packBuilderUiState.copy(statusText = pb.packStoppingStatus)
-    }
-
-    private suspend fun handlePackBuildFinished(res: com.foxo.android.pack.PackBuildResult, strings: FoxoStrings) {
-        val pb = strings.packBuilder
-        packBuildCancelToken = null
-        packBuildJob = null
-        if (res.cancelled) {
-            packBuilderUiState = packBuilderUiState.copy(
-                isRunning = false,
-                progressPercent = 0,
-                statusText = pb.packBuildStoppedStatus,
-                statusTone = PackBuildStatusTone.NEUTRAL,
-                usage = res.usage,
-            )
-            val partial = res.partialPack
-            if (partial != null) {
-                packDialogState = PackBuilderDialogState.SavePartial(partial, res.usage.totalTokens)
-            }
-            return
-        }
-
-        val summaries = withContext(Dispatchers.IO) {
-            val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
-                gamePackManager = it
-            }
-            mgr.listPackSummaries()
-        }
-        packsState = summaries
-        FoxoServiceBridge.requestReloadGamePacks()
-
-        when {
-            res.isUpdate && res.upToDate -> {
-                packBuilderUiState = packBuilderUiState.copy(
-                    isRunning = false,
-                    progressPercent = 100,
-                    statusText = String.format(Locale.US, pb.packUpdateUpToDateStatusFmt, res.name),
-                    statusTone = PackBuildStatusTone.SUCCESS,
-                    usage = res.usage,
-                )
-                packDialogState = PackBuilderDialogState.UpdateUpToDate(res)
-            }
-            res.isUpdate -> {
-                packBuilderUiState = packBuilderUiState.copy(
-                    isRunning = false,
-                    progressPercent = 100,
-                    statusText = String.format(
-                        Locale.US,
-                        pb.packUpdateDoneStatusFmt,
-                        res.name,
-                        res.addedTerms,
-                        res.addedEntries,
-                    ),
-                    statusTone = PackBuildStatusTone.SUCCESS,
-                    usage = res.usage,
-                )
-                packDialogState = PackBuilderDialogState.UpdateCompleted(res)
-            }
-            else -> {
-                packBuilderUiState = packBuilderUiState.copy(
-                    isRunning = false,
-                    progressPercent = 100,
-                    statusText = String.format(
-                        Locale.US,
-                        pb.packBuildDoneStatusFmt,
-                        res.name,
-                        res.termsCount,
-                        res.entriesCount,
-                    ),
-                    statusTone = PackBuildStatusTone.SUCCESS,
-                    usage = res.usage,
-                )
-                packDialogState = PackBuilderDialogState.BuildCompleted(res)
-            }
-        }
-    }
-
-    private fun handlePackBuildFailed(errMsg: String, strings: FoxoStrings) {
-        val pb = strings.packBuilder
-        packBuildCancelToken = null
-        packBuildJob = null
-        packBuilderUiState = packBuilderUiState.copy(
-            isRunning = false,
-            progressPercent = 0,
-            statusText = String.format(Locale.US, pb.packBuildFailedStatusFmt, errMsg),
-            statusTone = PackBuildStatusTone.ERROR,
-        )
-        packDialogState = PackBuilderDialogState.BuildFailed(errMsg)
-    }
-
-    private fun savePartialPack(partial: GamePack) {
-        val pb = foxoStrings(settingsState.language).packBuilder
-        lifecycleScope.launch {
-            val summaries = withContext(Dispatchers.IO) {
-                val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
-                    gamePackManager = it
-                }
-                mgr.savePackData(partial, mergeExisting = true)
-                mgr.listPackSummaries()
-            }
-            packsState = summaries
-            FoxoServiceBridge.requestReloadGamePacks()
-            showToast(pb.packPartialSavedToast, FoxoToastTone.SUCCESS)
-        }
-    }
-
-    private fun deleteCustomPack(packId: String) {
-        val pb = foxoStrings(settingsState.language).packBuilder
-        lifecycleScope.launch {
-            val (deleted, summaries) = withContext(Dispatchers.IO) {
-                val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
-                    gamePackManager = it
-                }
-                val ok = mgr.deleteCustomPack(packId)
-                if (ok) {
-                    runCatching { cacheStore.clear(gamePack = packId) }
-                }
-                ok to mgr.listPackSummaries()
-            }
-            if (deleted) {
-                packsState = summaries
-                if (settingsState.activeGamePack == packId) {
-                    val fallback = if (summaries.any { it.id == "azur_promilia" }) "azur_promilia" else "none"
-                    persistAndSyncSettings(settingsState.copy(activeGamePack = fallback))
-                }
-                FoxoServiceBridge.requestReloadGamePacks()
-                showToast(pb.packDeletedToast, FoxoToastTone.INFO)
-            }
-        }
-    }
-
-    private fun formatStageText(strings: FoxoStrings, stage: PackBuildStage, gameName: String): String {
-        val pb = strings.packBuilder
-        return when (stage) {
-            PackBuildStage.S1_IDENTIFY -> pb.packStageIdentify
-            PackBuildStage.S2_TERMS -> pb.packStageTerms
-            PackBuildStage.S3_UI_ENTRIES -> pb.packStageUiEntries
-            PackBuildStage.S4_VN_ENTRIES -> pb.packStageVnEntries
-            PackBuildStage.S4_SLG_ENTRIES -> pb.packStageSlgEntries
-            PackBuildStage.S4_OTHER_ENTRIES -> pb.packStageOtherEntries
-            PackBuildStage.S4_RPG_ENTRIES -> pb.packStageRpgEntries
-            PackBuildStage.UPD_S1_SEARCH -> String.format(Locale.US, pb.packStageUpdSearchFmt, gameName)
-            PackBuildStage.UPD_S2_TERMS -> pb.packStageUpdTerms
-            PackBuildStage.UPD_S3_ENTRIES -> pb.packStageUpdEntries
-        }
-    }
-
-    private fun triggerCheckUpdates(silent: Boolean) {
-        if (updateUiState.status == UpdateStatus.CHECKING || updateUiState.status == UpdateStatus.DOWNLOADING) {
-            return
-        }
-        val strings = foxoStrings(settingsState.language)
-        val isZh = !settingsState.language.lowercase().startsWith("en")
-        val fallbackNotes = FoxoUpdater.defaultLocalReleaseNotes(zh = isZh)
-        updateUiState = updateUiState.copy(
-            status = UpdateStatus.CHECKING,
-            errorMessage = "",
-        )
-        lifecycleScope.launch {
-            val info = withContext(Dispatchers.IO) {
-                updater.checkForUpdates(
-                    currentVersion = BuildConfig.VERSION_NAME,
-                    fallbackNotes = fallbackNotes,
-                )
-            }
-            updateUiState = updateUiState.copy(
-                status = info.status,
-                info = info,
-                downloadedBytes = 0L,
-                totalBytes = 0L,
-                downloadedApkPath = null,
-                errorMessage = info.error,
-            )
-            when (info.status) {
-                UpdateStatus.UPDATE_AVAILABLE -> {
-                    showToast(
-                        String.format(Locale.US, strings.toastUpdateAvailableFmt, info.latestVersion),
-                        FoxoToastTone.INFO,
-                    )
-                }
-                UpdateStatus.UP_TO_DATE -> if (!silent) {
-                    showToast(strings.toastUpdateUpToDate, FoxoToastTone.SUCCESS)
-                }
-                UpdateStatus.ERROR -> if (!silent) {
-                    showToast(
-                        String.format(Locale.US, strings.updateStatusErrorFmt, info.error),
-                        FoxoToastTone.ERROR,
-                    )
-                }
-                else -> {}
-            }
-        }
-    }
-
-    private fun triggerDownloadOrInstallUpdate() {
-        val state = updateUiState
-        if (state.status == UpdateStatus.READY_TO_INSTALL && !state.downloadedApkPath.isNullOrBlank()) {
-            val existing = File(state.downloadedApkPath)
-            if (existing.isFile) {
-                launchApkInstaller(existing)
-                return
-            }
-        }
-        val info = state.info ?: return
-        if (info.assetUrl.isBlank() || state.status == UpdateStatus.DOWNLOADING) return
-
-        val strings = foxoStrings(settingsState.language)
-        updateCancelFlag.set(false)
-        updateJob?.cancel()
-        updateUiState = state.copy(
-            status = UpdateStatus.DOWNLOADING,
-            downloadedBytes = 0L,
-            totalBytes = info.assetSize,
-            downloadedApkPath = null,
-            errorMessage = "",
-        )
-        updateJob = lifecycleScope.launch {
-            val updateDir = File(cacheDir, "updates")
-            val result = withContext(Dispatchers.IO) {
-                updater.downloadApk(
-                    info = info,
-                    targetDir = updateDir,
-                    cancelFlag = updateCancelFlag,
-                    onProgress = { dl, total ->
-                        runOnUiThread {
-                            if (updateUiState.status == UpdateStatus.DOWNLOADING) {
-                                updateUiState = updateUiState.copy(
-                                    downloadedBytes = dl,
-                                    totalBytes = total,
-                                )
-                            }
-                        }
-                    },
-                )
-            }
-            result.onSuccess { apkFile ->
-                updateUiState = updateUiState.copy(
-                    status = UpdateStatus.READY_TO_INSTALL,
-                    downloadedApkPath = apkFile.absolutePath,
-                )
-                launchApkInstaller(apkFile)
-            }.onFailure { err ->
-                if (err is FoxoUpdater.CancelledException || updateCancelFlag.get()) {
-                    updateUiState = updateUiState.copy(
-                        status = UpdateStatus.UPDATE_AVAILABLE,
-                        downloadedBytes = 0L,
-                        downloadedApkPath = null,
-                    )
-                    showToast(strings.toastUpdateDownloadCancelled, FoxoToastTone.INFO)
-                } else {
-                    val msg = err.message?.trim().orEmpty().ifBlank { err.javaClass.simpleName }
-                    updateUiState = updateUiState.copy(
-                        status = UpdateStatus.ERROR,
-                        errorMessage = msg,
-                    )
-                    showToast(String.format(Locale.US, strings.updateStatusErrorFmt, msg), FoxoToastTone.ERROR)
-                }
-            }
-        }
-    }
-
-    private fun cancelUpdateDownload() {
-        updateCancelFlag.set(true)
-    }
-
     private fun launchApkInstaller(apkFile: File) {
-        val strings = foxoStrings(settingsState.language)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val canInstall = runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
-            if (!canInstall) {
-                pendingInstallApk = apkFile
-                showToast(strings.toastNeedInstallPerm, FoxoToastTone.INFO)
-                val permIntent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:$packageName"),
-                )
-                runCatching { startActivity(permIntent) }
-                return
-            }
+        val strings = foxoStrings(viewModel.settingsState.language)
+        val canInstall = runCatching { packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        if (!canInstall) {
+            viewModel.deferredPermissionApk = apkFile
+            viewModel.showToast(strings.toastNeedInstallPerm, FoxoToastTone.INFO)
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            )
+            runCatching { startActivity(permIntent) }
+            return
         }
-        val started = runCatching {
-            startActivity(updater.buildInstallIntent(this, apkFile))
-            true
-        }.getOrDefault(false)
-        if (!started) {
-            showToast(strings.toastUpdateInstallFailed, FoxoToastTone.ERROR)
+        val appCtx = applicationContext
+        lifecycleScope.launch {
+            val verified = withContext(Dispatchers.IO) {
+                FoxoUpdater.verifyApkPackageAndSignature(appCtx, apkFile)
+            }
+            if (!verified) {
+                withContext(Dispatchers.IO) { runCatching { apkFile.delete() } }
+                viewModel.markApkVerificationFailed()
+                viewModel.showToast(strings.toastUpdateInstallFailed, FoxoToastTone.ERROR)
+                return@launch
+            }
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                viewModel.deferredPermissionApk = apkFile
+                return@launch
+            }
+            val started = runCatching {
+                startActivity(viewModel.updater.buildInstallIntent(this@MainActivity, apkFile))
+                true
+            }.getOrDefault(false)
+            if (!started) {
+                viewModel.showToast(strings.toastUpdateInstallFailed, FoxoToastTone.ERROR)
+            }
         }
     }
 
     private fun openExternalUrl(url: String) {
-        if (url.isBlank()) return
+        val safeUrl = FoxoUpdater.sanitizeHttpUrl(url)
+        if (safeUrl.isEmpty()) return
         runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }
-    }
-
-    private fun refreshGamePacksAsync() {
-        lifecycleScope.launch {
-            val summaries = withContext(Dispatchers.IO) {
-                runCatching {
-                    val existing = gamePackManager
-                    val mgr = if (existing == null) {
-                        GamePackManager.fromContext(applicationContext).also { gamePackManager = it }
-                    } else {
-                        existing.also { it.reload() }
-                    }
-                    mgr.listPackSummaries()
-                }.getOrDefault(emptyList())
-            }
-            packsState = summaries
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)))
         }
     }
 
@@ -891,13 +426,18 @@ class MainActivity : ComponentActivity() {
         projectionLauncher = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) { result ->
-            val strings = foxoStrings(settingsState.language)
+            val strings = foxoStrings(viewModel.settingsState.language)
             val data = result.data
             if (result.resultCode == Activity.RESULT_OK && data != null) {
-                ScreenCaptureService.startWithProjection(this, result.resultCode, data)
-                showToast(strings.toastServiceStarted, FoxoToastTone.SUCCESS)
+                ScreenCaptureService.startWithProjection(
+                    context = this,
+                    resultCode = result.resultCode,
+                    data = data,
+                    isSingleApp = pendingProjectionSingleApp,
+                )
+                viewModel.showToast(strings.toastServiceStarted, FoxoToastTone.SUCCESS)
             } else {
-                showToast(strings.toastProjectionDenied, FoxoToastTone.INFO)
+                viewModel.showToast(strings.toastProjectionDenied, FoxoToastTone.INFO)
             }
         }
 
@@ -925,42 +465,37 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleStartFloatingService() {
-        val strings = foxoStrings(settingsState.language)
+        val settings = viewModel.settingsState
+        val strings = foxoStrings(settings.language)
         permissionsState = readPermissionSnapshot()
         if (!permissionsState.overlayGranted) {
-            showToast(strings.toastNeedOverlayPerm, FoxoToastTone.ERROR)
+            viewModel.showToast(strings.toastNeedOverlayPerm, FoxoToastTone.ERROR)
             openOverlayPermissionSettings()
             return
         }
 
-        if (settingsState.captureMode == CaptureMode.SINGLE_APP &&
+        if (settings.captureMode == CaptureMode.SINGLE_APP &&
             Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
         ) {
-            showToast(strings.toastAndroid14Fallback, FoxoToastTone.INFO)
+            viewModel.showToast(strings.toastAndroid14Fallback, FoxoToastTone.INFO)
         }
 
-        val isLocalEndpoint = "localhost" in settingsState.ai.baseUrl.lowercase() ||
-            "127.0.0.1" in settingsState.ai.baseUrl.lowercase()
-        if (settingsState.translationMode == TranslationMode.ONLINE &&
-            settingsState.ai.apiKey.isBlank() &&
+        val isLocalEndpoint = "localhost" in settings.ai.baseUrl.lowercase() ||
+            "127.0.0.1" in settings.ai.baseUrl.lowercase()
+        if (settings.translationMode == TranslationMode.ONLINE &&
+            settings.ai.apiKey.isBlank() &&
             !isLocalEndpoint
         ) {
-            showToast(strings.toastNeedApiKey, FoxoToastTone.INFO)
+            viewModel.showToast(strings.toastNeedApiKey, FoxoToastTone.INFO)
         }
 
-        persistAndSyncSettings(settingsState)
-        val intent = ScreenCaptureService.createProjectionIntent(this, settingsState.captureMode)
+        viewModel.persistAndSyncSettings(settings)
+        pendingProjectionSingleApp = (
+            settings.captureMode == CaptureMode.SINGLE_APP &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            )
+        val intent = ScreenCaptureService.createProjectionIntent(this, settings.captureMode)
         projectionLauncher.launch(intent)
-    }
-
-    private fun persistAndSyncSettings(updated: FoxoSettings) {
-        val saved = configStore.save(updated)
-        settingsState = saved
-        FoxoServiceBridge.updateSettings(saved)
-    }
-
-    private fun showToast(text: String, tone: FoxoToastTone = FoxoToastTone.INFO) {
-        toastMessage = FoxoToastMessage(text = text, tone = tone)
     }
 
     private fun readPermissionSnapshot(): PermissionSnapshot {
@@ -1032,66 +567,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun importPackJsonFromUri(uri: Uri) {
-        val strings = foxoStrings(settingsState.language)
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                        it.readText()
-                    } ?: error("Empty file")
-                    val fallbackId = extractBaseName(uri)
-                        .replace(Regex("""[^a-zA-Z0-9_-]"""), "_")
-                        .ifBlank { "custom_pack" }
-                    val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
-                        gamePackManager = it
-                    }
-                    val imported = mgr.importPackFromJson(raw, fallbackId)
-                    imported to mgr.listPackSummaries()
-                }
-            }
-            result.onSuccess { (imported, summaries) ->
-                val (pack, count) = imported
-                packsState = summaries
-                persistAndSyncSettings(settingsState.copy(activeGamePack = pack.packId))
-                FoxoServiceBridge.requestReloadGamePacks()
-                showToast("${strings.packImportedToast}: ${pack.name} ($count)", FoxoToastTone.SUCCESS)
-            }.onFailure {
-                showToast(strings.packImportFailedToast, FoxoToastTone.ERROR)
-            }
+        val resolver = applicationContext.contentResolver
+        val fallbackId = slugifyPackId(extractBaseName(uri).ifBlank { "custom_pack" })
+        viewModel.importPackJson {
+            val raw = resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                it.readText()
+            } ?: error("Empty file")
+            raw to fallbackId
         }
     }
 
     private fun importEntriesFromUri(uri: Uri) {
-        val strings = foxoStrings(settingsState.language)
-        val targetPackId = settingsState.activeGamePack
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                        it.readText()
-                    } ?: error("Empty file")
-                    val fileName = queryDisplayName(uri).lowercase()
-                    val firstLine = raw.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-                    val isTsv = fileName.endsWith(".tsv") || firstLine.count { it == '\t' } > firstLine.count { it == ',' }
-                    val mgr = gamePackManager ?: GamePackManager.fromContext(applicationContext).also {
-                        gamePackManager = it
-                    }
-                    val added = mgr.importEntriesFromCsvOrTsv(targetPackId, raw, isTsv)
-                    added to mgr.listPackSummaries()
-                }
-            }
-            result.onSuccess { (added, summaries) ->
-                if (added > 0) {
-                    packsState = summaries
-                    FoxoServiceBridge.requestReloadGamePacks()
-                    FoxoServiceBridge.updateSettings(settingsState)
-                    showToast("${strings.packCsvImportedToast}: $added", FoxoToastTone.SUCCESS)
-                } else {
-                    showToast(strings.packImportFailedToast, FoxoToastTone.ERROR)
-                }
-            }.onFailure {
-                showToast(strings.packImportFailedToast, FoxoToastTone.ERROR)
-            }
+        val resolver = applicationContext.contentResolver
+        val fileName = queryDisplayName(uri)
+        viewModel.importEntries {
+            val raw = resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                it.readText()
+            } ?: error("Empty file")
+            raw to fileName
         }
     }
 

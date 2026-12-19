@@ -5,6 +5,8 @@ import sys
 import json
 import copy
 import shutil
+import threading
+import time
 
 # ============================================================
 # 路径常量（同时兼容源码运行与 PyInstaller 打包后的单文件 Foxo.exe）
@@ -20,6 +22,7 @@ APP_DIR = os.path.dirname(sys.executable) if IS_FROZEN else os.path.dirname(PACK
 
 PROJECT_ROOT = BUNDLE_DIR
 DATA_DIR = os.path.join(APP_DIR, 'data')
+PACK_STORE_DIR = os.path.join(DATA_DIR, '.pack_store')
 MODELS_DIR = os.path.join(APP_DIR, 'models')
 OCR_MODELS_DIR = os.path.join(MODELS_DIR, 'ocr')
 LOGS_DIR = os.path.join(APP_DIR, 'logs')
@@ -38,7 +41,8 @@ def _ensure_user_data_seeded():
     if not os.path.isdir(seed_root):
         return
     os.makedirs(DATA_DIR, exist_ok=True)
-    for root, _dirs, files in os.walk(seed_root):
+    for root, dirs, files in os.walk(seed_root):
+        dirs[:] = [d for d in dirs if not d.startswith('.')]
         rel_dir = os.path.relpath(root, seed_root)
         dst_dir = DATA_DIR if rel_dir == '.' else os.path.join(DATA_DIR, rel_dir)
         os.makedirs(dst_dir, exist_ok=True)
@@ -90,6 +94,8 @@ AUTHOR_BILIBILI_URL = 'https://space.bilibili.com/284856636'
 
 # GitHub 仓库标识（格式 'owner/Foxo'），用于官方源与镜像源检测更新
 GITHUB_REPO = 'miaoyu2233/Foxo'
+PACKS_REPO = 'miaoyu2233/Foxo-Packs'
+PACKS_REPO_BRANCH = 'main'
 GITHUB_API_BASE = 'https://api.github.com'
 GITHUB_WEB_BASE = 'https://github.com'
 GITHUB_MIRRORS = (
@@ -99,10 +105,10 @@ GITHUB_MIRRORS = (
 )
 
 CURRENT_RELEASE_NOTES = (
-    'Foxo v0.6.0\n'
-    '- Android 客户端正式发布（Foxo-android-arm64.apk）：支持 Android 10+ 免 Root 原地覆盖翻译，提供全屏 / 选区 / Android 14+ 单应用三种捕获模式；方形悬浮 FO/XO 图标支持单击单页、长按自动、双击快捷菜单与贴边半隐；提供低 / 标准 / 高三档性能（默认高性能），内置 PP-OCRv5 日文识别与 cp932 简体过滤、PC/Android 共享游戏词库包三级直替及分区 SQLite 缓存，支持应用内 GitHub 与国内镜像检查更新及 APK 下载安装。\n'
-    '- PC 与 Android 双端界面配色统一升级为柔和零灰感的「浅暖杏」：统一采用浅暖杏白画布 #FFF8F2、分组卡片与输入容器 #FFF0E2、高层浮出表面 #FFFDF9、滑轨槽底 #FCE2C9 及细描边 #F7DEC8 / #F0CFAF，保留高辨识度 #FF9500 暖橙高亮与文字对比度。\n'
-    '- PC 端新增集中主题引擎（foxo/ui/theme.py）：在「设置 -> 界面 -> 界面外观」支持「浅暖杏 / 经典暖瓷」免重启即时无损切换。'
+    'Foxo v0.7.0\n'
+    '- 双端在线词库商店（miaoyu2233/Foxo-Packs）、三方智能合并与官方词库 AI 补全派生个人副本：PC 与 Android 词库页统一为「已安装 / 在线词库 / 制作词库」，支持启动静默检查更新、角标提醒、SHA-256 校验与保留用户修改的智能合并；对官方词库执行 AI 补全自动派生个人副本并保留原官方文件。Android 端同步补齐软件内 AI 制作与增量更新专属词库功能（支持阿里云百炼与 DeepSeek 官方联网搜索）。\n'
+    '- 双端安全与稳定性加固：Android API Key 改由 Android Keystore AES-256-GCM 加密存储、默认禁用非本地明文 HTTP、应用内更新校验 APK 包名与签名指纹并加固媒体投屏旋转与并发释放；PC 端修复 GDI/DXGI 句柄泄漏、跨帧并发状态与翻译失败去重卡死、配置原子写盘与日志凭据脱敏，安装程序强制校验 FOXOSFX1 载荷 SHA-256 并拦截系统目录误删。\n'
+    '- OCR 识别精度与界面打磨：双端同步修复横排密集日文工具栏拆框、CTC 字框左漂与右对齐快捷键菜单跨行误合/对齐错乱；PC 端修复设置「词库包」页窄视口溢出裁切与切页过渡底部圆角闪现直角；双端统一固定「浅暖杏」极简扁平主题（移除 PC 端经典暖瓷切换项）。'
 )
 
 # ============================================================
@@ -164,7 +170,6 @@ DEFAULT_CONFIG = {
     'clipboard_tone': 'polite',          # 剪贴板翻译语气: 'polite'（自然礼貌） | 'casual'（轻松口语）
     'clipboard_src_lang': 'zh-CN',       # 剪贴板翻译源语言
     'clipboard_dest_lang': 'ja',         # 剪贴板翻译目标语言
-    'game_dict': {},
 
     # 性能 - 开关项
     'ocr_warmup': True,
@@ -230,7 +235,7 @@ DEFAULT_CONFIG = {
 
     # 界面 - 动效档位（'performance' 轻快 | 'balanced' 均衡 | 'comfort' 丰富）
     'animation_level': 'comfort',
-    # 界面 - 主题配色（'soft_porcelain' 浅暖杏 | 'classic' 经典暖瓷）
+    # 界面 - 主题配色（统一「浅暖杏」）
     'ui_theme': 'soft_porcelain',
 
     # 选区模式 - 一句话模式
@@ -238,6 +243,7 @@ DEFAULT_CONFIG = {
 
     # 关于与自动更新
     'auto_check_update': True,
+    'pack_repo_source': '',             # 自定义在线词库源（留空默认 miaoyu2233/Foxo-Packs）
 
     # 开发者选项
     'allow_screen_recording': False,    # 允许录屏（演示模式）：关闭覆盖层防截屏并启用 WGC 窗口独立抓取
@@ -262,6 +268,7 @@ def load_config():
                         merged[k] = v
                 merged.pop('preset', None)
                 merged.pop('mymemory', None)
+                merged.pop('game_dict', None)
                 if merged.get('translation_source') not in ('ai', 'baidu', 'youdao', 'deepl'):
                     merged['translation_source'] = 'ai'
                 merged['first_run_completed'] = True
@@ -282,8 +289,7 @@ def load_config():
                 merged['hotkeys'] = clean_hk
                 if merged.get('animation_level') not in ('performance', 'balanced', 'comfort'):
                     merged['animation_level'] = 'comfort'
-                if merged.get('ui_theme') not in ('soft_porcelain', 'classic'):
-                    merged['ui_theme'] = 'soft_porcelain'
+                merged['ui_theme'] = 'soft_porcelain'
                 merged['allow_screen_recording'] = bool(merged.get('allow_screen_recording', False))
                 try:
                     _lmf = int(merged.get('log_max_files', 10))
@@ -306,13 +312,40 @@ def load_config():
                     merged['ai_turbo_chunk_size'] = 6
                 return merged
         except Exception:
-            pass
+            try:
+                shutil.copy2(CONFIG_FILE, CONFIG_FILE + '.bak')
+            except OSError:
+                pass
     return copy.deepcopy(DEFAULT_CONFIG)
 
 
+def _atomic_write_json(path, data):
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f'{path}.tmp.{os.getpid()}.{threading.get_ident()}'
+    try:
+        with open(tmp_path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, path)
+                break
+            except PermissionError:
+                if attempt >= 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 def save_config(cfg):
-    with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    _atomic_write_json(CONFIG_FILE, cfg)
 
 
 def load_game_dict():
@@ -327,8 +360,7 @@ def load_game_dict():
 
 def save_game_dict(d):
     os.makedirs(DATA_DIR, exist_ok=True)
-    with open(DEFAULT_DICT_FILE, 'w', encoding='utf-8') as f:
-        json.dump(d, f, ensure_ascii=False, indent=2)
+    _atomic_write_json(DEFAULT_DICT_FILE, d)
 
 
 # ============================================================

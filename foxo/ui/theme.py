@@ -1,4 +1,6 @@
-"""Foxo 集中主题引擎：支持「浅暖杏 (soft_porcelain)」与「经典暖瓷 (classic)」即时无损切换"""
+"""Foxo 集中主题引擎：统一承载「浅暖杏 (soft_porcelain)」扁平配色"""
+
+from __future__ import annotations
 
 import re
 from PySide6.QtGui import QColor
@@ -13,9 +15,8 @@ except ImportError:
 from foxo.config import config, save_config
 
 
-UI_THEME_CLASSIC = 'classic'
 UI_THEME_SOFT = 'soft_porcelain'
-UI_THEME_KEYS = (UI_THEME_SOFT, UI_THEME_CLASSIC)
+UI_THEME_KEYS = (UI_THEME_SOFT,)
 DEFAULT_UI_THEME = UI_THEME_SOFT
 
 _CLASSIC_THEME = {
@@ -80,6 +81,7 @@ _CLASSIC_TO_SOFT_HEX = {
     '#F5DFC9': '#FFE0C2',
     '#EED1B4': '#F9D5B0',
     '#F0C999': '#F5CCA0',
+    '#8A827C': '#857467',
 }
 
 _CLASSIC_RGB_TO_SOFT = {
@@ -97,34 +99,28 @@ THEME = dict(_CLASSIC_THEME)
 _ACTIVE_THEME_KEY = None
 
 
-def _build_theme_dict(theme_key: str) -> dict:
-    if theme_key == UI_THEME_CLASSIC:
-        return dict(_CLASSIC_THEME)
+def _build_theme_dict(theme_key: str = DEFAULT_UI_THEME) -> dict:
     return {
         k: _CLASSIC_TO_SOFT_HEX.get(v.upper(), v)
         for k, v in _CLASSIC_THEME.items()
     }
 
 
-def _sync_theme_dict(theme_key: str):
+def _sync_theme_dict(theme_key: str = DEFAULT_UI_THEME):
     global _ACTIVE_THEME_KEY
-    if _ACTIVE_THEME_KEY == theme_key:
+    if _ACTIVE_THEME_KEY == DEFAULT_UI_THEME:
         return
     THEME.clear()
-    THEME.update(_build_theme_dict(theme_key))
-    _ACTIVE_THEME_KEY = theme_key
+    THEME.update(_build_theme_dict(DEFAULT_UI_THEME))
+    _ACTIVE_THEME_KEY = DEFAULT_UI_THEME
 
 
 def get_ui_theme() -> str:
-    raw = config.get('ui_theme', DEFAULT_UI_THEME)
-    key = raw if raw in UI_THEME_KEYS else DEFAULT_UI_THEME
-    _sync_theme_dict(key)
-    return key
+    _sync_theme_dict(DEFAULT_UI_THEME)
+    return DEFAULT_UI_THEME
 
 
 def thex(hex_str: str) -> str:
-    if get_ui_theme() == UI_THEME_CLASSIC:
-        return hex_str
     return _CLASSIC_TO_SOFT_HEX.get(str(hex_str).upper(), hex_str)
 
 
@@ -136,8 +132,7 @@ def tcol(color, alpha: int | None = None) -> QColor:
         return qc
     if isinstance(color, (tuple, list)):
         r, g, b = int(color[0]), int(color[1]), int(color[2])
-        if get_ui_theme() != UI_THEME_CLASSIC:
-            r, g, b = _CLASSIC_RGB_TO_SOFT.get((r, g, b), (r, g, b))
+        r, g, b = _CLASSIC_RGB_TO_SOFT.get((r, g, b), (r, g, b))
         a = int(alpha) if alpha is not None else (int(color[3]) if len(color) > 3 else 255)
         return QColor(r, g, b, a)
     qc = QColor(color)
@@ -147,7 +142,7 @@ def tcol(color, alpha: int | None = None) -> QColor:
 
 
 def tqss(qss: str) -> str:
-    if not qss or get_ui_theme() == UI_THEME_CLASSIC:
+    if not qss:
         return qss
     return _HEX_RE.sub(lambda m: _CLASSIC_TO_SOFT_HEX.get(m.group(0).upper(), m.group(0)), qss)
 
@@ -195,8 +190,8 @@ def apply_theme_to_all_windows():
             apply_theme_to_widget_tree(w)
 
 
-def set_ui_theme(theme_key: str, persist: bool = True) -> str:
-    key = theme_key if theme_key in UI_THEME_KEYS else DEFAULT_UI_THEME
+def set_ui_theme(theme_key: str = DEFAULT_UI_THEME, persist: bool = True) -> str:
+    key = DEFAULT_UI_THEME
     config['ui_theme'] = key
     if persist:
         save_config(config)

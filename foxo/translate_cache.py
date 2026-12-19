@@ -502,3 +502,23 @@ def stats_by_pack():
             'SELECT game_pack, COUNT(*) FROM cache GROUP BY game_pack'
         ).fetchall()
         return {str(r[0] or 'none'): int(r[1]) for r in rows}
+
+
+def close():
+    """刷盘待写回的 LRU 访问时间并安全关闭全局 SQLite 连接"""
+    global _conn
+    with _lock:
+        if _conn is None:
+            _pending_touches.clear()
+            return
+        try:
+            if _pending_touches:
+                _flush_pending_touches(_conn)
+                _conn.commit()
+        except sqlite3.Error:
+            pass
+        try:
+            _conn.close()
+        except Exception:
+            pass
+        _conn = None

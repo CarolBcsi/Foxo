@@ -67,39 +67,18 @@ def tr(text, **kwargs):
 _TRANSLATIONS = {
     # ===== 品牌 / 通用 =====
     'Foxo': {'en': 'Foxo'},
-    '时译': {'en': 'Foxo'},
     '实时屏幕翻译工具': {'en': 'Real-time Game Overlay Translator'},
     'Foxo - 实时游戏原地翻译': {'en': 'Foxo - Real-time Game Overlay Translator'},
-    'F6 开关翻译 · F7 显隐覆盖层 · F8 强制刷新': {
-        'en': 'F6 Toggle · F7 Hide/Show Overlay · F8 Refresh'
-    },
-    '显示/隐藏覆盖层（游戏内一键隐身）': {'en': 'Show/Hide Overlay (Quick Toggle In-Game)'},
-    '立即强制刷新当前画面翻译': {'en': 'Force Refresh Current Screen'},
     'OCR 引擎': {'en': 'OCR Engine'},
-    '自动推荐（Windows 原生优先）': {'en': 'Auto (Prefer Windows Native OCR)'},
-    'Windows 原生 OCR（日文推荐）': {'en': 'Windows Native OCR (Best for JP)'},
-    'RapidOCR (ONNX 本地)': {'en': 'RapidOCR (Local ONNX)'},
     '原位底色采样融合': {'en': 'Adaptive UI Color Blending'},
-    '自动采样原 UI 背景色并匹配高对比黑/白字色，自然融入游戏按钮与面板': {
-        'en': 'Automatically sample original UI background color and pick high-contrast text color'
-    },
     '显示弹层边框': {'en': 'Show Overlay Border'},
     '关闭思考模式（低延迟直出）': {'en': 'Disable Thinking Mode (Low Latency)'},
-    '注入游戏术语词典（触发 Prompt Cache）': {'en': 'Inject Game Glossary (Prompt Cache Friendly)'},
-    '显示/隐藏覆盖层 (F7)': {'en': 'Show/Hide Overlay (F7)'},
-    '强制刷新画面 (F8)': {'en': 'Force Refresh (F8)'},
-    '原文术语，如 攻撃力 / キボ / Headshot': {'en': 'Source term, e.g. 攻撃力 / Headshot'},
-    '中文译名，如 攻击力 / 奇波 / 爆头': {'en': 'Target term, e.g. 攻击力 / 爆头'},
     '原文：': {'en': 'Source:'},
     '译文：': {'en': 'Target:'},
     '请填写原文和译文术语': {'en': 'Please enter both source and target terms'},
-    '术语 "{src}" 已存在，是否覆盖？': {'en': 'Term "{src}" already exists. Overwrite?'},
-    '游戏词库包:': {'en': 'Game Pack:'},
-    '无（仅使用通用词典）': {'en': 'None (Global Glossary Only)'},
     '编辑词库 / 技能直替': {'en': 'Edit Glossary / Direct Replace'},
     '游戏词库与直替管理': {'en': 'Game Packs & Direct Replacement'},
     '编辑目标：': {'en': 'Target:'},
-    '导入 CSV/TSV': {'en': 'Import CSV/TSV'},
     '导入词库 (CSV/TSV/JSON)': {'en': 'Import (CSV/TSV/JSON)'},
     '选择 CSV/TSV/JSON 词条文件': {'en': 'Select CSV/TSV/JSON Pack File'},
     '请先选择一个游戏词库包再批量导入词条': {'en': 'Please select a game pack first before batch importing'},
@@ -111,11 +90,7 @@ _TRANSLATIONS = {
     '原文描述：': {'en': 'Source Description:'},
     '中文直替：': {'en': 'Direct Translation:'},
     '通用全局词典 (game_dict.json)': {'en': 'Global Glossary (game_dict.json)'},
-    '导入成功': {'en': 'Import Successful'},
     '已成功导入 {n} 条词条并保存！': {'en': 'Imported and saved {n} entries!'},
-    '添加游戏中的固定术语（角色名、技能名、UI 按钮等）：精确匹配时 0ms 秒出，AI 翻译时自动注入词典前缀。': {
-        'en': 'Add fixed game terms (names, skills, UI buttons): instant 0ms match + injected into AI system prompt.'
-    },
     '设置': {'en': 'Settings'},
     '确定': {'en': 'OK'},
     '取消': {'en': 'Cancel'},
@@ -130,12 +105,10 @@ _TRANSLATIONS = {
     '跳过': {'en': 'Skip'},
     '提示': {'en': 'Tip'},
     '错误': {'en': 'Error'},
-    '警告': {'en': 'Warning'},
 
 
     # ===== 主窗口 =====
     '选择翻译模式': {'en': 'Select Translation Mode'},
-    '· 支持全屏 / 窗口 / 选区': {'en': '· Fullscreen / Window / Region'},
     '网络翻译': {'en': 'Online'},
     '本地翻译': {'en': 'Local'},
     '翻译模式说明': {'en': 'Translation Mode'},
@@ -159,20 +132,12 @@ _TRANSLATIONS = {
     '框内所有文本合并为一句翻译': {'en': 'Merge all text in region into one sentence'},
     '重新选框': {'en': 'Reselect region'},
     '重新选择窗口': {'en': 'Reselect window'},
-    '▶  开始翻译': {'en': '▶  Start Translation'},
-    '⏹  停止翻译': {'en': '⏹  Stop Translation'},
     '已停止': {'en': 'Stopped'},
     '准备中...': {'en': 'Preparing...'},
-    '翻译中...': {'en': 'Translating...'},
-    'F6 切换翻译': {'en': 'F6 toggle'},
-    '翻译已开始，设置窗口已隐藏\n右键托盘图标可恢复': {
-        'en': 'Translation started, window hidden.\nRight-click tray icon to restore.'
-    },
     '已选区域: {w}×{h}  点击「开始翻译」': {
         'en': 'Region: {w}×{h}  Click "Start Translation"'
     },
     '未找到可用窗口': {'en': 'No available windows found'},
-    '请选择要翻译的窗口：': {'en': 'Select a window to translate:'},
     '选择应用窗口': {'en': 'Select App Window'},
     '双击或选中要翻译的游戏窗口': {'en': 'Double-click or select a game window to translate'},
     '输入关键词筛选窗口...': {'en': 'Filter windows by keyword...'},
@@ -187,18 +152,7 @@ _TRANSLATIONS = {
 
 
     # ===== 翻译模式预设 =====
-    '性能': {'en': 'Performance'},
     '综合': {'en': 'Balanced'},
-    '精细': {'en': 'Accurate'},
-    '性能模式：最快翻译速度，降低 OCR 负载': {
-        'en': 'Performance: fastest speed, lower OCR load'
-    },
-    '综合模式：平衡速度与准确度（推荐）': {
-        'en': 'Balanced: speed and accuracy (recommended)'
-    },
-    '精细模式：最高准确度，高分辨率 OCR': {
-        'en': 'Accurate: highest accuracy, high-res OCR'
-    },
     '推荐': {'en': 'Recommended'},
 
 
@@ -206,43 +160,26 @@ _TRANSLATIONS = {
     '常规': {'en': 'General'},
     '翻译源': {'en': 'Providers'},
     '性能': {'en': 'Performance'},
-    '界面': {'en': 'Interface'},
     '开发者': {'en': 'Developer'},
-    '返回': {'en': 'Back'},
 
 
     # ===== 设置页 - 常规 =====
-    '翻译预设': {'en': 'Translation Preset'},
-    '选择预设后会自动调整下方参数，也可手动微调': {
-        'en': 'Selecting a preset auto-adjusts parameters below. Manual tuning also available.'
-    },
     '截图与识别引擎': {'en': 'Capture & OCR Engine'},
     '截图引擎': {'en': 'Screenshot Engine'},
     'DXGI 高速（推荐）': {'en': 'DXGI Fast (Recommended)'},
     'mss 兼容（旧方案）': {'en': 'mss Compatible (Legacy)'},
     '翻译结果缓存': {'en': 'Translation Cache'},
-    '增量 OCR': {'en': 'Incremental OCR'},
     '多尺度识别': {'en': 'Multi-scale Recognition'},
     '时空滤波': {'en': 'Temporal-Spatial Filter'},
-    '确认帧数': {'en': 'Confirm Frames'},
     '脏矩形网格大小': {'en': 'Dirty Rect Grid Size'},
     '脏矩形 MAD 阈值': {'en': 'Dirty Rect MAD Threshold'},
     '多尺度检测宽度': {'en': 'Multi-scale Detect Width'},
 
 
     # ===== 设置页 - 翻译源 =====
-    '当前翻译源': {'en': 'Current Provider'},
-    'API 配置': {'en': 'API Configuration'},
-    '测试翻译': {'en': 'Test Translation'},
-    '测试结果': {'en': 'Test Result'},
     'AppID': {'en': 'AppID'},
-    '密钥': {'en': 'Secret Key'},
-    'API Key': {'en': 'API Key'},
     '模型': {'en': 'Model'},
     '接口地址': {'en': 'Endpoint URL'},
-    '源语言': {'en': 'Source Language'},
-    '目标语言': {'en': 'Target Language'},
-    '自动检测': {'en': 'Auto Detect'},
 
 
     # ===== 设置页 - 性能 =====
@@ -262,32 +199,17 @@ _TRANSLATIONS = {
     '过滤 URL、路径、代码符号等无意义内容': {
         'en': 'Filter URLs, paths, code symbols and other meaningless content'
     },
-    'OCR 参数': {'en': 'OCR Parameters'},
     '循环速度': {'en': 'Loop Speed'},
-    '段落合并': {'en': 'Paragraph Merge'},
 
 
     # ===== 设置页 - 界面 =====
     '翻译弹层样式': {'en': 'Overlay Style'},
     '字号比例': {'en': 'Font Scale'},
-    '弹层背景透明度': {'en': 'Overlay Opacity'},
-    '弹层背景圆角大小': {'en': 'Overlay Border Radius'},
-    '水平内边距': {'en': 'Horizontal Padding'},
-    '垂直内边距': {'en': 'Vertical Padding'},
-    '最小间距': {'en': 'Min Gap'},
-    '位置容差': {'en': 'Position Tolerance'},
-    '匹配原文字号': {'en': 'Match original font size'},
 
 
     # ===== 初始化 =====
-    '初始化': {'en': 'Initialize'},
     '初始化设置': {'en': 'Initialize Settings'},
     '重新进行初始设置': {'en': 'Re-run initial setup'},
-    '确定要将所有设置恢复为默认值吗？\n\n此操作会重置：\n• 翻译源设置\n• 性能参数（OCR、循环、合并）\n• 界面样式（字号、边距、圆角）\n\n翻译源密钥也会被清空，请提前备份。': {
-        'en': 'Are you sure you want to reset all settings to defaults?\n\nThis will reset:\n• Translation provider settings\n• Performance parameters (OCR, loop, merge)\n• Interface style (font, padding, radius)\n\nAPI keys will also be cleared. Please back up first.'
-    },
-    '已初始化': {'en': 'Initialized'},
-    '所有设置已恢复为默认值。': {'en': 'All settings have been restored to defaults.'},
 
 
     # ===== 欢迎引导 =====
@@ -297,10 +219,7 @@ _TRANSLATIONS = {
     },
     '选择软件界面语言': {'en': 'Choose interface language'},
     '选择默认翻译源': {'en': 'Choose default translation provider'},
-    '选择翻译预设': {'en': 'Choose translation preset'},
     '稍后可在设置中修改': {'en': 'Can be changed later in settings'},
-    '完成设置，开始使用': {'en': 'Setup complete, start using'},
-    '已保存您的偏好设置': {'en': 'Your preferences have been saved'},
 
 
     # ===== 托盘菜单 =====
@@ -318,23 +237,12 @@ _TRANSLATIONS = {
 
 
     # ===== 语言代码显示名 =====
-    '自动': {'en': 'Auto'},
-    '英语': {'en': 'English'},
-    '日语': {'en': 'Japanese'},
-    '韩语': {'en': 'Korean'},
-    '中文': {'en': 'Chinese'},
-    '法语': {'en': 'French'},
-    '德语': {'en': 'German'},
-    '西班牙语': {'en': 'Spanish'},
 
 
     # ===== 设置页 - 补充 =====
     '← 返回': {'en': '← Back'},
-    '初始化': {'en': 'Initialize'},
-    '翻译引擎': {'en': 'Translation Engine'},
     'API 密钥': {'en': 'API Key'},
     '地址': {'en': 'URL'},
-    '快速预设:': {'en': 'Quick Presets:'},
     '快捷预设（一键填充接口与模型）': {'en': 'Quick Presets (One-click URL & Model)'},
     '预设': {'en': 'Preset'},
     '默认模型': {'en': 'Default Model'},
@@ -368,30 +276,6 @@ _TRANSLATIONS = {
 
 
     # ===== 预设方案描述 =====
-    '最快翻译速度，降低 OCR 分辨率与检测灵敏度': {
-        'en': 'Fastest speed, lower OCR resolution and detection sensitivity'
-    },
-    '极速低占用，0.75x 轻量 OCR + 小分片并发上屏': {
-        'en': 'Fastest and lightweight: 0.75x OCR + small parallel batches'
-    },
-    '速度与准确度平衡，适合大多数场景': {
-        'en': 'Balanced speed and accuracy, suitable for most scenarios'
-    },
-    '原生分辨率与响应速度均衡，适合大多数游戏场景': {
-        'en': 'Balanced native resolution and speed for most games'
-    },
-    '最高准确度，高分辨率 OCR，严格检测': {
-        'en': 'Highest accuracy, high-res OCR, strict detection'
-    },
-    '小字与复杂背景增强，1.5x 放大锐化 OCR + 2帧稳定确认': {
-        'en': 'Enhanced for tiny text: 1.5x sharpened OCR + 2-frame confirm'
-    },
-    '选择预设方案，一键应用对应的性能与翻译参数': {
-        'en': 'Choose a preset to apply performance and translation parameters'
-    },
-    '点击选择预设方案，自动覆盖性能页中的相关参数。': {
-        'en': 'Click to select a preset. Related parameters in the Performance tab will be overridden.'
-    },
 
 
     # ===== 截图与识别引擎 =====
@@ -399,13 +283,8 @@ _TRANSLATIONS = {
     '未安装': {'en': 'Not Installed'},
     '缓存可用': {'en': 'Cache Available'},
     '缓存缺失': {'en': 'Cache Missing'},
-    '多尺度可用': {'en': 'Multi-scale Available'},
-    '多尺度缺失': {'en': 'Multi-scale Missing'},
     '通过 DXGI 高速截图、Windows 原生 OCR（日文极速）、局部脏矩形增量更新与 SQLite 缓存，在全屏和游戏窗口模式下实现「固定 UI 稳住不闪 + 详情实时刷新」。': {
         'en': 'Combines DXGI fast capture, Windows native OCR, dirty-rect incremental updates, and SQLite cache for stable UI overlays and real-time updates in fullscreen and windowed modes.'
-    },
-    '未安装 dxcam，无法使用 DXGI 引擎': {
-        'en': 'dxcam not installed. DXGI engine unavailable.'
     },
     '依赖模块未安装，无法启用': {
         'en': 'Dependency not installed. Cannot enable.'
@@ -444,12 +323,6 @@ _TRANSLATIONS = {
         'en': 'Failed to clear translation cache: {err}'
     },
     '增量 OCR（脏矩形）': {'en': 'Incremental OCR (Dirty Rect)'},
-    '仅识别屏幕变化区域，全屏翻译速度提升显著': {
-        'en': 'Only recognizes changed screen areas. Significantly speeds up fullscreen translation.'
-    },
-    '低分辨率快速检测 + 小字体区域高清重识别': {
-        'en': 'Low-res fast detection + high-res re-recognition for small font areas'
-    },
     '连续多帧确认文本稳定性，过滤 OCR 单帧抖动': {
         'en': 'Confirms text stability across multiple frames, filtering single-frame OCR jitter'
     },
@@ -569,31 +442,17 @@ _TRANSLATIONS = {
         'en': 'Distance threshold for same-position text. Larger = easier to reuse old labels (less flicker)'
     },
     '快捷键': {'en': 'Shortcuts'},
-    '开始/停止翻译': {'en': 'Start/Stop Translation'},
-    '停止当前翻译任务': {'en': 'Stop current translation task'},
 
 
     # ===== 托盘与状态补充 =====
-    '时译 - 实时屏幕翻译': {'en': 'ShiYi - Real-time Translation'},
-    '显示设置窗口': {'en': 'Show Settings Window'},
-    '开始/停止翻译 (F6)': {'en': 'Start/Stop Translation (F6)'},
     '已最小化到托盘': {'en': 'Minimized to tray'},
     '翻译中': {'en': 'Translating'},
-    '已隐身': {'en': 'Hidden'},
-    '隐藏覆盖层': {'en': 'Hide Overlay'},
-    '显示覆盖层': {'en': 'Show Overlay'},
     '强制刷新画面': {'en': 'Force Refresh'},
     '翻译进度 {done}/{total} ({pct}%)': {'en': 'Progress {done}/{total} ({pct}%)'},
     '错误: {err}': {'en': 'Error: {err}'},
-    '🔄  重新选框': {'en': '🔄  Reselect region'},
-    '🔄  重新选择窗口': {'en': '🔄  Reselect window'},
 
 
     # ===== 开发者页 =====
-    '开发者选项': {'en': 'Developer Options'},
-    '以下选项用于开发者调试或发布前恢复出厂状态，普通用户请勿使用。': {
-        'en': 'These options are for developer debugging or factory reset before release. Not for regular users.'
-    },
     '恢复出厂设置': {'en': 'Factory Reset'},
     '将应用恢复到首次启动时的状态：\n• 清空所有配置（翻译源密钥、参数设置等）\n• 清空翻译结果缓存（SQLite）\n• 所有参数恢复默认值\n• 当前设置面板立即刷新': {
         'en': 'Restore the app to first-launch state:\n• Clear all settings (provider keys, parameters, etc.)\n• Clear translation result cache (SQLite)\n• All parameters restored to defaults\n• Settings panel refreshes immediately'
@@ -607,20 +466,8 @@ _TRANSLATIONS = {
         'en': 'All settings have been restored to defaults.'
     },
     '调试信息': {'en': 'Debug Info'},
-    '调整原位覆盖层外观、边距、容差与全局热键说明': {
-        'en': 'Customize overlay appearance, padding, reuse tolerance, and hotkeys'
-    },
     '调优 DXGI 截屏、OCR 引擎、脏矩形检测与段落合并': {
         'en': 'Tune DXGI capture, OCR engines, dirty-rect detection, and paragraph merging'
-    },
-    '一键切换场景预设，自动同步性能与识别参数': {
-        'en': 'Switch scene presets to sync performance and OCR parameters in one click'
-    },
-    '调试信息与恢复出厂配置': {
-        'en': 'Diagnostics and factory reset'
-    },
-    '已为你推荐均衡预设，点击卡片即可立即应用并同步至性能页。': {
-        'en': 'Recommended balanced preset is active; click any card to apply immediately.'
     },
 
     # ===== 设置模式（简约 / 专业）=====
@@ -648,7 +495,6 @@ _TRANSLATIONS = {
     '恢复默认': {'en': 'Reset Defaults'},
 
     # ===== 词库与直替管理交互列表 =====
-    '{name} ({t}词/{e}段)': {'en': '{name} ({t} terms / {e} entries)'},
     '当前包：{t} 条专有名词 / 已启用 {en}/{e} 条直替描述': {
         'en': 'Active pack: {t} terms / {en}/{e} direct entries enabled'
     },
@@ -665,7 +511,6 @@ _TRANSLATIONS = {
     '{shown}/{total} 条': {'en': '{shown}/{total} items'},
     '请先在表格中选中一条术语': {'en': 'Please select a term in the table first'},
     '搜索备注、原文或中文直替...': {'en': 'Search note, source, or Chinese text...'},
-    '启用': {'en': 'On'},
     '分类': {'en': 'Category'},
     '名称 / 备注': {'en': 'Name / Note'},
     '全部分类 ({n})': {'en': 'All Categories ({n})'},
@@ -745,7 +590,6 @@ _TRANSLATIONS = {
     '首字延迟 --': {'en': 'TTFT --'},
     '响应延迟 {val}': {'en': 'Latency {val}'},
     '测试日译中效果': {'en': 'Test JA->ZH Translation'},
-    '测试中...': {'en': 'Testing...'},
     '翻译速度与效果测试': {'en': 'Translation Speed & Output Test'},
     '首字延迟 (TTFT)': {'en': 'First Token (TTFT)'},
     'Token 速度': {'en': 'Token Speed'},
@@ -782,6 +626,7 @@ _TRANSLATIONS = {
     'GitHub 仓库页面暂未创建，待发布后将在此关联项目主页并支持检查更新与自动更新。': {
         'en': 'The GitHub repository page has not been created yet. Once published, project links and update checks will be enabled here.'
     },
+    '检查更新': {'en': 'Check for Updates'},
     '检查更新与自动更新': {'en': 'Check & Auto Update'},
     '默认优先使用 GitHub 官方源检测更新，网络异常时自动切换镜像源。': {
         'en': 'Checks GitHub official source first and automatically falls back to mirrors if unreachable.'
@@ -795,7 +640,6 @@ _TRANSLATIONS = {
     '等待检测': {'en': 'Ready to Check'},
     '正在检测': {'en': 'Checking'},
     '发现新版本': {'en': 'Update Available'},
-    '已是最新': {'en': 'Up to Date'},
     '检测失败': {'en': 'Check Failed'},
     '下载中': {'en': 'Downloading'},
     'GitHub 页面暂未创建，当前仅保留本地版本信息与检查更新入口；创建仓库并填入仓库地址后即可启用在线检测与自动更新。': {
@@ -839,9 +683,6 @@ _TRANSLATIONS = {
         'en': 'GitHub page is not created yet; showing local release notes. Online release notes will load automatically once configured.'
     },
     '发现 Foxo 新版本 v{ver}': {'en': 'Foxo v{ver} Available'},
-    '点击托盘图标打开主窗口，在设置「关于」页可查看更新公告并一键自动更新。': {
-        'en': 'Open Settings -> About to read release notes and update automatically.'
-    },
 
     # ===== 显卡加速 OCR 与 AI 高并发极速模式 =====
     '自动推荐': {'en': 'Auto (Recommended)'},
@@ -861,14 +702,10 @@ _TRANSLATIONS = {
     '日文 PP-OCRv4 模型：已就绪': {'en': 'JP PP-OCRv4 Model: Ready'},
     'PP-OCRv5 日文增强模型：已就绪': {'en': 'PP-OCRv5 JP-Enhanced Model: Ready'},
     '日文模型已就绪': {'en': 'JP Model Ready'},
-    '日文 PP-OCRv4 模型：未下载': {'en': 'JP PP-OCRv4 Model: Not Downloaded'},
     'PP-OCRv5 日文增强模型：未下载': {'en': 'PP-OCRv5 JP-Enhanced Model: Not Downloaded'},
     '下载中...': {'en': 'Downloading...'},
-    '正在下载日文 PP-OCRv4 轻量识别模型...': {'en': 'Downloading JP PP-OCRv4 lightweight recognition model...'},
     '正在下载 PP-OCRv5 日文增强识别模型...': {'en': 'Downloading PP-OCRv5 JP-enhanced recognition model...'},
-    '正在下载日文 PP-OCRv4 模型... {pct}%': {'en': 'Downloading JP PP-OCRv4 model... {pct}%'},
     '正在下载 PP-OCRv5 模型... {pct}%': {'en': 'Downloading PP-OCRv5 model... {pct}%'},
-    '正在下载日文 PP-OCRv4 模型... {mb:.1f}MB': {'en': 'Downloading JP PP-OCRv4 model... {mb:.1f}MB'},
     '正在下载 PP-OCRv5 模型... {mb:.1f}MB': {'en': 'Downloading PP-OCRv5 model... {mb:.1f}MB'},
     '日文模型下载失败：{err}': {'en': 'JP model download failed: {err}'},
     '重试下载': {'en': 'Retry Download'},
@@ -881,9 +718,6 @@ _TRANSLATIONS = {
     },
     '日文 PP-OCRv4 轻量模型': {'en': 'JP PP-OCRv4 Lightweight Model'},
     'PP-OCRv5 日文增强模型': {'en': 'PP-OCRv5 JP-Enhanced Model'},
-    'RapidOCR 优先加载日文专用识别模型，显著提升假名与描边字准确率': {
-        'en': 'Prefer the dedicated Japanese PP-OCRv4 model for much higher kana and outlined-text accuracy'
-    },
     'RapidOCR 优先加载 PP-OCRv5 日文增强检测与识别模型，显著提升假名与描边字准确率': {
         'en': 'Prefer PP-OCRv5 JP-enhanced detection and recognition models for much higher kana and outlined-text accuracy'
     },
@@ -899,17 +733,11 @@ _TRANSLATIONS = {
     },
     'AI 最大并发数': {'en': 'Max AI Concurrency'},
     '{v} 并发': {'en': '{v} concurrent'},
-    '同时在途的最大 AI 请求数；DeepSeek 等高并发接口建议 12 到 24': {
-        'en': 'Max in-flight AI requests; 12 to 24 recommended for high-concurrency APIs like DeepSeek'
-    },
     '同时在途的最大 AI 请求数；直连低延迟接口建议 8 到 16，高延迟代理会自动合并分片': {
         'en': 'Max in-flight AI requests; 8 to 16 for direct low-latency APIs, while high-TTFT proxies coalesce chunks automatically'
     },
     '极速模式每批条数': {'en': 'Turbo Chunk Size'},
     '{v}条/片': {'en': '{v}/chunk'},
-    '1=单条全并发最快，2=推荐兼顾速度与 Prompt Cache 成本': {
-        'en': '1 = fastest full concurrency; 2 = recommended balance of speed and Prompt Cache cost'
-    },
     '短词每批条数；默认 6 兼顾速度与流式上屏，高首字延迟接口会自动合并为大流式批': {
         'en': 'Short items per chunk; default 6 balances speed and streaming, while high-TTFT APIs auto-coalesce into larger streaming batches'
     },
@@ -923,34 +751,10 @@ _TRANSLATIONS = {
     '调整原位覆盖层外观、字号与界面动效': {
         'en': 'Customize overlay appearance, font scale, and animations'
     },
-    '自定义全局快捷键与自动/按键翻译触发方式，游戏前台直接生效': {
-        'en': 'Customize global hotkeys and Auto/Hotkey trigger mode (works in-game)'
-    },
     '按键翻译（单页）': {'en': 'Hotkey Page Translate'},
-    '按一次仅翻译当前画面，再按一次关闭本页译文': {
-        'en': 'Press once to translate current screen only; press again to close overlay'
-    },
-    '切换自动 / 按键模式': {'en': 'Toggle Auto / Hotkey Mode'},
-    '在自动持续翻译与按键单页翻译之间快速切换': {
-        'en': 'Quickly switch between Auto continuous mode and Hotkey single-page mode'
-    },
-    '开始 / 停止翻译': {'en': 'Start / Stop Translation'},
-    '开启或停止翻译后台监听与覆盖层': {
-        'en': 'Start or stop background translation monitoring and overlay'
-    },
-    '显示 / 隐藏覆盖层': {'en': 'Show / Hide Overlay'},
-    '临时隐藏或恢复当前译文覆盖层（不中断后台状态）': {
-        'en': 'Temporarily hide or restore overlay without stopping background state'
-    },
     '强制刷新当前画面': {'en': 'Force Refresh Screen'},
     '立即忽略缓存帧差并重新识别翻译当前屏幕': {
         'en': 'Ignore frame diff cache and re-translate the current screen immediately'
-    },
-    '翻译触发方式': {'en': 'Translation Trigger Mode'},
-    '自动翻译': {'en': 'Auto'},
-    '按键翻译': {'en': 'Hotkey'},
-    '自动翻译：开启后持续检测画面变化并自动更新译文。按键翻译：仅在按下「按键翻译（单页）」快捷键时翻译当前页面，再按一次立即关闭本页译文。': {
-        'en': 'Auto: continuously detects screen changes and updates translations. Hotkey: stays idle until you press the single-page hotkey, then press again to close.'
     },
     '全局快捷键': {'en': 'Global Hotkeys'},
     '恢复默认快捷键': {'en': 'Reset Defaults'},
@@ -966,27 +770,6 @@ _TRANSLATIONS = {
     },
     '与其他快捷键冲突': {'en': 'Conflicts with another shortcut'},
     '无效按键组合': {'en': 'Invalid key combination'},
-    '触发方式说明': {'en': 'Trigger Mode Guide'},
-    '开启后持续检测画面变化并自动更新译文（按 {switch_key} 可随时切至按键模式）。': {
-        'en': 'Continuously detects screen changes and updates translations (press {switch_key} to switch to Hotkey mode).'
-    },
-    '平时保持静默不自动扫描；按 {key} 仅翻译当前页面，再按一次关闭本页译文（按 {switch_key} 切回自动）。': {
-        'en': 'Stays idle with no auto scan; press {key} to translate this page once, press again to close (press {switch_key} for Auto).'
-    },
-    '{manual} 单页 · {switch} 切模式': {'en': '{manual} Page · {switch} Mode'},
-    '{toggle} 开关 · {overlay} 隐身 · {manual} 单页': {
-        'en': '{toggle} Toggle · {overlay} Hide · {manual} Page'
-    },
-    '开始/停止：{toggle}\n显示/隐藏覆盖层：{overlay}\n强制刷新：{refresh}\n按键翻译（单页）：{manual}\n切换自动/按键：{switch}': {
-        'en': 'Start/Stop: {toggle}\nShow/Hide Overlay: {overlay}\nForce Refresh: {refresh}\nSingle-Page Hotkey: {manual}\nSwitch Auto/Hotkey: {switch}'
-    },
-    '按键待命中 · 按 {key} 翻译本页': {'en': 'Hotkey standby · Press {key} to translate'},
-    'Foxo · 按键翻译模式': {'en': 'Foxo · Hotkey Mode'},
-    '已切至按键翻译：按 {key} 翻译当前页，再按一次关闭': {
-        'en': 'Switched to Hotkey mode: press {key} to translate current page, press again to close'
-    },
-    'Foxo · 自动翻译模式': {'en': 'Foxo · Auto Mode'},
-    '已切至自动翻译模式': {'en': 'Switched to Auto mode'},
     '单页翻译': {'en': 'Single Page'},
     '关闭本页译文': {'en': 'Close Page Translation'},
     '按键翻译本页': {'en': 'Translate Current Page'},
@@ -994,9 +777,6 @@ _TRANSLATIONS = {
     '请先框选要翻译的区域': {'en': 'Please select a translation region first'},
     '已关闭本页译文': {'en': 'Closed current page translation'},
     '按键翻译本页中...': {'en': 'Translating current page...'},
-    '已进入按键翻译待命，按 {key} 翻译当前页，再按一次关闭': {
-        'en': 'Hotkey standby active. Press {key} to translate this page, press again to close'
-    },
     '本页已翻译 · 再按 {key} 关闭': {'en': 'Page translated · Press {key} again to close'},
     '自定义全局快捷键；开启自动翻译时按键翻译失效，关闭后按键翻译激活': {
         'en': 'Customize global hotkeys. Hotkey translation is disabled while Auto Translation is running, and active when stopped.'
@@ -1014,12 +794,6 @@ _TRANSLATIONS = {
     '{toggle} 自动 · {refresh} 刷新 · {manual} 单页': {
         'en': '{toggle} Auto · {refresh} Refresh · {manual} Page'
     },
-    '{toggle} 自动 · {overlay} 隐身 · {manual} 单页': {
-        'en': '{toggle} Auto · {overlay} Hide · {manual} Page'
-    },
-    '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n显示/隐藏覆盖层：{overlay}\n强制刷新：{refresh}': {
-        'en': 'Start/Stop Auto: {toggle}\nHotkey Page (when Auto stopped): {manual}\nShow/Hide Overlay: {overlay}\nForce Refresh: {refresh}'
-    },
     '主页': {
         'en': 'Home'
     },
@@ -1031,9 +805,6 @@ _TRANSLATIONS = {
     },
     '简体中文 ZH': {
         'en': 'Chinese  ZH'
-    },
-    '词库管理': {
-        'en': 'Glossary'
     },
     '支持全屏 / 窗口 / 选区': {
         'en': 'Fullscreen / Window / Region'
@@ -1092,9 +863,6 @@ _TRANSLATIONS = {
     '最小化': {
         'en': 'Minimize'
     },
-    '最小化到托盘': {
-        'en': 'Minimize to Tray'
-    },
     '关闭窗口到托盘': {
         'en': 'Close Window to Tray'
     },
@@ -1133,9 +901,6 @@ _TRANSLATIONS = {
     },
     '添加新术语': {
         'en': 'Add New Term'
-    },
-    '游戏词库包': {
-        'en': 'Game Packs'
     },
     '粘贴官方/Wiki 中文描述，如：对前方敌人造成攻击力120%的火属性伤害。': {
         'en': 'Paste official/Wiki Chinese text, e.g. Deals 120% ATK Fire DMG to enemies ahead.'
@@ -1182,9 +947,6 @@ _TRANSLATIONS = {
     '支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok / 本地 Ollama，结合词库精准翻译日语游戏。': {
         'en': 'Supports Alibaba Bailian / DeepSeek / Doubao / OpenAI / OpenRouter / OpenCode / Gemini / Grok / Local Ollama with game glossary support.'
     },
-    '切换游戏专属词库包，使用百炼 / DeepSeek 联网自动制作，或复制 Skill 提示词交由 AI 编程工具制作': {
-        'en': 'Switch game packs, build packs via Alibaba Bailian / DeepSeek web search, or copy a Skill prompt for AI coding tools'
-    },
     '即将进入「设置 -> 词库包」页面创建专属游戏词库包。\n\n在页面内可使用阿里云百炼（Qwen）或 DeepSeek 联网自动制作（会消耗一定量 Token 与联网搜索费用），也可复制提示词交由 AI 编程工具调用内置 Skill 制作。': {
         'en': 'You are about to open Settings -> Game Packs to create a custom game pack.\n\nYou can build one automatically with Alibaba Bailian (Qwen) or DeepSeek web search (consumes API tokens and search fees), or copy a prompt for an AI coding tool to run the built-in Skill.'
     },
@@ -1216,8 +978,6 @@ _TRANSLATIONS = {
     },
     '前往配置翻译源': {'en': 'Configure Provider'},
     '改用 AI 编程工具制作': {'en': 'Use AI Coding Tool'},
-    '制作规模': {'en': 'Build Size'},
-    '轻量核心包（约 3k-8k Token）': {'en': 'Core Pack (~3k-8k Tokens)'},
     '标准完整包（约 12k-25k Token）': {'en': 'Standard Pack (~12k-25k Tokens)'},
     '启用官方联网搜索（推荐）': {'en': 'Enable Official Web Search (Recommended)'},
     '调用百炼 / DeepSeek 服务端联网搜索检索官方与 Wiki 译名，会额外产生联网搜索费与输入 Token': {
@@ -1240,7 +1000,6 @@ _TRANSLATIONS = {
     '编辑': {'en': 'Edit'},
     '删除': {'en': 'Delete'},
     '请输入游戏名称': {'en': 'Enter Game Name'},
-    '目标游戏': {'en': 'Target Game'},
     '请先输入要翻译的游戏名称。': {'en': 'Please enter the target game name first.'},
     '请先在上方输入要翻译的游戏名称。': {'en': 'Please enter the target game name above first.'},
     '已复制 Skill 制作提示词到剪贴板。粘贴给 AI 编程工具生成 {fname} 后，点击「检测词库包」即可启用。': {
@@ -1297,7 +1056,6 @@ _TRANSLATIONS = {
         'en': 'Delete custom game pack "{name}"? This cannot be undone.'
     },
     '正在识别游戏信息与检索官方译名来源...': {'en': 'Identifying game info and locating official/Wiki sources...'},
-    '正在生成核心专有名词术语表（角色 / 世界观 / 系统机制）...': {'en': 'Generating core terminology (characters / lore / systems)...'},
     '正在生成高频界面 UI 与基础属性直替词条...': {'en': 'Generating high-frequency UI and stat direct-replacement entries...'},
     '正在补充常见技能 / 装备 / 道具直替模板...': {'en': 'Generating common skill / equipment / item templates...'},
     '{name} 专属游戏词库包': {'en': 'Custom game pack for {name}'},
@@ -1338,7 +1096,6 @@ _TRANSLATIONS = {
     '正在补充路线 / 章节 / 场景与固定系统文案...': {'en': 'Generating routes / chapters / locations and fixed system text...'},
     '正在补充兵种 / 建筑 / 科技与面板模板...': {'en': 'Generating units / buildings / tech and panel templates...'},
     '正在补充模式 / 判定 / 玩法专有固定文案...': {'en': 'Generating mode / judgment / gameplay-specific fixed text...'},
-    '更新词库': {'en': 'Update Pack'},
     '未指定有效的游戏词库包。': {'en': 'No valid game pack specified.'},
     '找不到词库包文件：{fname}': {'en': 'Game pack file not found: {fname}'},
     '词库包文件格式无效：{fname}': {'en': 'Invalid game pack file format: {fname}'},
@@ -1358,9 +1115,15 @@ _TRANSLATIONS = {
     '即将使用您的 API 联网增量更新《{game}》词库包（上次更新：{updated}），此操作会消耗一定量 Token：\n\n接口与模型：{provider} / {model}\n联网搜索：{search}\n\n说明：仅增量补充新版本未收录词条，不会覆盖您已有的词条。\n确认开始更新吗？': {
         'en': 'About to incrementally update the "{game}" pack (last updated: {updated}) using your API. This will consume API tokens:\n\nProvider / Model: {provider} / {model}\nWeb Search: {search}\n\nNote: Only missing entries from newer updates will be added; existing entries will not be overwritten.\nStart updating now?'
     },
+    '即将使用您的 API 联网增量更新官方词库《{game}》（上次更新：{updated}），此操作会消耗一定量 Token：\n\n接口与模型：{provider} / {model}\n联网搜索：{search}\n\n说明：本次更新不会覆盖原官方词库，而是会复制全部既有词条并合并新增词条，创建一个标记为「个人创建」的新词库包。\n确认开始更新吗？': {
+        'en': 'About to incrementally update the official "{game}" pack (last updated: {updated}) using your API. This will consume API tokens:\n\nProvider / Model: {provider} / {model}\nWeb Search: {search}\n\nNote: This will NOT overwrite the original official pack. It will copy all existing entries, merge newly added ones, and create a new pack labeled "Personal".\nStart updating now?'
+    },
     '正在增量更新《{game}》词库包...': {'en': 'Updating game pack "{game}"...'},
     '已复制《{name}》的 Skill 增量更新提示词到剪贴板。粘贴给 AI 编程工具原地更新后，点击「检测词库包」刷新词库。': {
         'en': 'Copied Skill incremental update prompt for "{name}" to clipboard. After your AI coding tool updates the file in place, click "Detect Packs" to reload.'
+    },
+    '已复制《{name}》的 Skill 增量更新提示词到剪贴板。粘贴给 AI 编程工具后将基于官方词库创建新的个人版副本（不会修改原官方文件），完成后点击「检测词库包」刷新词库。': {
+        'en': 'Copied Skill update prompt for "{name}" to clipboard. Paste it into your AI coding tool to create a new personal copy without modifying the original official file, then click "Detect Packs" to reload.'
     },
     '词库已是最新': {'en': 'Pack Already Up to Date'},
     '词库已是最新：{name}（未检出新增词条）': {'en': 'Up to date: {name} (no new entries found)'},
@@ -1369,6 +1132,13 @@ _TRANSLATIONS = {
     },
     '词库更新完成：{name}（新增 {at} 术语 / {ae} 直替）': {
         'en': 'Updated: {name} (+{at} terms / +{ae} entries)'
+    },
+    '已创建个人版词库：{name}（新增 {at} 术语 / {ae} 直替）': {
+        'en': 'Personal pack created: {name} (+{at} terms / +{ae} entries)'
+    },
+    '已创建个人版词库包': {'en': 'Personal Game Pack Created'},
+    '已基于官方词库创建新的个人版词库「{name}」（v{ver}），原官方词库已完整保留：\n- 本次新增：{at} 条术语 / {ae} 条直替\n- 词库总计：{nt} 条术语 / {ne} 条直替\n- 累计消耗：约 {tt} Tokens（{req} 次请求）\n\n是否立即切换为该个人版词库？': {
+        'en': 'Created a new personal pack "{name}" (v{ver}) from the official pack. The original official pack was preserved:\n- Newly added: +{at} terms / +{ae} entries\n- Total: {nt} terms / {ne} entries\n- Usage: ~{tt} tokens ({req} requests)\n\nSwitch to this new personal pack now?'
     },
     '专属游戏词库包更新完成': {'en': 'Game Pack Updated'},
     '已增量更新「{name}」（v{ver}），原有词条已完整保留：\n- 本次新增：{at} 条术语 / {ae} 条直替\n- 更新后总计：{nt} 条术语 / {ne} 条直替\n- 累计消耗：约 {tt} Tokens（{req} 次请求）': {
@@ -1401,9 +1171,6 @@ _TRANSLATIONS = {
     },
     '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n强制刷新：{refresh}\n剪贴板翻译：{clipboard}': {
         'en': 'Start/Stop Auto Translate: {toggle}\nSingle-Page Translate (when auto is off): {manual}\nForce Refresh: {refresh}\nClipboard Translate: {clipboard}'
-    },
-    '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n显示/隐藏覆盖层：{overlay}\n强制刷新：{refresh}\n剪贴板翻译：{clipboard}': {
-        'en': 'Start/Stop Auto Translate: {toggle}\nSingle-Page Translate (when auto is off): {manual}\nShow/Hide Overlay: {overlay}\nForce Refresh: {refresh}\nClipboard Translate: {clipboard}'
     },
     '翻译剪贴板': {'en': 'Translate Clipboard'},
     '正在翻译剪贴板...': {'en': 'Translating clipboard...'},
@@ -1481,14 +1248,74 @@ _TRANSLATIONS = {
         'en': 'This will delete all historical log files, keeping only a fresh log for the current session. Continue?'
     },
 
-    # ===== 界面配色切换 =====
-    '界面外观': {'en': 'Appearance'},
-    '界面配色': {'en': 'Color Theme'},
-    '在浅暖杏与经典暖瓷之间即时切换，便于对比外观': {
-        'en': 'Switch instantly between Light Apricot and Classic Porcelain to compare styles'
+    # ===== 在线词库仓库与三栏词库页 =====
+    '切换游戏专属词库包、在线浏览与更新官方词库，或制作自定义游戏词库': {
+        'en': 'Switch game packs, browse and update official packs online, or create custom packs'
     },
-    '浅暖杏': {'en': 'Light Apricot'},
-    '经典暖瓷': {'en': 'Classic Porcelain'},
+    '已安装': {'en': 'Installed'},
+    '在线词库': {'en': 'Online Packs'},
+    '制作词库': {'en': 'Create Pack'},
+    '词库包 ({n})': {'en': 'Game Packs ({n})'},
+    '检查词库更新': {'en': 'Check Pack Updates'},
+    '正在检查在线词库...': {'en': 'Checking online packs...'},
+    '一键更新全部 ({n})': {'en': 'Update All ({n})'},
+    '一键更新全部': {'en': 'Update All'},
+    '发现 {n} 个词库有可用更新': {'en': '{n} pack update(s) available'},
+    '可更新 v{ver}': {'en': 'Update v{ver}'},
+    '在线更新': {'en': 'Update Online'},
+    '重置原版': {'en': 'Reset Official'},
+    'AI 补全': {'en': 'AI Update'},
+    '官方内置': {'en': 'Official'},
+    '官方词库': {'en': 'Official Pack'},
+    '个人创建': {'en': 'Personal'},
+    '搜索在线词库（游戏名、ID、语言）...': {'en': 'Search online packs (game name, ID, language)...'},
+    '在线词库来源：{source}（共 {n} 个）': {'en': 'Source: {source} ({n} pack(s))'},
+    '在线词库目录暂未加载，点击「检查更新」获取最新词库列表': {
+        'en': 'Online pack catalog not loaded yet. Click "Check Updates" to fetch.'
+    },
+    '自定义词库源': {'en': 'Custom Pack Source'},
+    '留空默认官方仓库（miaoyu2233/Foxo-Packs），支持 owner/repo 或 manifest.json 链接': {
+        'en': 'Leave empty for official repo (miaoyu2233/Foxo-Packs); accepts owner/repo or manifest.json URL'
+    },
+    '保存并刷新': {'en': 'Save & Refresh'},
+    '恢复官方源': {'en': 'Reset Official Source'},
+    '下载安装': {'en': 'Download & Install'},
+    '更新到 v{ver}': {'en': 'Update to v{ver}'},
+    '已是最新': {'en': 'Up to Date'},
+    '未找到匹配的在线词库': {'en': 'No matching online packs found'},
+    '确认重置为官方原版': {'en': 'Confirm Reset to Official'},
+    '确定将「{name}」重置为官方原版（v{ver}）吗？\n\n这会覆盖您对该词库包的本地修改与停用设置，此操作不可撤销。': {
+        'en': 'Reset "{name}" to the official version (v{ver})?\n\nThis will overwrite all local edits and disabled entries. This cannot be undone.'
+    },
+    '词库同步完成': {'en': 'Pack Sync Complete'},
+    '词库同步失败': {'en': 'Pack Sync Failed'},
+    '在线词库检查失败': {'en': 'Online Pack Check Failed'},
+    '已安装「{name}」（v{ver}，{nt} 术语 / {ne} 直替）': {
+        'en': 'Installed "{name}" (v{ver}, {nt} terms / {ne} entries)'
+    },
+    '已更新「{name}」（v{old} -> v{new}）：新增 {at} 术语 / {ae} 直替，修正 {ut} 术语 / {ue} 直替，保留 {pt} 术语 / {pe} 直替本地修改': {
+        'en': 'Updated "{name}" (v{old} -> v{new}): +{at}/+{ae} added, {ut}/{ue} updated, {pt}/{pe} local edits preserved'
+    },
+    '已重置「{name}」为官方原版（v{ver}，{nt} 术语 / {ne} 直替）': {
+        'en': 'Reset "{name}" to official (v{ver}, {nt} terms / {ne} entries)'
+    },
+    '已完成 {count} 个词库的在线更新，均已保留您的本地自定义修改。': {
+        'en': 'Updated {count} pack(s) online with all local customizations preserved.'
+    },
+    '正在同步《{name}》...': {'en': 'Syncing "{name}"...'},
+    '正在批量更新 {count} 个词库...': {'en': 'Updating {count} pack(s)...'},
+    '自定义词库仓库源格式无效，请填写 owner/repo 或以 .json 结尾的清单链接。': {
+        'en': 'Invalid custom pack source. Enter owner/repo or a manifest.json URL.'
+    },
+    '已恢复默认官方词库源（miaoyu2233/Foxo-Packs）。': {
+        'en': 'Restored default official pack source (miaoyu2233/Foxo-Packs).'
+    },
+    '是否立即启用新安装的「{name}」？': {'en': 'Activate the newly installed "{name}" pack now?'},
+    '未发现可更新的已安装词库，当前均为最新版本。': {
+        'en': 'All installed packs are already up to date.'
+    },
+    '检测到 {n} 个已安装词库有新版本可用': {'en': '{n} installed pack update(s) available'},
+    '含官方中文参考库': {'en': 'Includes CN Reference'},
 }
 
 # 初始化语言

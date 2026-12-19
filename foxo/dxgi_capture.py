@@ -15,7 +15,7 @@ except ImportError:
     _DXCAM_AVAILABLE = False
 
 _camera = None
-_camera_lock = threading.Lock()
+_camera_lock = threading.RLock()
 _dxgi_cooldown_until = 0.0
 _DXGI_COOLDOWN_SEC = 5.0
 _warmed_up = False
@@ -56,40 +56,45 @@ def release_camera():
                 pass
 
 
-def _get_camera():
-    """全局单实例 DXGI 相机，避免多线程重复创建/跨线程销毁 COM 对象触发崩溃"""
+def _get_camera_locked():
+    """调用方已持有 _camera_lock 时获取或创建单实例 DXGI 相机"""
     global _camera, _warmed_up, _dxgi_last_ok_region
     if not _DXCAM_AVAILABLE:
         return None
     if time.monotonic() < _dxgi_cooldown_until:
         return None
-    with _camera_lock:
-        if time.monotonic() < _dxgi_cooldown_until:
+    if _camera is None:
+        try:
+            _camera = dxcam.create(output_color="RGB")
+            _warmed_up = False
+            _dxgi_last_ok_region = None
+        except Exception as e:
+            print(f'[DXGI] 创建相机失败，将回退至 mss: {e}')
+            _reset_camera_locked()
             return None
-        if _camera is None:
-            try:
-                _camera = dxcam.create(output_color="RGB")
-                _warmed_up = False
-                _dxgi_last_ok_region = None
-            except Exception as e:
-                print(f'[DXGI] 创建相机失败，将回退至 mss: {e}')
-                _reset_camera_locked()
-                return None
-        return _camera
+    return _camera
+
+
+def _get_camera():
+    """全局单实例 DXGI 相机，避免多线程重复创建/跨线程销毁 COM 对象触发崩溃"""
+    if not _DXCAM_AVAILABLE:
+        return None
+    if time.monotonic() < _dxgi_cooldown_until:
+        return None
+    with _camera_lock:
+        return _get_camera_locked()
 
 
 def warmup():
     """预热 DXGI 相机，避免首次截图返回 None（已预热后幂等返回，异常时静默回退 mss）"""
     global _warmed_up, _dxgi_last_ok_region
-    if not _DXCAM_AVAILABLE:
-        return
-    if _warmed_up:
-        return
-    cam = _get_camera()
-    if cam is None:
+    if not _DXCAM_AVAILABLE or _warmed_up:
         return
     with _camera_lock:
         if _warmed_up:
+            return
+        cam = _get_camera()
+        if cam is None:
             return
         try:
             frame = cam.grab()
@@ -117,10 +122,10 @@ def capture_fullscreen_dxgi_ex():
       - 'fallback': DXGI 不可用或尚未建立首帧基准/发生异常，应回退 mss
     """
     global _dxgi_last_ok_region
-    cam = _get_camera()
-    if cam is None:
-        return 'fallback', None
     with _camera_lock:
+        cam = _get_camera()
+        if cam is None:
+            return 'fallback', None
         try:
             frame = cam.grab()
             if frame is not None:
@@ -147,34 +152,34 @@ def capture_fullscreen_dxgi():
 def capture_region_dxgi_ex(x, y, w, h):
     """DXGI 区域截图（区分静态无新帧与失败回退），返回 (status, frame)"""
     global _dxgi_last_ok_region
-    cam = _get_camera()
-    if cam is None:
-        return 'fallback', None
-
-    try:
-        screen_w, screen_h = cam.width, cam.height
-    except (AttributeError, TypeError):
-        import mss
-        with mss.mss() as s:
-            mon = s.monitors[0]
-            screen_w, screen_h = mon['width'], mon['height']
-
     left = int(x)
     top = int(y)
     right = int(x + w)
     bottom = int(y + h)
-
-    # 若请求区域超出主屏 DXGI 范围（如副屏或最大化窗口负边框），直接返回 fallback 交由 mss 按原坐标捕获，
-    # 避免静默裁剪起点导致截图原点与 offset_x/offset_y 不一致而产生整体偏移。
-    if left < 0 or top < 0 or right > screen_w or bottom > screen_h:
-        return 'fallback', None
-    if right <= left or bottom <= top:
+    if left < 0 or top < 0 or right <= left or bottom <= top:
         return 'fallback', None
 
-    is_full_monitor = (left == 0 and top == 0 and right == screen_w and bottom == screen_h)
-    region = (left, top, right, bottom)
-    region_key = 'fullscreen' if is_full_monitor else region
     with _camera_lock:
+        cam = _get_camera()
+        if cam is None:
+            return 'fallback', None
+
+        try:
+            screen_w, screen_h = int(cam.width), int(cam.height)
+        except (AttributeError, TypeError, ValueError):
+            import mss
+            with mss.mss() as s:
+                mon = s.monitors[1] if len(s.monitors) > 1 else s.monitors[0]
+                screen_w, screen_h = int(mon['width']), int(mon['height'])
+
+        # 若请求区域超出主屏 DXGI 范围（如副屏或最大化窗口负边框），直接返回 fallback 交由 mss 按原坐标捕获，
+        # 避免静默裁剪起点导致截图原点与 offset_x/offset_y 不一致而产生整体偏移。
+        if right > screen_w or bottom > screen_h:
+            return 'fallback', None
+
+        is_full_monitor = (left == 0 and top == 0 and right == screen_w and bottom == screen_h)
+        region = (left, top, right, bottom)
+        region_key = 'fullscreen' if is_full_monitor else region
         try:
             frame = cam.grab() if is_full_monitor else cam.grab(region=region)
             if frame is not None:
@@ -323,21 +328,6 @@ def compute_dirty_rects(prev_frame, curr_frame, block_size=32, threshold=8):
     return rects
 
 
-def merge_rects(rects):
-    """合并重叠或相邻的矩形（简化版：取外接矩形）"""
-    if not rects:
-        return []
-    if len(rects) == 1:
-        return rects
-
-    xs = [r[0] for r in rects]
-    ys = [r[1] for r in rects]
-    x2s = [r[0] + r[2] for r in rects]
-    y2s = [r[1] + r[3] for r in rects]
-
-    return [(min(xs), min(ys), max(x2s) - min(xs), max(y2s) - min(ys))]
-
-
 def merge_nearby_rects(rects, gap=80):
     """贪心合并相近的脏矩形
 
@@ -366,10 +356,10 @@ def merge_nearby_rects(rects, gap=80):
                 r2 = rects[j]
                 x2, y2, w2, h2 = r2
                 x2r, y2r = x2 + w2, y2 + h2
-                # x 方向间距 < gap 且 y 方向有重叠
-                x_gap = x2 - (merged[0] + merged[2])
+                # x 方向重叠、包含或间距 < gap 且 y 方向有重叠
+                x_close = (x2 <= merged[0] + merged[2] + gap) and (x2r >= merged[0] - gap)
                 y_overlap = not (merged[1] + merged[3] < y2 or y2r < merged[1])
-                if x_gap < gap and x_gap >= -min(merged[2], w2) and y_overlap:
+                if x_close and y_overlap:
                     # 合并
                     nx = min(merged[0], x2)
                     ny = min(merged[1], y2)
